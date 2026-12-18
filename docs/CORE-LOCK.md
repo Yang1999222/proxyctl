@@ -27,7 +27,36 @@ Windows 优先使用显式 `PROXYCTL_CORE_LOCK`，否则只读取程序旁的 co
 
 ## 二进制查找
 
-`--core`、`PROXYCTL_CORE`、`~/.local/share/proxyctl/bin/mihomo`、`PATH`（见 [PLAN.md](./PLAN.md)）。
+`--core`、`PROXYCTL_CORE`、（仅 Windows）安装目录 `{proxyctl.exe 所在目录}\core\mihomo.exe`、用户数据目录 `bin/mihomo`、`PATH`（见 [PLAN.md](./PLAN.md)）。实现：`internal/core/runner.go` → `ResolveCore`（同时记录来源）。
+
+## 排障：核心与 core.lock 不符
+
+`start`、`core verify`、桌面「启动核心」（`POST /api/start`）以及 Windows 上的「应用」在 sha256 或 `mihomo -v` 版本与 lock 不符时**一律拒绝启动**，错误信息会列出：
+
+- **发现位置**：`--core` 参数 / 环境变量 `PROXYCTL_CORE` / 安装目录 / 用户数据目录 / `PATH`，以及本机上的实际路径；
+- **锁定版本**：`core.lock` 中的 `version` 与 `platform`；
+- **正确安装位置**：
+  - Windows：安装目录 `{proxyctl.exe 所在目录}\core\mihomo.exe`（安装向导下载核心时写入），或 `%LocalAppData%\proxyctl\data\bin\mihomo.exe`；
+  - Linux / macOS：用户数据目录 `bin/mihomo`（默认 `~/.local/share/proxyctl/bin/mihomo`；设置 `PROXYCTL_DATA` 时为 `$PROXYCTL_DATA/bin/mihomo`）；
+- **修复方式**，例如：
+
+```text
+error: 核心与 core.lock 不符：sha256 got 4d14… want 8f3a…
+  发现位置：PATH → /usr/local/bin/mihomo
+  锁定版本：v1.19.34（linux-amd64）
+  正确安装位置：
+    - /home/<user>/.local/share/proxyctl/bin/mihomo（用户数据目录）
+  修复：PATH 中的 mihomo 不由 proxyctl 管理，proxyctl 不会替换它；把官方 v1.19.34 二进制放到上述位置，再运行 proxyctl core verify（见 docs/CORE-LOCK.md 排障）
+  已拒绝启动该核心。
+```
+
+处理步骤：
+
+1. 来源是 `PROXYCTL_CORE` 或 `--core`：修正或清除它。
+2. 来源是 `PATH`：proxyctl 不会改动系统里的 mihomo；把与 lock 一致的官方二进制放到上面的「正确安装位置」，它的优先级高于 `PATH`。Windows 也可以重新运行安装向导并勾选下载核心。
+3. 运行 `proxyctl core verify`，输出 `OK … source=… version=…` 即可再 `start`。
+
+不会自动下载、不会回退到其他核心，也不会放宽 sha256 校验。Windows 是否取消 `PATH` 回退仍待产品决定（见 [BACKLOG-STATUS.md](./BACKLOG-STATUS.md)）。
 
 ## 运维命令
 
@@ -61,6 +90,7 @@ proxyctl core verify --core /path/to/mihomo
 | 项 | 入口 |
 |----|------|
 | 拒绝错误 SHA / UNSET | `go test ./internal/core -run VerifyBinary` |
+| 不符时的来源 / 锁定版本 / 安装位置提示 | `go test ./internal/core ./internal/cli ./internal/api -run 'Mismatch\|VerifyResolved'` |
 | lock 路径覆盖 | `go test ./internal/core -run FindLockPath` |
 | L2 验收 | [ACCEPTANCE.md](./ACCEPTANCE.md)、[TEST-PLAN.md](./TEST-PLAN.md) P0 行 |
 

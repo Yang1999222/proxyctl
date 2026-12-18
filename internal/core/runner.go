@@ -38,38 +38,77 @@ type PidRecord struct {
 	HomeDir   string    `json:"home_dir"`
 }
 
+// CoreSource names the ResolveBinary candidate that selected the core.
+type CoreSource string
+
+const (
+	SourceExplicit   CoreSource = "--core"
+	SourceEnv        CoreSource = "PROXYCTL_CORE"
+	SourceInstallDir CoreSource = "install-dir"
+	SourceDataDir    CoreSource = "data-dir"
+	SourcePATH       CoreSource = "PATH"
+)
+
+// ResolvedCore is a resolved core path plus where it was found.
+type ResolvedCore struct {
+	Path   string
+	Source CoreSource
+	// DataBin is the per-user data/bin location ResolveCore was given.
+	DataBin string
+}
+
 // ResolveBinary finds mihomo. Order: explicit, PROXYCTL_CORE, Windows private core, data/bin, PATH.
 func ResolveBinary(explicit, dataBinDefault string) (string, error) {
-	candidates := []string{}
+	r, err := ResolveCore(explicit, dataBinDefault)
+	return r.Path, err
+}
+
+// ResolveCore is ResolveBinary that also reports the candidate source.
+func ResolveCore(explicit, dataBinDefault string) (ResolvedCore, error) {
+	type candidate struct {
+		path   string
+		source CoreSource
+	}
+	candidates := []candidate{}
 	if explicit != "" {
-		candidates = append(candidates, explicit)
+		candidates = append(candidates, candidate{explicit, SourceExplicit})
 	}
 	if p := os.Getenv("PROXYCTL_CORE"); p != "" {
-		candidates = append(candidates, p)
+		candidates = append(candidates, candidate{p, SourceEnv})
 	}
-	if runtime.GOOS == "windows" {
-		if exe, err := os.Executable(); err == nil {
-			candidates = append(candidates, filepath.Join(filepath.Dir(exe), "core", "mihomo.exe"))
-		}
+	if p := installDirCore(); p != "" {
+		candidates = append(candidates, candidate{p, SourceInstallDir})
 	}
 	if dataBinDefault != "" {
-		candidates = append(candidates, dataBinDefault)
+		candidates = append(candidates, candidate{dataBinDefault, SourceDataDir})
 	}
 	for _, c := range candidates {
-		if st, err := os.Stat(c); err == nil && !st.IsDir() {
-			return c, nil
+		if st, err := os.Stat(c.path); err == nil && !st.IsDir() {
+			return ResolvedCore{Path: c.path, Source: c.source, DataBin: dataBinDefault}, nil
 		}
 	}
 	if p, err := exec.LookPath("mihomo"); err == nil {
-		return p, nil
+		return ResolvedCore{Path: p, Source: SourcePATH, DataBin: dataBinDefault}, nil
 	}
 	if p, err := exec.LookPath("clash-meta"); err == nil {
-		return p, nil
+		return ResolvedCore{Path: p, Source: SourcePATH, DataBin: dataBinDefault}, nil
 	}
 	if runtime.GOOS == "windows" {
-		return "", errors.New("未找到 Mihomo，请重新运行安装向导并勾选下载核心")
+		return ResolvedCore{}, errors.New("未找到 Mihomo，请重新运行安装向导并勾选下载核心")
 	}
-	return "", errors.New("未找到 mihomo：请设置 PROXYCTL_CORE，或放到 ~/.local/share/proxyctl/bin/mihomo")
+	return ResolvedCore{}, errors.New("未找到 mihomo：请设置 PROXYCTL_CORE，或放到 ~/.local/share/proxyctl/bin/mihomo")
+}
+
+// installDirCore is the bundled Windows core next to proxyctl.exe ("" elsewhere).
+func installDirCore() string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(exe), "core", "mihomo.exe")
 }
 
 // TestConfig runs mihomo -t.

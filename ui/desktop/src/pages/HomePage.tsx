@@ -238,7 +238,7 @@ function Banner({ kind, children, action }: { kind: "warn" | "ok"; children: Rea
         kind === "warn" ? "border-outline-variant bg-surface-container" : "border-secondary-container bg-secondary-container/30",
       ].join(" ")}
     >
-      <span>{children}</span>
+      <span className="whitespace-pre-line break-words">{children}</span>
       {action}
     </div>
   );

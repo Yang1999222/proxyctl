@@ -659,10 +659,11 @@ func cmdStart(args []string) error {
 			return err
 		}
 	}
-	bin, err := core.ResolveBinary(*corePath, paths.DefaultCore(e.dataRoot))
+	resolved, err := core.ResolveCore(*corePath, paths.DefaultCore(e.dataRoot))
 	if err != nil {
 		return err
 	}
+	bin := resolved.Path
 	lockPath, err := core.FindLockPath()
 	if err != nil {
 		return err
@@ -671,7 +672,7 @@ func cmdStart(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := core.VerifyBinary(bin, lock); err != nil {
+	if err := core.VerifyResolved(resolved, lock); err != nil {
 		return err
 	}
 	if err := core.TestConfig(bin, e.runtimeDir, e.configYAML); err != nil {
@@ -807,7 +808,7 @@ func cmdCoreVerify(args []string) error {
 	if err != nil {
 		return err
 	}
-	bin, err := core.ResolveBinary(*corePath, paths.DefaultCore(e.dataRoot))
+	resolved, err := core.ResolveCore(*corePath, paths.DefaultCore(e.dataRoot))
 	if err != nil {
 		return err
 	}
@@ -819,10 +820,10 @@ func cmdCoreVerify(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := core.VerifyBinary(bin, lock); err != nil {
+	if err := core.VerifyResolved(resolved, lock); err != nil {
 		return err
 	}
-	fmt.Printf("OK  %s  version=%s sha256=%s\n", bin, lock.Version, lock.SHA256)
+	fmt.Printf("OK  %s  source=%s version=%s sha256=%s\n", resolved.Path, resolved.Source, lock.Version, lock.SHA256)
 	return nil
 }
 

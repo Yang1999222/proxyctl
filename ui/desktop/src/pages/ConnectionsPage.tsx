@@ -131,7 +131,15 @@ export function ConnectionsPage() {
             <button
               type="button"
               className="rounded-lg border border-outline-variant px-4 py-2 font-label-md text-label-md hover:bg-surface-container-high"
-              onClick={() => void api.start().then(refresh)}
+              onClick={() =>
+                void api
+                  .start()
+                  .then(() => {
+                    setConnErr("");
+                    return refresh();
+                  })
+                  .catch((e) => setConnErr(e instanceof Error ? e.message : String(e)))
+              }
             >
               启动核心
             </button>
@@ -178,7 +186,7 @@ export function ConnectionsPage() {
           <p className="font-body-sm text-body-sm text-on-surface-variant">核心未运行</p>
         )}
         {connErr && (
-          <p className="mb-3 font-body-sm text-body-sm text-danger">{connErr}</p>
+          <p className="mb-3 whitespace-pre-line break-words font-body-sm text-body-sm text-danger">{connErr}</p>
         )}
         {alive && rows.length === 0 && !connErr && (
           <p className="font-body-sm text-body-sm text-on-surface-variant">暂无活动连接</p>
