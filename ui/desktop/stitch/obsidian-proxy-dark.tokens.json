@@ -1,0 +1,26 @@
+{
+  "designSystemId": "assets/7a80c8b13fd941d99e7969a3a3fc2ef2",
+  "displayName": "Obsidian Proxy",
+  "stitchProjectId": "5361420927868697464",
+  "syncedAt": "2026-12-11",
+  "source": "Stitch MCP list_design_systems (namedColors)",
+  "colors": {
+    "background": "#131313",
+    "surface": "#131313",
+    "surfaceContainerLowest": "#0e0e0e",
+    "surfaceContainerLow": "#1c1b1b",
+    "surfaceContainer": "#201f1f",
+    "surfaceContainerHigh": "#2a2a2a",
+    "surfaceContainerHighest": "#353534",
+    "onSurface": "#e5e2e1",
+    "onSurfaceVariant": "#c4c7c8",
+    "outline": "#8e9192",
+    "outlineVariant": "#444748",
+    "primary": "#ffffff",
+    "onPrimary": "#2f3131",
+    "primaryContainer": "#e2e2e2",
+    "secondary": "#4edea3",
+    "secondaryContainer": "#00a572",
+    "accent": "#4edea3"
+  }
+}

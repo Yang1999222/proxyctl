@@ -1,0 +1,29 @@
+# Fake upstream mihomo: SS inbound on 10.200.0.1, DIRECT egress, resolves egress.test locally.
+mixed-port: 17899
+bind-address: 10.200.0.1
+allow-lan: true
+ipv6: false
+mode: rule
+log-level: warning
+external-controller: ""
+dns:
+  enable: false
+hosts:
+  hop-only.invalid: 10.200.0.1
+
+listeners:
+  - name: ss-in
+    type: shadowsocks
+    listen: 10.200.0.1
+    port: 18388
+    cipher: aes-128-gcm
+    password: e2e-test-pass
+  - name: ss-in-2
+    type: shadowsocks
+    listen: 10.200.0.1
+    port: 18389
+    cipher: aes-128-gcm
+    password: e2e-test-pass
+
+rules:
+  - MATCH,DIRECT

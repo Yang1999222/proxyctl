@@ -1,0 +1,166 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --color-background: var(--pc-background, #fbfbfa);
+  --color-surface: var(--pc-surface, #f9f9f8);
+  --color-surface-container-low: var(--pc-surface-container-low, #f3f4f3);
+  --color-surface-container: var(--pc-surface-container, #eeeeed);
+  --color-surface-container-high: var(--pc-surface-container-high, #e8e8e7);
+  --color-surface-container-highest: var(--pc-surface-container-highest, #e2e2e2);
+  --color-surface-container-lowest: var(--pc-surface-container-lowest, #ffffff);
+  --color-on-surface: var(--pc-on-surface, #1a1c1c);
+  --color-on-surface-variant: var(--pc-on-surface-variant, #49473f);
+  --color-outline: var(--pc-outline, #7a776e);
+  --color-outline-variant: var(--pc-outline-variant, #e9e9e7);
+  --color-primary: var(--pc-primary, #37352f);
+  --color-primary-container: var(--pc-primary-container, #37352f);
+  --color-on-primary: var(--pc-on-primary, #ffffff);
+  --color-secondary: var(--pc-secondary, #0f7b6c);
+  --color-secondary-container: var(--pc-secondary-container, #d3ece8);
+  --color-tertiary-fixed: var(--pc-surface-container, #eeeeed);
+  --color-on-tertiary-fixed: var(--pc-on-surface, #1a1c1c);
+  --color-on-tertiary-fixed-variant: var(--pc-on-surface-variant, #49473f);
+  --color-accent: var(--pc-accent, #0f7b6c);
+  --color-danger: #f87171;
+}
+
+@utility font-headline-lg {
+  font-family: var(--font-sans);
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+@utility font-headline-sm {
+  font-family: var(--font-sans);
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+@utility text-headline-lg {
+  font-size: 28px;
+  line-height: 36px;
+}
+@utility text-headline-sm {
+  font-size: 18px;
+  line-height: 24px;
+}
+@utility font-title-lg {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+@utility text-title-lg {
+  font-size: 16px;
+  line-height: 22px;
+}
+@utility font-body-md {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+}
+@utility text-body-md {
+  font-size: 14px;
+  line-height: 20px;
+}
+@utility font-body-sm {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
+}
+@utility text-body-sm {
+  font-size: 13px;
+  line-height: 18px;
+}
+@utility font-label-md {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+}
+@utility text-label-md {
+  font-size: 12px;
+  line-height: 16px;
+}
+@utility font-label-sm {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
+}
+@utility text-label-sm {
+  font-size: 11px;
+  line-height: 14px;
+}
+@utility font-mono-md {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 18px;
+}
+@utility text-mono-md {
+  font-size: 13px;
+  line-height: 18px;
+}
+@utility font-mono-sm {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+}
+@utility text-mono-sm {
+  font-size: 12px;
+  line-height: 16px;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  color: var(--color-on-surface);
+  background: var(--color-background);
+}
+
+.material-symbols-outlined {
+  font-variation-settings: "FILL" 0, "wght" 350, "GRAD" 0, "opsz" 20;
+}
+
+.dot-grid-canvas {
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--color-outline-variant) 70%, var(--color-outline)) 1px,
+    transparent 1px
+  );
+  background-size: 16px 16px;
+}
+
+.changelog-md h2 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  margin: 1.5rem 0 0.5rem;
+}
+.changelog-md h3 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  margin: 1rem 0 0.35rem;
+}
+.changelog-md p,
+.changelog-md li {
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--color-on-surface-variant);
+}
+.changelog-md ul {
+  padding-left: 1.25rem;
+  margin: 0.35rem 0;
+}
+.changelog-md code {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+.changelog-md hr {
+  border: none;
+  border-top: 1px solid var(--color-outline-variant);
+  margin: 1.5rem 0;
+}

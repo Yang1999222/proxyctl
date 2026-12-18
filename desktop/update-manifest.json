@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "latest": {
+    "version": "0.1.0",
+    "published_at": "2026-12-12T00:00:00Z",
+    "release_page": "https://github.com/Yang1999222/proxyctl/releases",
+    "release_notes": "维护者在 GitHub Releases 发布桌面安装包后，应同步 bump 本文件与 desktop/wails.json productVersion。",
+    "assets": [
+      {
+        "name": "proxyctl_linux_amd64.deb",
+        "url": "https://github.com/Yang1999222/proxyctl/releases/latest",
+        "kind": "deb",
+        "goos": "linux",
+        "goarch": "amd64"
+      },
+      {
+        "name": "proxyctl_linux_amd64.AppImage",
+        "url": "https://github.com/Yang1999222/proxyctl/releases/latest",
+        "kind": "appimage",
+        "goos": "linux",
+        "goarch": "amd64"
+      }
+    ]
+  }
+}

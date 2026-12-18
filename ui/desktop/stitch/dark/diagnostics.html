@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Clash Cage - 诊断</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "outline": "#8e9192",
+            "inverse-primary": "#5d5f5f",
+            "error": "#ffb4ab",
+            "inverse-on-surface": "#313030",
+            "on-tertiary-container": "#696360",
+            "surface-variant": "#353534",
+            "secondary": "#4edea3",
+            "on-tertiary-fixed": "#1f1b19",
+            "background": "#131313",
+            "surface-container-lowest": "#0e0e0e",
+            "on-primary-container": "#636565",
+            "on-tertiary-fixed-variant": "#4b4643",
+            "tertiary": "#ffffff",
+            "primary": "#ffffff",
+            "on-background": "#e5e2e1",
+            "tertiary-fixed-dim": "#cec5c1",
+            "on-secondary-fixed": "#002113",
+            "tertiary-container": "#eae1dd",
+            "on-secondary-container": "#00311f",
+            "on-primary-fixed": "#1a1c1c",
+            "on-tertiary": "#342f2d",
+            "primary-fixed": "#e2e2e2",
+            "surface": "#131313",
+            "surface-container-high": "#2a2a2a",
+            "on-primary-fixed-variant": "#454747",
+            "outline-variant": "#444748",
+            "surface-tint": "#c6c6c7",
+            "tertiary-fixed": "#eae1dd",
+            "primary-container": "#e2e2e2",
+            "surface-bright": "#393939",
+            "secondary-container": "#00a572",
+            "on-surface-variant": "#c4c7c8",
+            "on-error-container": "#ffdad6",
+            "on-secondary": "#003824",
+            "surface-container": "#201f1f",
+            "on-error": "#690005",
+            "on-surface": "#e5e2e1",
+            "primary-fixed-dim": "#c6c6c7",
+            "secondary-fixed-dim": "#4edea3",
+            "surface-container-highest": "#353534",
+            "on-primary": "#2f3131",
+            "surface-container-low": "#1c1b1b",
+            "on-secondary-fixed-variant": "#005236",
+            "error-container": "#93000a",
+            "surface-dim": "#131313",
+            "secondary-fixed": "#6ffbbe",
+            "inverse-surface": "#e5e2e1"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-lg": "1.5rem",
+            "space-xl": "2rem",
+            "space-md": "1rem",
+            "margin": "1.5rem",
+            "gutter": "1rem",
+            "space-sm": "0.5rem",
+            "space-xs": "0.25rem"
+          },
+          "fontFamily": {
+            "headline-md": [
+              "Inter"
+            ],
+            "mono-sm": [
+              "JetBrains Mono"
+            ],
+            "body-sm": [
+              "Inter"
+            ],
+            "headline-lg": [
+              "Inter"
+            ],
+            "label-md": [
+              "Inter"
+            ],
+            "label-sm": [
+              "Inter"
+            ],
+            "label-lg": [
+              "Inter"
+            ],
+            "mono-md": [
+              "JetBrains Mono"
+            ],
+            "body-lg": [
+              "Inter"
+            ],
+            "body-md": [
+              "Inter"
+            ],
+            "headline-sm": [
+              "Inter"
+            ]
+          },
+          "fontSize": {
+            "headline-md": [
+              "18px",
+              {
+                "lineHeight": "26px",
+                "letterSpacing": "-0.015em",
+                "fontWeight": "600"
+              }
+            ],
+            "mono-sm": [
+              "12px",
+              {
+                "lineHeight": "16px",
+                "fontWeight": "400"
+              }
+            ],
+            "body-sm": [
+              "13px",
+              {
+                "lineHeight": "18px",
+                "fontWeight": "400"
+              }
+            ],
+            "headline-lg": [
+              "24px",
+              {
+                "lineHeight": "32px",
+                "letterSpacing": "-0.02em",
+                "fontWeight": "600"
+              }
+            ],
+            "label-md": [
+              "12px",
+              {
+                "lineHeight": "16px",
+                "fontWeight": "500"
+              }
+            ],
+            "label-sm": [
+              "11px",
+              {
+                "lineHeight": "14px",
+                "letterSpacing": "0.02em",
+                "fontWeight": "500"
+              }
+            ],
+            "label-lg": [
+              "13px",
+              {
+                "lineHeight": "18px",
+                "fontWeight": "500"
+              }
+            ],
+            "mono-md": [
+              "13px",
+              {
+                "lineHeight": "18px",
+                "fontWeight": "400"
+              }
+            ],
+            "body-lg": [
+              "15px",
+              {
+                "lineHeight": "22px",
+                "fontWeight": "400"
+              }
+            ],
+            "body-md": [
+              "14px",
+              {
+                "lineHeight": "20px",
+                "fontWeight": "400"
+              }
+            ],
+            "headline-sm": [
+              "15px",
+              {
+                "lineHeight": "22px",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "600"
+              }
+            ]
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-background text-on-background font-body-md text-body-md antialiased min-h-screen flex flex-col selection:bg-primary selection:text-on-primary">
+<!-- TopNavBar -->
+<header class="sticky top-0 z-30 w-full bg-surface dark:bg-surface border-b border-outline-variant/40 dark:border-outline-variant/40">
+<div class="flex justify-between items-center w-full px-6 py-3.5 max-w-7xl mx-auto">
+<!-- Brand Logo -->
+<div class="flex items-center gap-2.5">
+<div class="w-7 h-7 rounded-lg bg-surface-container-high border border-outline-variant/40 flex items-center justify-center">
+<span class="material-symbols-outlined text-primary text-[18px]">shield_lock</span>
+</div>
+<span class="text-headline-md font-headline-md text-on-surface dark:text-on-surface tracking-tight">Clash Cage</span>
+</div>
+<!-- Centered Pill Tabs -->
+<nav aria-label="主导航" class="hidden md:flex items-center gap-1 bg-surface-container-low border border-outline-variant/40 rounded-full p-1">
+<a class="px-4 py-1.5 rounded-full font-label-lg text-label-lg text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#nodes">节点</a>
+<a class="px-4 py-1.5 rounded-full font-label-lg text-label-lg text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#subscriptions">订阅</a>
+<a class="px-4 py-1.5 rounded-full font-label-lg text-label-lg text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#connections">连接</a>
+<a aria-current="page" class="px-4 py-1.5 rounded-full font-label-lg text-label-lg bg-primary text-on-primary font-semibold transition-all duration-150" href="#diagnostics">诊断</a>
+</nav>
+<!-- Right Status Pill -->
+<div class="flex items-center gap-3">
+<div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-container-low border border-outline-variant/40">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>
+<span class="font-label-md text-label-md text-on-surface">运行中</span>
+</div>
+</div>
+</div>
+</header>
+<!-- Main Workspace -->
+<main class="flex-1 w-full max-w-3xl mx-auto px-6 py-8 flex flex-col gap-6">
+<!-- Page Header -->
+<div class="flex flex-col gap-1.5">
+<h1 class="font-headline-lg text-headline-lg text-on-surface">诊断</h1>
+<p class="font-body-md text-body-md text-on-surface-variant">配置出口 IP 变化规则与静态绑定策略，管理加密 DNS 解析服务以确保网络诊断与路由稳定性。</p>
+</div>
+<!-- Section 1: IP变化规则 Card -->
+<section class="bg-surface-container-low border border-outline-variant/40 rounded-xl p-6 flex flex-col gap-5">
+<!-- Card Header -->
+<div class="flex items-center justify-between border-b border-outline-variant/30 pb-4">
+<div class="flex items-center gap-2.5">
+<span class="material-symbols-outlined text-on-surface-variant text-[20px]">public</span>
+<h2 class="font-headline-md text-headline-md text-on-surface">IP变化规则</h2>
+</div>
+<span class="font-label-sm text-label-sm text-on-surface-variant bg-surface-container-high border border-outline-variant/40 px-2.5 py-1 rounded-full">出口策略</span>
+</div>
+<!-- Toggle Row: 静态IP -->
+<div class="flex items-center justify-between gap-4 py-1">
+<div class="flex flex-col gap-0.5">
+<label class="font-label-lg text-label-lg text-on-surface cursor-pointer" for="static-ip-toggle">静态IP</label>
+<span class="font-body-sm text-body-sm text-on-surface-variant">启用后将固定使用下方绑定的 IPv4 地址作为出站标识</span>
+</div>
+<button aria-checked="true" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border border-outline-variant/40 bg-primary transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-primary/60 focus:ring-offset-2 focus:ring-offset-background" id="static-ip-toggle" role="switch" type="button">
+<span class="sr-only">静态IP</span>
+<span class="pointer-events-none inline-block h-5 w-5 translate-x-5 rounded-full bg-on-primary shadow-sm transition-transform duration-150 mt-[1px]" id="static-ip-knob"></span>
+</button>
+</div>
+<!-- Input Row: 绑定的IPv4地址 -->
+<div class="flex flex-col gap-2">
+<label class="font-label-lg text-label-lg text-on-surface" for="ipv4-input">绑定的IPv4地址</label>
+<div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+<div class="relative flex-1">
+<input class="w-full bg-background border border-outline-variant/40 rounded-lg px-3.5 py-2.5 font-mono-md text-mono-md text-on-surface placeholder:text-on-surface-variant/60 focus:outline-none focus:border-primary/60 focus:ring-1 focus:ring-primary/60 transition-colors duration-150" id="ipv4-input" placeholder="例如 104.28.14.92" type="text" value="104.28.14.92"/>
+</div>
+<button class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-surface-container-high hover:bg-surface-variant text-on-surface border border-outline-variant/40 font-label-lg text-label-lg transition-colors duration-150 active:scale-98 shrink-0" id="fill-detected-btn" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">my_location</span>
+<span>用检测结果填写</span>
+</button>
+</div>
+</div>
+<!-- Subtle Footer Explanatory Text -->
+<div class="pt-3 border-t border-outline-variant/30 flex items-start gap-2">
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant mt-0.5 shrink-0">info</span>
+<p class="font-body-sm text-body-sm text-on-surface-variant">
+          当检测到出口 IP 发生非预期漂移时，系统将依据此规则自动校验或触发重连。请确保绑定的 IPv4 地址与当前代理节点的实际出口一致，以避免部分风控服务出现连接异常。
+        </p>
+</div>
+</section>
+<!-- Section 2: 加密 DNS Card -->
+<section class="bg-surface-container-low border border-outline-variant/40 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+<div class="flex items-start gap-3">
+<div class="w-9 h-9 rounded-lg bg-surface-container-high border border-outline-variant/40 flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-on-surface-variant text-[20px]">dns</span>
+</div>
+<div class="flex flex-col gap-0.5">
+<label class="font-headline-md text-headline-md text-on-surface" for="encrypted-dns-select">加密 DNS</label>
+<span class="font-body-sm text-body-sm text-on-surface-variant">选择用于防污染与隐私保护的 DoH / DoT 上游解析服务器</span>
+</div>
+</div>
+<div class="relative sm:w-64 shrink-0">
+<select class="w-full appearance-none bg-background border border-outline-variant/40 rounded-lg pl-3.5 pr-9 py-2.5 font-mono-md text-mono-md text-on-surface focus:outline-none focus:border-primary/60 focus:ring-1 focus:ring-primary/60 transition-colors duration-150 cursor-pointer" id="encrypted-dns-select">
+<option selected="" value="1.1.1.1">1.1.1.1 (Cloudflare DoH/DoT)</option>
+<option value="8.8.8.8">8.8.8.8 (Google DoH)</option>
+<option value="9.9.9.9">9.9.9.9 (Quad9 DoT)</option>
+<option value="223.5.5.5">223.5.5.5 (AliDNS DoH)</option>
+</select>
+<span class="material-symbols-outlined pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant text-[18px]">expand_more</span>
+</div>
+</section>
+</main>
+<script>
+    // Interactive toggle for 静态IP
+    const toggleBtn = document.getElementById('static-ip-toggle');
+    const toggleKnob = document.getElementById('static-ip-knob');
+    const ipv4Input = document.getElementById('ipv4-input');
+
+    toggleBtn.addEventListener('click', () => {
+      const isChecked = toggleBtn.getAttribute('aria-checked') === 'true';
+      const nextState = !isChecked;
+      toggleBtn.setAttribute('aria-checked', String(nextState));
+
+      if (nextState) {
+        toggleBtn.classList.remove('bg-background');
+        toggleBtn.classList.add('bg-primary');
+        toggleKnob.classList.remove('translate-x-0.5', 'bg-on-surface-variant');
+        toggleKnob.classList.add('translate-x-5', 'bg-on-primary');
+        ipv4Input.disabled = false;
+        ipv4Input.classList.remove('opacity-50');
+      } else {
+        toggleBtn.classList.remove('bg-primary');
+        toggleBtn.classList.add('bg-background');
+        toggleKnob.classList.remove('translate-x-5', 'bg-on-primary');
+        toggleKnob.classList.add('translate-x-0.5', 'bg-on-surface-variant');
+        ipv4Input.disabled = true;
+        ipv4Input.classList.add('opacity-50');
+      }
+    });
+
+    // Interactive "用检测结果填写" button
+    const fillBtn = document.getElementById('fill-detected-btn');
+    const sampleIps = ['104.28.14.92', '172.67.188.41', '104.21.48.209'];
+    let ipIndex = 0;
+
+    fillBtn.addEventListener('click', () => {
+      ipIndex = (ipIndex + 1) % sampleIps.length;
+      ipv4Input.value = sampleIps[ipIndex];
+      ipv4Input.focus();
+    });
+  </script>
+</body></html>

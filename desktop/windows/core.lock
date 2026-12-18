@@ -1,0 +1,7 @@
+{
+  "name": "mihomo",
+  "version": "v1.19.34",
+  "platform": "windows-amd64",
+  "sha256": "513ec525d782e29e00dd92b25f25623b3811a9b2fc5c51d95e1190bcc7fa0d3c",
+  "source": "https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.34"
+}

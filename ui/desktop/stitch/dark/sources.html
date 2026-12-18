@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Clash Cage — 订阅</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "primary-container": "#e2e2e2",
+            "background": "#131313",
+            "secondary-fixed-dim": "#4edea3",
+            "tertiary-fixed": "#eae1dd",
+            "surface-container-low": "#1c1b1b",
+            "primary-fixed-dim": "#c6c6c7",
+            "inverse-on-surface": "#313030",
+            "on-surface-variant": "#c4c7c8",
+            "surface-bright": "#393939",
+            "on-tertiary-fixed-variant": "#4b4643",
+            "surface-variant": "#353534",
+            "on-error-container": "#ffdad6",
+            "tertiary-fixed-dim": "#cec5c1",
+            "on-background": "#e5e2e1",
+            "on-primary-container": "#636565",
+            "on-secondary": "#003824",
+            "on-secondary-fixed-variant": "#005236",
+            "tertiary": "#ffffff",
+            "on-error": "#690005",
+            "surface-container-highest": "#353534",
+            "on-primary": "#2f3131",
+            "surface-tint": "#c6c6c7",
+            "secondary-container": "#00a572",
+            "primary-fixed": "#e2e2e2",
+            "surface-container-high": "#2a2a2a",
+            "secondary": "#4edea3",
+            "error": "#ffb4ab",
+            "primary": "#ffffff",
+            "on-secondary-container": "#00311f",
+            "on-tertiary-container": "#696360",
+            "inverse-primary": "#5d5f5f",
+            "surface": "#131313",
+            "on-tertiary": "#342f2d",
+            "on-tertiary-fixed": "#1f1b19",
+            "on-surface": "#e5e2e1",
+            "on-primary-fixed-variant": "#454747",
+            "outline": "#8e9192",
+            "secondary-fixed": "#6ffbbe",
+            "on-secondary-fixed": "#002113",
+            "error-container": "#93000a",
+            "on-primary-fixed": "#1a1c1c",
+            "surface-dim": "#131313",
+            "inverse-surface": "#e5e2e1",
+            "surface-container-lowest": "#0e0e0e",
+            "outline-variant": "#444748",
+            "tertiary-container": "#eae1dd",
+            "surface-container": "#201f1f"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "margin": "1.5rem",
+            "space-sm": "0.5rem",
+            "space-md": "1rem",
+            "space-xs": "0.25rem",
+            "space-lg": "1.5rem",
+            "gutter": "1rem",
+            "space-xl": "2rem"
+          },
+          "fontFamily": {
+            "headline-sm": ["Inter"],
+            "headline-lg": ["Inter"],
+            "label-lg": ["Inter"],
+            "label-md": ["Inter"],
+            "label-sm": ["Inter"],
+            "mono-md": ["JetBrains Mono"],
+            "mono-sm": ["JetBrains Mono"],
+            "body-lg": ["Inter"],
+            "body-md": ["Inter"],
+            "headline-md": ["Inter"],
+            "body-sm": ["Inter"]
+          },
+          "fontSize": {
+            "headline-sm": ["15px", { "lineHeight": "22px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+            "headline-lg": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.02em", "fontWeight": "600" }],
+            "label-lg": ["13px", { "lineHeight": "18px", "fontWeight": "500" }],
+            "label-md": ["12px", { "lineHeight": "16px", "fontWeight": "500" }],
+            "label-sm": ["11px", { "lineHeight": "14px", "letterSpacing": "0.02em", "fontWeight": "500" }],
+            "mono-md": ["13px", { "lineHeight": "18px", "fontWeight": "400" }],
+            "mono-sm": ["12px", { "lineHeight": "16px", "fontWeight": "400" }],
+            "body-lg": ["15px", { "lineHeight": "22px", "fontWeight": "400" }],
+            "body-md": ["14px", { "lineHeight": "20px", "fontWeight": "400" }],
+            "headline-md": ["18px", { "lineHeight": "26px", "letterSpacing": "-0.015em", "fontWeight": "600" }],
+            "body-sm": ["13px", { "lineHeight": "18px", "fontWeight": "400" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+    }
+    body {
+      background-color: #131313;
+      color: #e5e2e1;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+  </style>
+</head>
+<body class="bg-background text-on-background min-h-screen flex flex-col">
+<!-- TopNavBar -->
+<header class="bg-surface dark:bg-surface w-full sticky top-0 z-30 py-3">
+<div class="flex justify-between items-center w-full px-6 max-w-7xl mx-auto">
+<!-- Brand Logo -->
+<div class="flex items-center gap-2.5">
+<div class="w-7 h-7 rounded-lg bg-surface-container-high border border-outline-variant/40 flex items-center justify-center">
+<span class="material-symbols-outlined text-primary text-[18px]">shield_lock</span>
+</div>
+<span class="text-headline-md font-headline-md text-on-surface dark:text-on-surface font-bold tracking-tight">Clash Cage</span>
+</div>
+<!-- Centered Pill Tabs -->
+<nav aria-label="Primary Navigation" class="hidden md:flex items-center gap-1 bg-surface-container-low border border-outline-variant/40 rounded-full p-1">
+<a class="px-4 py-1.5 rounded-full text-label-lg font-label-lg text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#nodes">节点</a>
+<a aria-current="page" class="px-4 py-1.5 rounded-full text-label-lg font-label-lg bg-primary text-on-primary font-semibold transition-all duration-150" href="#subscriptions">订阅</a>
+<a class="px-4 py-1.5 rounded-full text-label-lg font-label-lg text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#connections">连接</a>
+<a class="px-4 py-1.5 rounded-full text-label-lg font-label-lg text-on-surface-variant dark:text-on-surface-variant hover:text-on-surface dark:hover:text-on-surface transition-colors duration-150" href="#diagnostics">诊断</a>
+</nav>
+<!-- Right Status Pill -->
+<div class="flex items-center gap-3">
+<div class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-container-low border border-outline-variant/40">
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+<span class="text-label-md font-label-md text-on-surface">运行中</span>
+</div>
+</div>
+</div>
+</header>
+<!-- Main Workspace -->
+<main class="flex-1 w-full max-w-7xl mx-auto px-6 py-6">
+<!-- Page Header -->
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+<div>
+<h1 class="font-headline-lg text-headline-lg text-on-surface">订阅</h1>
+<p class="font-body-md text-body-md text-on-surface-variant mt-1">管理远程订阅链接与本地配置文件来源，支持定时自动更新与直连抓取。</p>
+</div>
+<button class="inline-flex items-center justify-center gap-1.5 bg-primary text-on-primary font-label-lg text-label-lg px-4 py-2 rounded-lg hover:opacity-90 active:scale-95 transition-all duration-150 shrink-0" id="focus-add-btn" type="button">
+<span class="material-symbols-outlined text-[18px]">add</span>
+<span>+ 添加来源</span>
+</button>
+</div>
+<!-- 12-Column Fluid Grid -->
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+<!-- Left Column: Add Subscription Form Card -->
+<section class="lg:col-span-4 bg-surface-container-low border border-outline-variant/40 rounded-xl p-5">
+<div class="flex items-center justify-between mb-4">
+<h2 class="font-headline-sm text-headline-sm text-on-surface">添加订阅</h2>
+<span class="font-label-sm text-label-sm text-on-surface-variant bg-surface-container-high px-2 py-0.5 rounded-full border border-outline-variant/30">YAML / Clash</span>
+</div>
+<form class="space-y-4" id="add-sub-form">
+<div>
+<label class="block font-label-md text-label-md text-on-surface-variant mb-1.5" for="sub-name">名称</label>
+<input class="w-full bg-surface border border-outline-variant/50 rounded-lg px-3 py-2 font-body-md text-body-md text-on-surface placeholder-outline focus:outline-none focus:ring-1 focus:ring-primary/60 focus:border-primary/60 transition-colors" id="sub-name" placeholder="例如：CloudNet Global" required="" type="text"/>
+</div>
+<div>
+<label class="block font-label-md text-label-md text-on-surface-variant mb-1.5" for="sub-url">URL</label>
+<input class="w-full bg-surface border border-outline-variant/50 rounded-lg px-3 py-2 font-mono-md text-mono-md text-on-surface placeholder-outline focus:outline-none focus:ring-1 focus:ring-primary/60 focus:border-primary/60 transition-colors" id="sub-url" placeholder="https://sub.example.com/api/v1/client/subscribe?token=..." required="" type="url"/>
+</div>
+<div class="pt-1">
+<label class="inline-flex items-center gap-2.5 cursor-pointer select-none group">
+<input class="w-4 h-4 rounded bg-surface border-outline-variant/70 text-primary focus:ring-primary/50 focus:ring-offset-0 cursor-pointer" id="sub-direct" type="checkbox"/>
+<span class="font-body-sm text-body-sm text-on-surface-variant group-hover:text-on-surface transition-colors">本次直连抓取 / 直连更新</span>
+</label>
+</div>
+<div class="pt-2">
+<button class="w-full bg-primary text-on-primary font-label-lg text-label-lg py-2.5 px-4 rounded-lg hover:opacity-90 active:scale-[0.99] transition-all duration-150 flex items-center justify-center gap-2" type="submit">
+<span class="material-symbols-outlined text-[18px]">cloud_download</span>
+<span>添加并拉取</span>
+</button>
+</div>
+</form>
+</section>
+<!-- Right Column: Saved Sources List Card -->
+<section class="lg:col-span-8 bg-surface-container-low border border-outline-variant/40 rounded-xl p-5">
+<div class="flex items-center justify-between mb-4">
+<div class="flex items-center gap-2.5">
+<h2 class="font-headline-sm text-headline-sm text-on-surface">已保存来源</h2>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant bg-surface-container-high px-2 py-0.5 rounded-full border border-outline-variant/30" id="source-count-badge">3</span>
+</div>
+<button class="inline-flex items-center gap-1.5 bg-surface-container-high border border-outline-variant/40 text-on-surface font-label-md text-label-md px-3 py-1.5 rounded-lg hover:bg-surface-variant transition-colors" id="update-all-btn" type="button">
+<span class="material-symbols-outlined text-[16px]">refresh</span>
+<span>全部更新</span>
+</button>
+</div>
+<div class="space-y-3" id="sources-list">
+<!-- Source Item 1 -->
+<div class="source-item bg-surface border border-outline-variant/40 rounded-xl p-4 hover:border-outline-variant/80 transition-colors" data-id="1">
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+<div class="min-w-0 flex-1">
+<div class="flex items-center gap-2.5 mb-1">
+<span class="w-2 h-2 rounded-full bg-secondary shrink-0"></span>
+<h3 class="font-headline-sm text-headline-sm text-on-surface truncate">CloudNet Global</h3>
+<span class="font-mono-sm text-mono-sm text-secondary bg-surface-container-high px-2 py-0.5 rounded-full border border-outline-variant/30 shrink-0">48 节点</span>
+</div>
+<p class="font-mono-sm text-mono-sm text-on-surface-variant truncate">https://api.cloudnet.io/sub/v2/clash?token=9f8a7c2e1b</p>
+</div>
+<div class="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-outline-variant/20">
+<div class="flex items-center gap-1.5 text-on-surface-variant">
+<span class="material-symbols-outlined text-[15px]">schedule</span>
+<span class="font-mono-sm text-mono-sm timestamp-text">2025-05-14 18:42</span>
+</div>
+<div class="flex items-center gap-2">
+<button class="update-btn inline-flex items-center gap-1 bg-surface-container-high border border-outline-variant/40 text-on-surface font-label-md text-label-md px-3 py-1.5 rounded-lg hover:bg-surface-variant transition-colors" type="button">
+<span class="material-symbols-outlined text-[15px]">sync</span>
+<span>更新</span>
+</button>
+<button class="delete-btn inline-flex items-center gap-1 bg-surface-container-high border border-outline-variant/40 text-error font-label-md text-label-md px-3 py-1.5 rounded-lg hover:bg-error-container/30 transition-colors" type="button">
+<span class="material-symbols-outlined text-[15px]">delete</span>
+<span>删除</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+<!-- Source Item 2 -->
+<div class="source-item bg-surface border border-outline-variant/40 rounded-xl p-4 hover:border-outline-variant/80 transition-colors" data-id="2">
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+<div class="min-w-0 flex-1">
+<div class="flex items-center gap-2.5 mb-1">
+<span class="w-2 h-2 rounded-full bg-secondary shrink-0"></span>
+<h3 class="font-headline-sm text-headline-sm text-on-surface truncate">Tokyo-HK Direct</h3>
+<span class="font-mono-sm text-mono-sm text-secondary bg-surface-container-high px-2 py-0.5 rounded-full border border-outline-variant/30 shrink-0">24 节点</span>
+</div>
+<p class="font-mono-sm text-mono-sm text-on-surface-variant truncate">https://edge.tokyo-hk.net/clash/profile?key=4d3e2f1a</p>
+</div>
+<div class="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-outline-variant/20">
+<div class="flex items-center gap-1.5 text-on-surface-variant">
+<span class="material-symbols-outlined text-[15px]">schedule</span>
+<span class="font-mono-sm text-mono-sm timestamp-text">2025-05-14 14:15</span>
+</div>
+<div class="flex items-center gap-2">
+<button class="update-btn inline-flex items-center gap-1 bg-surface-container-high border border-outline-variant/40 text-on-surface font-label-md text-label-md px-3 py-1.5 rounded-lg hover:bg-surface-variant transition-colors" type="button">
+<span class="material-symbols-outlined text-[15px]">sync</span>
+<span>更新</span>
+</button>
+<button class="delete-btn inline-flex items-center gap-1 bg-surface-container-high border border-outline-variant/40 text-error font-label-md text-label-md px-3 py-1.5 rounded-lg hover:bg-error-container/30 transition-colors" type="button">
+<span class="material-symbols-outlined text-[15px]">delete</span>
+<span>删除</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+<!-- Source Item 3 -->
+<div class="source-item bg-surface border border-outline-variant/40 rounded-xl p-4 hover:border-outline-variant/80 transition-colors" data-id="3">
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+<div class="min-w-0 flex-1">
+<div class="flex items-center gap-2.5 mb-1">
+<span class="w-2 h-2 rounded-full bg-outline shrink-0"></span>
+<h3 class="font-headline-sm text-headline-sm text-on-surface truncate">Local Custom Rules</h3>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant bg-surface-container-high px-2 py-0.5 rounded-full border border-outline-variant/30 shrink-0">12 节点</span>
+</div>
+<p class="font-mono-sm text-mono-sm text-on-surface-variant truncate">/Users/admin/.config/clash-cage/profiles/local-dev.yaml</p>
+</div>
+<div class="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-outline-variant/20">
+<div class="flex items-center gap-1.5 text-on-surface-variant">
+<span class="material-symbols-outlined text-[15px]">schedule</span>
+<span class="font-mono-sm text-mono-sm timestamp-text">2025-05-12 09:30</span>
+</div>
+<div class="flex items-center gap-2">
+<button class="update-btn inline-flex items-center gap-1 bg-surface-container-high border border-outline-variant/40 text-on-surface font-label-md text-label-md px-3 py-1.5 rounded-lg hover:bg-surface-variant transition-colors" type="button">
+<span class="material-symbols-outlined text-[15px]">sync</span>
+<span>更新</span>
+</button>
+<button class="delete-btn inline-flex items-center gap-1 bg-surface-container-high border border-outline-variant/40 text-error font-label-md text-label-md px-3 py-1.5 rounded-lg hover:bg-error-container/30 transition-colors" type="button">
+<span class="material-symbols-outlined text-[15px]">delete</span>
+<span>删除</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+</section>
+</div>
+</main>
+<script>
+    (function () {
+      const form = document.getElementById('add-sub-form');
+      const nameInput = document.getElementById('sub-name');
+      const urlInput = document.getElementById('sub-url');
+      const directCheckbox = document.getElementById('sub-direct');
+      const sourcesList = document.getElementById('sources-list');
+      const countBadge = document.getElementById('source-count-badge');
+      const focusAddBtn = document.getElementById('focus-add-btn');
+      const updateAllBtn = document.getElementById('update-all-btn');
+
+      function updateCount() {
+        const count = sourcesList.querySelectorAll('.source-item').length;
+        countBadge.textContent = count;
+      }
+
+      function formatNow() {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+      }
+
+      focusAddBtn.addEventListener('click', () => {
+        nameInput.focus();
+      });
+
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = nameInput.value.trim();
+        const url = urlInput.value.trim();
+        if (!name || !url) return;
+
+        const nodeCount = Math.floor(Math.random() * 40) + 12;
+        const item = document.createElement('div');
+        item.className = 'source-item bg-surface border border-outline-variant/40 rounded-xl p-4 hover:border-outline-variant/80 transition-colors';
+        item.innerHTML = `
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2.5 mb-1">
+                <span class="w-2 h-2 rounded-full bg-secondary shrink-0"></span>
+                <h3 class="font-headline-sm text-headline-sm text-on-surface truncate"></h3>
+                <span class="font-mono-sm text-mono-sm text-secondary bg-surface-container-high px-2 py-0.5 rounded-full border border-outline-variant/30 shrink-0">${nodeCount} 节点</span>
+              </div>
+              <p class="font-mono-sm text-mono-sm text-on-surface-variant truncate"></p>
+            </div>
+            <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-outline-variant/20">
+              <div class="flex items-center gap-1.5 text-on-surface-variant">
+                <span class="material-symbols-outlined text-[15px]">schedule</span>
+                <span class="font-mono-sm text-mono-sm timestamp-text">${formatNow()}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <button type="button" class="update-btn inline-flex items-center gap-1 bg-surface-container-high border border-outline-variant/40 text-on-surface font-label-md text-label-md px-3 py-1.5 rounded-lg hover:bg-surface-variant transition-colors">
+                  <span class="material-symbols-outlined text-[15px]">sync</span>
+                  <span>更新</span>
+                </button>
+                <button type="button" class="delete-btn inline-flex items-center gap-1 bg-surface-container-high border border-outline-variant/40 text-error font-label-md text-label-md px-3 py-1.5 rounded-lg hover:bg-error-container/30 transition-colors">
+                  <span class="material-symbols-outlined text-[15px]">delete</span>
+                  <span>删除</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+        item.querySelector('h3').textContent = name;
+        item.querySelector('p').textContent = url;
+
+        sourcesList.prepend(item);
+        form.reset();
+        directCheckbox.checked = false;
+        updateCount();
+      });
+
+      sourcesList.addEventListener('click', (e) => {
+        const updateBtn = e.target.closest('.update-btn');
+        const deleteBtn = e.target.closest('.delete-btn');
+
+        if (updateBtn) {
+          const item = updateBtn.closest('.source-item');
+          const ts = item.querySelector('.timestamp-text');
+          const icon = updateBtn.querySelector('.material-symbols-outlined');
+          icon.classList.add('animate-spin');
+          setTimeout(() => {
+            icon.classList.remove('animate-spin');
+            ts.textContent = formatNow();
+          }, 450);
+        }
+
+        if (deleteBtn) {
+          const item = deleteBtn.closest('.source-item');
+          item.remove();
+          updateCount();
+        }
+      });
+
+      updateAllBtn.addEventListener('click', () => {
+        const btns = sourcesList.querySelectorAll('.update-btn');
+        btns.forEach((btn) => btn.click());
+      });
+    })();
+  </script>
+</body></html>

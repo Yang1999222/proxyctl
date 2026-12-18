@@ -1,0 +1,19 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "proxyctl",
+  "outputfilename": "proxyctl",
+  "frontend:install": "npm ci --prefix ../../ui/desktop",
+  "frontend:build": "bash ../../scripts/sync-wails-ui.sh",
+  "frontend:dev:watcher": "npm run dev --prefix ../../ui/desktop",
+  "frontend:dev:serverUrl": "http://localhost:5173",
+  "assetdir": "frontend/dist",
+  "wailsjsdir": "",
+  "version": "2",
+  "build:tags": "wails",
+  "info": {
+    "productName": "proxyctl",
+    "productVersion": "0.1.0",
+    "companyName": "proxyctl",
+    "comments": "Wails v2 desktop shell (D1). Build UI: npm run build --prefix ui/desktop, then copy into desktop/frontend/dist."
+  }
+}

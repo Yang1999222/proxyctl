@@ -1,0 +1,8 @@
+{
+  "source_url": "https://ftp.apnic.net/stats/apnic/delegated-apnic-latest",
+  "generated_at": "2026-12-18T02:32:34Z",
+  "registry": "APNIC",
+  "ipv4_count": 8795,
+  "ipv6_count": 2046,
+  "note": "CN country code rows only (excludes HK/MO). Coarse mixed-allocation supersets are not listed; veto uses these precise prefixes only."
+}

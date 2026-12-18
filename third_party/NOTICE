@@ -1,0 +1,54 @@
+proxyctl third-party notices
+============================
+
+Mihomo (Clash Meta)
+-------------------
+proxyctl runs the Mihomo binary as a separate process when the operator
+provides one. Mihomo is licensed under the GNU General Public License v3.0.
+
+  Project: https://github.com/MetaCubeX/mihomo
+  License: GPL-3.0
+
+The Windows installer does not bundle Mihomo. If selected, it downloads
+the upstream archive separately and checks its SHA-256 and the executable
+digest pinned in desktop/windows/core.lock before installation.
+Source: https://github.com/MetaCubeX/mihomo/tree/v1.19.34
+
+proxyctl source code (MIT) must not import github.com/metacubex/* packages.
+CI enforces: go list -deps ./... | grep -i metacubex  → empty.
+
+If a future release ships a Mihomo binary, that release MUST also include:
+  1. The exact pinned version tag
+  2. The sha256 of the shipped binary
+  3. A link (or tarball) of the complete corresponding source code (GPL-3.0)
+
+gopkg.in/yaml.v3 — MIT
+golang.org/x/sys — BSD-3-Clause
+
+APNIC delegated Internet number resource statistics
+----------------------------------------------------
+Offline mainland-China CIDR tables used by internal/exitgate (CN one-vote veto)
+are derived from the APNIC delegated stats file:
+
+  https://ftp.apnic.net/stats/apnic/delegated-apnic-latest
+
+Only rows with country code CN are included (HK/MO excluded). The data are
+facts about public IP allocations; regeneration:
+
+  go run ./scripts/gen-cn-cidrs.go
+
+Metadata (source URL, generated_at, counts) is stored in
+internal/exitgate/data/cn_cidrs_meta.json. When generated_at is older than
+180 days, self-check should warn that the tables are stale (veto remains
+enforced).
+
+Conceptual reference
+--------------------
+Store / Source / Node / RouteHop naming is informed by the public MIT project
+Lee-xeo/Claude-Cage. This repository reimplements those ideas independently
+and does not copy Cage source files.
+
+Exit-guard methodology (offline CN CIDR veto, drift circuit-break, negative
+probes) is informed by publicly discussed EnvGuardCC approaches; proxyctl
+reimplements these ideas in Go against proxyctl.mdc hard boundaries and does
+not copy EnvGuardCC source.

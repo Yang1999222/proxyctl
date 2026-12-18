@@ -1,0 +1,255 @@
+# UI 变更记录
+
+每次桌面 UI 或相关 API 有用户可见改动时：
+
+1. 在本文件**顶部**追加一节（最新在上）  
+2. 必要时同步 [UI-DARK-CAGE.md](./UI-DARK-CAGE.md) / [UI-STITCH.md](./UI-STITCH.md) / [UI-CLASH-REFERENCE.md](./UI-CLASH-REFERENCE.md)
+
+---
+
+## 2026-12-13 — Windows 安装与首次设置
+
+- 安装时可选路径、桌面快捷方式和核心下载。卸载默认保留用户数据。
+- 概览页显示首次配置入口和核心校验状态。
+
+---
+
+## 2026-12-13 — Windows 托盘与启动选项
+
+- 关窗隐藏到托盘，单击图标或再次启动程序可恢复窗口。右键选择「完全退出」才会执行退出清理。图标注册失败时仍可关窗退出。
+- 登录启动与恢复上次运行的核心分别设置，默认关闭。核心意外退出后通过系统托盘提醒。
+- [操作与验收](./proxyctl-desktop-run.md#Windows-桌面版)
+
+---
+
+## 2026-12-12 — STI-10 Stitch：住宅 / 测速 / 规则-DNS 文案对齐 #50 API
+
+**分支：** `cursor/stitch-sti-10-2517` · 项目 `5361420927868697464`
+
+- MCP `edit_screens` 三屏改稿；新 screen ID 见 `ui/desktop/stitch/README.md`。
+- `build-stitch-notion-screens.py` + `notion/{residential,speedtest,rules_dns}.html` 备份（API 字段与侧栏 IA）。
+
+---
+
+## 2026-12-12 — 住宅三槽 store + API
+
+**分支：** `cursor/residential-slots-api-2517`
+
+- **API：** `GET/PUT /api/residential/slots`、`POST /api/residential/slots/{n}/rotate`；凭证存 `sources.json`，响应脱敏 `endpoint_summary`。
+- **React：** `/residential` 对接 API（一次性从 localStorage mock 迁移）；测速页住宅 hop 下拉读 store。
+
+---
+
+## 2026-12-12 — 来源页 Notion 数据库行 + Stitch v2.1
+
+**分支：** `cursor/sources-notion-align-2517`
+
+- **React：** `/sources` 对齐 Stitch 订阅列表（汇总行、展开 `skipped`、顶栏「添加订阅」）；`Source.skipped` 类型补齐。
+- **Stitch：**屏 `c4ade577`（proxyctl - 来源）更新 HTML；本地 `ui/desktop/stitch/notion/sources.html`。
+
+---
+
+## 2026-12-12 — Stitch Notion 六屏同步 main 侧栏 IA
+
+**项目：** `5361420927868697464` · `update_screen` 推送 概览/节点/来源/链路/连接/诊断
+
+- 本地：`ui/desktop/stitch/notion/*.html`，生成脚本 `scripts/build-stitch-notion-screens.py`
+
+---
+
+## 2026-12-12 — Notion 侧栏壳对齐 Stitch 参照
+
+**分支：** `cursor/proxyctl-notion-shell-2517`
+
+- 运行时主壳改回 Stitch **`overview.html` 固定左侧栏**（概览 / 节点 / 来源 / 链路 / 连接 / 诊断），主区 `max-w-3xl` 留白。
+- 顶栏 Pill 选项卡移除；外观与配色、更新记录、运行状态移至侧栏底部。
+- 各页统一 `PageHeader`（大图标 + 标题 + 副标题）；节点页导入区与 Stitch 深色稿一致的嵌套列表样式。
+- 默认入口 `/` → `/overview`；节点工作台路由 `/nodes`。
+
+---
+
+## 2026-12-11 — P4.2 解锁手动标注（store + API + UI）
+
+**分支：** `cursor/proxyctl-p4-unlock-meta-803d`
+
+- `Node.meta.unlock`、`PUT/GET /api/nodes/{id}/unlock`、`proxyctl node unlock …`
+- 节点页解锁筛选、NF± 快捷标注；订阅刷新保留同 id 标注
+
+---
+
+## 2026-12-11 — P4.2 解锁探测设计 + 产品标识
+
+**分支：** `cursor/proxyctl-p4-unlock-design-803d`
+
+- [P4-UNLOCK-PROBE.md](./P4-UNLOCK-PROBE.md)、[P4-OVERVIEW.md](./P4-OVERVIEW.md)、[PRODUCT-IDENTITY.md](./PRODUCT-IDENTITY.md)
+
+---
+
+## 2026-12-11 — Stitch Obsidian 暗色 token + 五屏 HTML
+
+**分支：** `cursor/proxyctl-stitch-sync-803d`
+
+- `obsidian-proxy-dark.tokens.json` → **Cage 暗色** 配色；`scripts/check-stitch-tokens.sh`（CI）
+- 刷新 `stitch/dark/{nodes,sources,connections,diagnostics}.html`，新增 `dark/routes.html`（Stitch 屏 `70c2a10232a449bea076966c67d7c00d`）
+- 顶栏主导航增加 **链路** → `/routes`
+
+---
+
+## 2026-12-11 — 节点页批量测速走 delay-batch（P4.1 UI）
+
+**分支：** `cursor/proxyctl-delay-batch-ui-803d`
+
+- 「测速」对当前筛选列表调用 `POST /api/nodes/delay-batch`（50 分片、并发 8），替代逐个 `nodeDelay`
+
+---
+
+## 2026-12-11 — 节点页多跳 route 展示
+
+**分支：** `cursor/proxyctl-nodes-route-status-803d`
+
+- 多跳 / relay 当前 route 摘要；链路至「链路」页；`docs/BACKLOG-STATUS.md`
+
+---
+
+## 2026-12-11 — 链路页 relay 跳（P1.5 UI）
+
+**分支：** `cursor/proxyctl-ui-relay-803d`
+
+- 命名链构建器支持 url-test / fallback 中间跳；展示 relay 模板与当前 route
+
+---
+
+## 2026-12-11 — P2.7 订阅定时刷新
+
+**分支：** `cursor/proxyctl-p2-source-refresh-803d`
+
+- `Source.interval`、serve 后台扫描、订阅页间隔选择
+
+---
+
+## 2026-12-11 — P3.3 serve 与 Windows pipe
+
+**分支：** `cursor/proxyctl-p3-serve-803d`
+
+- `external-controller-pipe`、`go-winio`、serve 优雅退出、`GET /api/platform`
+
+---
+
+## 2026-12-11 — P1.5 Relay 策略组
+
+**分支：** `cursor/proxyctl-p1-relay-803d`
+
+- `RouteHop.relay` → compiler `pc_relay_*` 组；`POST /api/route` 支持 `hops` 数组
+
+---
+
+## 2026-12-11 — P3.2 TUN / 系统代理提示
+
+**分支：** `cursor/proxyctl-p3-tun-803d`
+
+- `diagnostics.tun_*`、`compiler tun` 段、`GET /api/tun/capabilities`、诊断页开关
+
+---
+
+## 2026-12-11 — P3.1 Chain Map
+
+**分支：** `cursor/proxyctl-p3-chain-map-803d`
+
+- `GET /api/chain-map`、连接页跳图与活动链样本
+
+---
+
+## 2026-12-11 — P2.6 importx 分享链接
+
+**分支：** `cursor/proxyctl-p2-importx-803d`
+
+- URI 末位 `@` 拆分、`ss://` 粘贴、协议对照 [P2-IMPORTX.md](./P2-IMPORTX.md)
+
+---
+
+## 2026-12-11 — P2.5 多订阅节点命名空间
+
+**分支：** `cursor/proxyctl-p2-namespaces-803d`
+
+- compiler：`<source>:<name>`、全目录 proxies、dialer-proxy 二遍解析
+- delay/check 使用 `ExitProxyName`
+
+---
+
+## 2026-12-11 — P2.4 链跳条件筛选
+
+**分支：** `cursor/proxyctl-p2-hop-filter-803d`
+
+- `RouteHop.filter`、`POST /api/chains/resolve`、激活时 TCP 解析
+- 链路页条件落地跳 + 预览
+
+---
+
+## 2026-12-11 — P2.3 跨订阅测速排行
+
+**分支：** `cursor/proxyctl-p2-speed-rank-803d`
+
+- `GET/POST /api/nodes/rank`、CLI `node rank`、节点页排行表
+
+---
+
+## 2026-12-11 — P2.2 直连域名白名单
+
+**分支：** `cursor/proxyctl-p2-rules-803d`
+
+- `direct_domains` → compiler `DOMAIN-SUFFIX,*,DIRECT` + `MATCH,ROUTE`
+- 诊断页编辑；禁止 MATCH,DIRECT
+
+---
+
+## 2026-12-11 — P2.1 DNS profile 编译进 mihomo
+
+**分支：** `cursor/proxyctl-p2-dns-803d`
+
+- `diagnostics.dns_policy` → compiler `dns` 块（off/system/cloudflare/google）
+- `docs/P2-DNS.md`
+
+---
+
+## 2026-12-11 — 外部参考补充（vpnkit / subs-check / Sub-Store）
+
+- [REFERENCE-EXTERNAL-APPS.md](./REFERENCE-EXTERNAL-APPS.md) 并入补充项目、链式基准、许可与 P2.5/P2.6
+- 快照：[REFERENCE-EXTERNAL-APPS-补充.md](./REFERENCE-EXTERNAL-APPS-补充.md)
+
+---
+
+## 2026-12-11 — P1.3 症状诊断预设
+
+**分支：** `cursor/proxyctl-p1-diag-presets-803d`
+
+- `GET/POST /api/diagnostics/presets` 三项预设（Workbench 对标）
+- 诊断页「症状排查」
+
+---
+
+## 2026-12-11 — P1.2 热重载后清空连接
+
+**分支：** `cursor/proxyctl-p1-flush-conns-803d`
+
+- `diagnostics.flush_connections_after_reload`；apply 成功后批量关闭隧道
+- `DELETE /api/connections` 关闭全部；连接页「关闭全部」
+
+---
+
+## 2026-12-11 — P1.1 命名链路 + 外部参考扩充
+
+**分支：** `cursor/proxyctl-p1-named-chains-803d`
+
+- Store `chains[]`、`active_chain_id`，至多 8 跳 `SetRouteHops`
+- `GET/POST/DELETE /api/chains`，`activate` / `delay`
+- 链路页 `/routes`；CLI `proxyctl chain …`、`route --hops`
+- [REFERENCE-EXTERNAL-APPS.md](./REFERENCE-EXTERNAL-APPS.md) 增加 **SublinkPro**、**SubBoost**（AGPL 注意）
+
+---
+
+## 2026-12-11 — P1.4：socks5h 链接导入（双参考 P1.4）
+
+**分支：** `cursor/proxyctl-socks5-uri-803d`
+
+- `POST /api/import/uri` + 订阅页「粘贴代理链接」（LumaRoute / Workbench 住宅槽位）
+- `importx` 白名单增加 `socks5`

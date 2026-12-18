@@ -1,0 +1,123 @@
+name: ci
+on:
+  push:
+    branches: [main, "cursor/**", "feat/**", "p8/**"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Typecheck desktop UI
+        working-directory: ui/desktop
+        run: npm ci && npx tsc --noEmit
+      - name: sync wails ui
+        run: bash scripts/sync-wails-ui.sh
+      - name: go vet
+        run: go vet ./...
+      - name: test
+        run: go test -count=1 ./...
+      - name: desktop wails tests
+        run: go test -count=1 -tags wails ./desktop/...
+      - name: no metacubex deps
+        run: bash scripts/check-no-metacubex.sh
+      - name: stitch obsidian tokens
+        run: bash scripts/check-stitch-tokens.sh
+      - name: wails D1 scaffold
+        run: bash scripts/check-wails-scaffold.sh
+      - name: wails build script
+        run: bash scripts/check-wails-build.sh
+      - name: benchmark relays script
+        run: bash -n scripts/benchmark-relays.sh
+
+  test-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - name: go vet
+        run: go vet ./...
+      - name: test
+        run: go test -count=1 ./...
+      - name: desktop wails tests
+        run: go test -count=1 -tags wails ./desktop/...
+      - name: no metacubex deps
+        shell: bash
+        run: bash scripts/check-no-metacubex.sh
+      - name: Windows ACL and store permission tests (verbose evidence)
+        run: go test -count=1 -v ./internal/fssec/... ./internal/store/... -timeout 300s
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - name: e2e
+        run: bash scripts/e2e-run.sh
+
+  windows-desktop:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Verify pinned Windows core
+        shell: pwsh
+        run: ./scripts/check-windows-core.ps1 -Work $env:RUNNER_TEMP
+      - name: Build Windows desktop executable
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+      - name: Build per-user installer
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+      - name: Check first-run setup and configuration preservation
+        run: go test ./internal/api -run '^TestWindowsSetup$' -count=1 -v
+      - name: Exercise installer and uninstall
+        shell: pwsh
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: ./scripts/test-installer.ps1
+      - name: Verify exclusive store lock across processes
+        run: go test ./internal/store -run '^TestStoreLockAcrossProcesses$' -count=1
+      - name: Windows core lifecycle regression tests
+        run: go test ./internal/core -run '^(TestWindows|TestStop)' -count=1 -timeout=60s -v
+      - name: Windows tray and session tests
+        run: go test ./internal/wintray ./internal/api -run '^(TestTray|TestWindowsTray|TestExitReminder|TestLoginOwnership|TestDesktopSession|TestShouldRestoreCore)' -count=1 -timeout=45s -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proxyctl-windows-amd64
+          path: |
+            desktop/build/bin/proxyctl.exe
+            desktop/build/bin/core.lock
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proxyctl-Setup-x64
+          path: desktop/build/installer/proxyctl-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,13 @@
+proxies:
+  - name: fake-transit
+    type: ss
+    server: 10.200.0.1
+    port: 18388
+    cipher: aes-128-gcm
+    password: e2e-test-pass
+  - name: fake-exit
+    type: ss
+    server: 10.200.0.1
+    port: 18389
+    cipher: aes-128-gcm
+    password: e2e-test-pass

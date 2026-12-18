@@ -1,0 +1,48 @@
+import type { DelayResult } from "../api";
+import { formatDelayLabel } from "./format";
+
+/** Keep in sync with `internal/api/delay_batch.go`. */
+export const MAX_DELAY_BATCH_IDS = 50;
+export const DEFAULT_DELAY_BATCH_CONCURRENCY = 8;
+
+export type NodeDelayResult = DelayResult & { node_id?: string };
+
+export function chunkNodeIds(ids: string[], chunkSize = MAX_DELAY_BATCH_IDS): string[][] {
+  if (chunkSize < 1) chunkSize = MAX_DELAY_BATCH_IDS;
+  const out: string[][] = [];
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    out.push(ids.slice(i, i + chunkSize));
+  }
+  return out;
+}
+
+/** Map batch API rows to node-id → latency label for the nodes table. */
+export function latencyLabelsFromDelayResults(
+  results: NodeDelayResult[],
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const row of results) {
+    const id = row.node_id;
+    if (!id) continue;
+    if (row.ok === false) {
+      next[id] = row.error?.trim() || "失败";
+      continue;
+    }
+    next[id] = formatDelayLabel(row);
+  }
+  return next;
+}
+
+/** Run `POST /api/nodes/delay-batch` in ≤50-id chunks (filtered list may be long). */
+export async function fetchLatencyLabelsForNodeIds(
+  nodeIds: string[],
+  batch: (ids: string[], concurrency?: number) => Promise<{ results: NodeDelayResult[] }>,
+  concurrency = DEFAULT_DELAY_BATCH_CONCURRENCY,
+): Promise<Record<string, string>> {
+  const merged: Record<string, string> = {};
+  for (const chunk of chunkNodeIds(nodeIds)) {
+    const r = await batch(chunk, concurrency);
+    Object.assign(merged, latencyLabelsFromDelayResults(r.results));
+  }
+  return merged;
+}

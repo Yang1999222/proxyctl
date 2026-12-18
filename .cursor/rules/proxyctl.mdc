@@ -1,0 +1,25 @@
+---
+description: proxyctl 硬约束
+alwaysApply: true
+---
+# 目标
+最终交付桌面版（Wails v2）。CLI 和 `serve` 只作开发、调试用。
+
+# 安全硬边界（任何 PR 都不得放宽）
+- mihomo 只监听 127.0.0.1，强制认证，skip-auth-prefixes 为空，allow-lan=false
+- 无链路时 MATCH,REJECT；链路失败不得回退 DIRECT
+- 控制面只用 Unix socket / named pipe，不开 external-controller TCP 端口，不开 external-ui
+- 桌面版不监听任何 TCP 端口（API 通过 Wails AssetServer 在进程内处理）
+- API 响应不得包含明文凭据；只有显式的“复制代理地址”可以返回明文
+- 订阅抓取失败不得自动改用直连
+- 禁止 import github.com/metacubex/*
+
+# 范围
+- TUN、直连白名单、住宅槽：保留代码，但放在“高级”开关后，默认关闭；不再扩展
+- 新功能先写进 docs/BACKLOG-STATUS.md 并得到确认，不要自行扩范围
+
+# 工作方式
+- 一个任务一个 PR；CI（go test + e2e + no-metacubex）全绿才能合并
+- 改安全相关代码时，必须新增对应的反向测试
+- 不提交 ui/desktop/dist 构建产物
+- shell 脚本开了 pipefail 时，避免 `| head` 之类会触发 SIGPIPE 的写法

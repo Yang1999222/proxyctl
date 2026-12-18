@@ -1,0 +1,206 @@
+// Package core launches and supervises the Mihomo binary as a detached child.
+//
+// GPL boundary: only exec a pinned mihomo binary — never import metacubex.
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/Yang1999222/proxyctl/internal/fssec"
+	"github.com/Yang1999222/proxyctl/internal/store"
+)
+
+// Paths groups on-disk locations needed to run the core.
+type Paths struct {
+	Binary     string
+	HomeDir    string // mihomo -d
+	Config     string // absolute config.yaml
+	PidFile    string
+	LogFile    string
+	Controller string
+}
+
+// PidRecord is persisted to core.pid.
+type PidRecord struct {
+	Created   uint64    `json:"windows_creation_time,omitempty"`
+	PID       int       `json:"pid"`
+	StartedAt time.Time `json:"started_at"`
+	Exe       string    `json:"exe"`
+	HomeDir   string    `json:"home_dir"`
+}
+
+// ResolveBinary finds mihomo. Order: explicit, PROXYCTL_CORE, Windows private core, data/bin, PATH.
+func ResolveBinary(explicit, dataBinDefault string) (string, error) {
+	candidates := []string{}
+	if explicit != "" {
+		candidates = append(candidates, explicit)
+	}
+	if p := os.Getenv("PROXYCTL_CORE"); p != "" {
+		candidates = append(candidates, p)
+	}
+	if runtime.GOOS == "windows" {
+		if exe, err := os.Executable(); err == nil {
+			candidates = append(candidates, filepath.Join(filepath.Dir(exe), "core", "mihomo.exe"))
+		}
+	}
+	if dataBinDefault != "" {
+		candidates = append(candidates, dataBinDefault)
+	}
+	for _, c := range candidates {
+		if st, err := os.Stat(c); err == nil && !st.IsDir() {
+			return c, nil
+		}
+	}
+	if p, err := exec.LookPath("mihomo"); err == nil {
+		return p, nil
+	}
+	if p, err := exec.LookPath("clash-meta"); err == nil {
+		return p, nil
+	}
+	if runtime.GOOS == "windows" {
+		return "", errors.New("未找到 Mihomo，请重新运行安装向导并勾选下载核心")
+	}
+	return "", errors.New("未找到 mihomo：请设置 PROXYCTL_CORE，或放到 ~/.local/share/proxyctl/bin/mihomo")
+}
+
+// TestConfig runs mihomo -t.
+func TestConfig(bin, home, config string) error {
+	cmd := exec.Command(bin, "-t", "-d", home, "-f", config)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("mihomo 配置预检失败：%w\n%s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// Start detaches mihomo and writes a pidfile.
+func Start(p Paths) error {
+	if p.Binary == "" || p.Config == "" || p.PidFile == "" || p.HomeDir == "" {
+		return errors.New("Start: incomplete paths")
+	}
+	if _, err := os.Stat(p.Config); err != nil {
+		return fmt.Errorf("缺少运行时配置：%w（请先 apply）", err)
+	}
+	unlock, err := lockLifecycle(p.PidFile)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := checkStart(p.PidFile); err != nil {
+		return err
+	}
+	if !isPipeControllerPath(p.Controller) {
+		_ = os.Remove(p.Controller)
+	}
+
+	if err := fssec.EnsurePrivateDir(filepath.Dir(p.LogFile)); err != nil {
+		return err
+	}
+	logF, err := os.OpenFile(p.LogFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	_ = fssec.EnsurePrivateFile(p.LogFile)
+	defer logF.Close()
+
+	cmd := exec.Command(p.Binary, "-d", p.HomeDir, "-f", p.Config)
+	cmd.Stdout = logF
+	cmd.Stderr = logF
+	cmd.SysProcAttr = coreProcessAttributes()
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("启动 mihomo 失败：%w", err)
+	}
+	exe, _ := filepath.EvalSymlinks(p.Binary)
+	rec := PidRecord{
+		PID:       cmd.Process.Pid,
+		StartedAt: time.Now().UTC(),
+		Exe:       exe,
+		HomeDir:   p.HomeDir,
+	}
+	defer cmd.Process.Release()
+	if err := recordChild(&rec); err != nil {
+		_ = cmd.Process.Kill()
+		return err
+	}
+	if err := WritePID(p.PidFile, rec); err != nil {
+		_ = cmd.Process.Kill()
+		return err
+	}
+
+	ctrl := childController(p.Controller, rec.PID)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		ok := Alive(ctx, ctrl)
+		cancel()
+		if ok && childReady(rec.PID) {
+			if !isPipeControllerPath(p.Controller) {
+				_ = os.Chmod(p.Controller, 0o600)
+			}
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err := startupTimeout(p, cmd.Process); err != nil {
+		return fmt.Errorf("mihomo 控制接口超时，清理失败：%w", err)
+	}
+	return errors.New("mihomo 控制接口 5s 内未就绪")
+}
+
+// Status describes controller health without requiring a trusted pidfile.
+type Status struct {
+	ControllerAlive bool   `json:"controller_alive"`
+	Version         string `json:"version,omitempty"`
+	PID             int    `json:"pid,omitempty"`
+	Message         string `json:"message"`
+}
+
+// Inspect prefers the controller socket.
+func Inspect(pidFile string, c Controller) Status {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if Alive(ctx, c) {
+		ver, _ := Version(ctx, c)
+		st := Status{ControllerAlive: true, Version: ver, Message: "mihomo 控制接口就绪"}
+		if rec, err := ReadPID(pidFile); err == nil && recordAlive(rec) {
+			st.PID = rec.PID
+		}
+		return st
+	}
+	if rec, err := ReadPID(pidFile); err == nil && recordAlive(rec) {
+		return Status{PID: rec.PID, Message: "pidfile 显示进程在跑，但控制接口未就绪"}
+	}
+	return Status{Message: "mihomo 未运行"}
+}
+
+func WritePID(path string, rec PidRecord) error {
+	b, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	return store.WriteBytes(path, append(b, '\n'))
+}
+
+func ReadPID(path string) (PidRecord, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return PidRecord{}, err
+	}
+	var rec PidRecord
+	if err := json.Unmarshal(b, &rec); err != nil {
+		return PidRecord{}, fmt.Errorf("pidfile 无效：%w", err)
+	}
+	if rec.PID <= 0 {
+		return PidRecord{}, errors.New("pidfile 无效")
+	}
+	return rec, nil
+}

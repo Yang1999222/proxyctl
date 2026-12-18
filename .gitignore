@@ -1,0 +1,8 @@
+# Vite build output (served by `proxyctl serve` / synced into desktop/frontend/dist)
+ui/desktop/dist/
+
+# Wails embed staging (populate via scripts/sync-wails-ui.sh)
+desktop/frontend/dist/*
+!desktop/frontend/dist/index.html
+desktop/build/
+desktop/frontend/wailsjs/

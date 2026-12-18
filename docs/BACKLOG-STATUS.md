@@ -1,0 +1,100 @@
+# proxyctl 功能 backlog 状态
+
+对照 [REFERENCE-EXTERNAL-APPS.md](./REFERENCE-EXTERNAL-APPS.md) 与 [PLAN.md](./PLAN.md)（2026-12-11）。
+
+## 阶段总览
+
+| 阶段 | 状态 | 说明 |
+|------|------|------|
+| P0 | ✅ | 见 [P0-STATUS.md](./P0-STATUS.md)、e2e |
+| P1.1–P1.5 | ✅ | 命名链、连接、诊断预设、socks5h、relay 组 + UI |
+| P2（P2.1–P2.10） | ✅ | 见 [P2-OVERVIEW.md](./P2-OVERVIEW.md)（URI 白名单已满） |
+| P3.1–P3.4 | ✅ | 含 [P3-WINDOWS-MANUAL.md](./P3-WINDOWS-MANUAL.md) |
+| P4.1 | ✅ | 批量 delay — [P4-OVERVIEW.md](./P4-OVERVIEW.md) |
+| P4.2 | ✅/📋 | 解锁 **手动标注** ✅；自动探测仍仅设计 — [P4-UNLOCK-PROBE.md](./P4-UNLOCK-PROBE.md) |
+| P7（P7.1–P7.4） | 🚧 | 多账号隔离浏览器配置与出口 Fail-Closed 门禁（`feat/p7-isolated-browsers` 已实现，待 Go CI 与真机验收） |
+| P7.5（P7.5.0a–P7.5.6） | ✅（已合入 `feat/p7-isolated-browsers` 并 push） | 基线修绿、Windows DACL、安全收口、浏览器启动加固（8 PR + 0b/3b） |
+| P8（P8.0–P8.3） | ✅/🚧（已合入 `feat/p7-isolated-browsers`，PR #74–#87；待真机验收与合入 main） | 持续出口守卫、漂移熔断、休眠唤醒联动、主动负向探测与审计报告；设计见 `docs/P8-DESIGN.md`（已拍板）；全栈验证见 [P8-VERIFICATION-REPORT.md](./P8-VERIFICATION-REPORT.md)；P8.3e（HTTP 接口 + UI 入口）开发中 |
+
+## Windows 桌面
+
+| 阶段 | 状态 | 范围 |
+|------|------|------|
+| P6 / P6.1 | 已合并 | Windows EXE 构建、核心身份核验与进程回归测试（#67、#68） |
+| P6.2 | 已实现，待交互验收 | 关闭到托盘、恢复窗口、完整退出、可选登录自启、沿用会话恢复、异常退出提醒 |
+| P6.3 | 开发中 | Windows 当前用户安装向导、快捷方式、首次初始化、可选安装已校验的核心、卸载与数据保留 |
+
+## 多账号隔离浏览器（P7）
+
+| 阶段 | 状态 | 范围 |
+|------|------|------|
+| P7.1 | 已实现，待 Go CI / 真机验收 | 独立浏览器配置（`BrowserProfile` / `ExitPolicy` / `FingerprintSpec`）持久化、凭据脱敏与 mihomo 多 `listeners`（仅 `127.0.0.1`、强制认证、按配置隔离代理链、无链/失败仅 `REJECT` 绝不回退 `DIRECT`）编译 |
+| P7.2 | 已实现，待 Go CI / 真机验收 | 出口 Fail-Closed 门禁（`exitgate`）：严格经对应配置认证代理探测真实出口 IP、国家代码与延迟；策略启用且探测失败或出口不匹配时拒绝启动 |
+| P7.3 | 已实现，待 Go CI / 真机验收 | 隔离浏览器启动与 `/api/profiles` 接口：独立 `--user-data-dir`、DNS/WebRTC 防泄漏加固、随浏览器进程生命周期销毁的本地认证桥接与 Windows Job Object 校验 |
+| P7.4 | 已实现，待真机联调（Vite 构建通过） | 桌面端多账号浏览器配置管理页面（配置增删改、代理链绑定、出口门禁策略、预检与运行状态启停/重置） |
+
+## P7.5 安全收口与启动加固（8 个独立 PR）
+
+| 阶段 | 状态 | 分支 / 提交 | 范围 |
+|---|---|---|---|
+| P7.5.0a（PR S） | ✅（已本地合并） | `p7.5/0a-windows-acl` (`c4faaf1`) | Windows 数据目录及含凭据文件（`sources.json`、`config.yaml`、`serve.token`、`desktop-session.json`、`core.pid`、浏览器配置目录等）显式设置 NTFS Protected DACL（`golang.org/x/sys/windows`，仅限当前用户、`SYSTEM`、`Administrators`，消除继承权限暴露风险；排在 PR T 之前） |
+| P7.5.0（PR T） | ✅（已本地合并） | `p7.5/0-windows-tests`（`5d39ce2`） | 修复 Windows 下既有测试失败（`desktop_update_test` 多平台、`DIRECT` mihomo 名脱敏、store ACL） |
+| P7.5.1（PR 1） | ✅（已本地合并） | `p7.5/1-wails-shutdown` (`b99f352`) | 保留 `*api.Server` 句柄，在 `WailsApp.Shutdown` 停止核心前先以并发 5s 上限调用 `srv.Shutdown()` 清理受管浏览器与本地认证桥接 |
+| P7.5.2（PR 2） | ✅（已本地合并） | `p7.5/2-updatecheck-blockedhost`（`8d86c0f`） | `BlockedManifestHost` 主机变体 + 重定向 HTTPS；注入 `http.Client` 经 `wrapManifestHTTPClient` 同款 `CheckRedirect`；DNS 重绑定记入 Deferred |
+| P7.5.0b（PR lock） | ✅（已本地合并） | `p7.5/0b-lock-private-acl` (`25ea248`) | `OpenPrivateFile`：`AcquireLock` 创建 `store.lock` 时即带受保护 DACL，与 `sources.json` 同标准 |
+| P7.5.3（PR 2b） | ⏭️ Deferred | — | 无进程内下载更新包；「下载后校验 SHA256」无落点。更新 UI 展示 SHA256 属可选体验增强，留作日后单独立项时再确认 |
+| P7.5.4（PR 3） | ✅（已本地合并） | `p7.5/4-serve-origin-port` + `p7.5/4b`（`a5f8d3c`） | Origin 端口取自监听器；bootstrap cookie：`same-origin` 或 top-level `Sec-Fetch-Site: none` + navigate/document |
+| P7.5.5（PR 4） | ✅（已本地合并） | `p7.5/5-proxy-url-post`（`2188b85`） | `/api/proxy-url` 与 profile 同款改为 `POST`（GET 405 + `Cache-Control: no-store`）；概览/连接页取消轮询拉凭据 |
+| P7.5.6（PR 5） | ✅（已本地合并） | `p7.5/6-browser-launch-hardening` | 启动参数：`host-resolver`、`proxy-bypass-list=<-loopback>`、`disable-quic`、`accept-lang` + Preferences `intl.accept_languages` |
+
+### P7.5 安全待办与红线说明
+
+- `assertConfigNoDirectLeak` 目前对整段编译 YAML 做子串匹配，节点密码、主机名、SNI 中含 `DIRECT` 也会误报（只会导致编译失败、不会造成直连泄漏）；是否改为结构化检查待拍板，属于红线守卫改动，须经明确批准后方可实施。
+
+## P8 持续出口守卫与负向探测
+
+| 阶段 | 状态 | 范围 |
+|---|---|---|
+| P8.0 | ✅（#74） | CI：Windows / Linux 矩阵跑全量 `go test` 与 `go vet`；后续追加桌面端 `tsc --noEmit` 守卫（#86） |
+| P8.1 | ✅（#76–#79） | 持续出口守卫存储与编译器：CN IPv4/IPv6 离线一票否决（全局配置生效）、多级 `AnchorMode`、支持地区清单（仅绑定 AI 规则预设或显式启用时生效）、48h 历史与重置防碰撞、`CircuitBreakState` 独立保留与熔断编译 `REJECT` |
+| P8.1a | ✅（#76） | CN 一票否决纯函数 + APNIC 内置 IPv4/IPv6 数据 + `scripts/gen-cn-cidrs.go`（P8.2a 起在 `Evaluate` 中生效） |
+| P8.1b | ✅（#77） | ExitPolicy / AnchorMode / Anchor / MonitorInterval 存储与旧 JSON 迁移 |
+| P8.1c | ✅（#78） | CircuitBreak 侧车 + compile REJECT；PUT 不能清除；重启保留 |
+| P8.1d | ✅（#79） | 48h IP 历史（盐化 HMAC）+ 碰撞检测；reset 快照不清历史 |
+| P8.2a | ✅（#80） | Supervisor 周期探测/漂移判定（注入 clock+prober）；失败不解锁；漂移当拍合闸；`Evaluate` 内 CN 一票否决 |
+| P8.2b | ✅（#81） | `Bridge.Lock/Unlock`（锁定返回 503）、熔断切断隧道、Bridge 转发前拒绝 localhost / 回环目标（含 IPv6） |
+| P8.2c | ✅（#83） | 挂起时 `LockAll`，唤醒后防抖重验 |
+| P8.2 | ✅（#80–#83） | 连续监督器与休眠唤醒联动：`Supervisor` 周期漂移探测、`CloseConnectionsByChainPrefix`、`Bridge.Lock/Unlock`（默认 `CloseBrowserOnBreak=false` 仅锁桥接返回 503，硬前提：① WebRTC UDP 已关、② 本地 DNS 已禁、③ 无绕过代理列表）、`WM_POWERBROADCAST` 挂起自锁与唤醒重验 |
+| P8.3a | ✅（#86/#87） | 5 项负向泄漏探测（`internal/probe/negative.go`），三态结果 |
+| P8.3b | ✅（#86/#87） | 隔离浏览器首次启动打开 `proxyctl.invalid` 一次性自检页 |
+| P8.3c | ✅（#86/#87） | 本地脱敏 Markdown 审计报告（`internal/diag/report.go`） |
+| P8.3d | ✅（#86/#87） | `ProfilesPage` 拆分为 `profiles/` 组件 |
+| P8 confirm-anchor | ✅（#86/#87） | `POST /api/profiles/{id}/confirm-anchor` 清除熔断并解锁桥接 + 环境页「确认出口锚点」UI |
+| P8.3e | 🚧 用户已确认（2026-12-18），开发中 | 负向探测与审计报告 HTTP 接口 + UI 入口：`/api` 下仅 `POST` 的端点（如运行负向探测、生成脱敏 Markdown 审计报告），响应不含明文凭据或完整 IP；UI 入口替换现有「后续接入」占位 |
+| P8.3 | ✅/🚧（P8.3a–d 已合入；P8.3e 开发中） | 主动负向探测与审计报告：IPv6 直连、UDP/53 DNS、STUN、代理鉴权失效、非回环暴露 5 项三态探测，Windows `TZ`/页面时区实测校验，**受管环境自检**：`Fingerprint.Lang` / `accept-lang` 与 `ExitPolicy` 出口国家一致性；Markdown 本地脱敏审计报告，`ProfilesPage` 模块拆解与 100% CI 守卫 |
+
+## 暂缓（Deferred，不进主线）
+
+- 更新清单/manifest 请求的 DNS 重绑定防护（公网域名解析到 loopback 时需在 `net.Dialer.Control` 钩子里拒绝实际连接 IP）；`updatecheck` 当前仅做 URL 主机名字符串检查（P7.5.2 已记录，未实施）
+- 更新提示页内嵌 SHA256 + 官方下载链 + `Get-FileHash` 指引（`manual_install_only` 下属可选 UX，P7.5.3 标 Deferred）
+- 按配置可选的零网络权限本地 MV3 扩展（Chrome 137+ 品牌版限制 `--load-extension`，先以 CLI 参数 + `Preferences` 为主，后续仅作单配置可选项）
+- 非受管浏览器进程检测（进程扫描侵入性强且易误报；未来若做仅提示不阻断）
+- 单文件 PNG/JPEG/PDF 元数据按需清洗（偏离代理与隔离核心定位，需对照 [PRODUCT-IDENTITY.md](./PRODUCT-IDENTITY.md) 评估后再定）
+- ~~**P8 候选**：`browserlaunch.Bridge` 在转发前拒绝目标为 localhost / 回环 IP（含 IPv6）的请求~~ — ✅ 已在 P8.2b（#81）完成
+- **P7.5 收尾 / P8.0 前**：`ResolveBinary` 回退到 PATH 且 sha256 与 `core.lock` 不符时，错误信息应提示正确安装路径（Windows：`%LocalAppData%\proxyctl\data\bin\mihomo.exe` 或安装目录 `{proxyctl.exe}\core\mihomo.exe`）及锁定版本；**Windows 是否取消 PATH 回退** — 待产品决定
+
+## 文档索引
+
+- 测试计划（unit / e2e / manual）：[TEST-PLAN.md](./TEST-PLAN.md)
+- 外部对照矩阵：[REFERENCE-EXTERNAL-APPS.md](./REFERENCE-EXTERNAL-APPS.md)
+- P8 全栈验证报告：[P8-VERIFICATION-REPORT.md](./P8-VERIFICATION-REPORT.md)
+- 桌面 UI：[UI-STITCH.md](./UI-STITCH.md)、[UI-DARK-CAGE.md](./UI-DARK-CAGE.md)、[UI-CHANGELOG.md](./UI-CHANGELOG.md)
+
+## 可选后续（未列入矩阵）
+
+- URI → compiler 联调单测（vmess/vless）— ✅ `compiler/import_uri_compile_test.go`、见 [TEST-PLAN.md](./TEST-PLAN.md)
+- Stitch MCP 暗色五屏 + Obsidian token 同步 — ✅ `stitch/dark/`、`obsidian-proxy-dark.tokens.json`、`scripts/check-stitch-tokens.sh`
+- Windows TUN / pipe 真机验收手册 — ✅ [P3-WINDOWS-MANUAL.md](./P3-WINDOWS-MANUAL.md)
+- 应用正式名称 — 📋 [PRODUCT-IDENTITY.md](./PRODUCT-IDENTITY.md)（CLI 暂用 proxyctl）
+- mihomo 版本策略（`core.lock`）— ✅ [CORE-LOCK.md](./CORE-LOCK.md)、`proxyctl core lock`、`scripts/pin-mihomo-core-lock.sh`
+- 批量 delay — ✅ API + 节点页「测速」走 `delay-batch`（解锁探测仍不做）

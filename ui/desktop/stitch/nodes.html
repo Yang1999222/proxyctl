@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>proxyctl — 节点</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "surface-bright": "#f9f9f8",
+            "on-secondary-fixed": "#00201b",
+            "on-tertiary-fixed-variant": "#4b4736",
+            "on-primary": "#ffffff",
+            "on-secondary": "#ffffff",
+            "secondary": "#006b5d",
+            "on-tertiary-fixed": "#1f1c0d",
+            "surface-dim": "#dadad9",
+            "error": "#ba1a1a",
+            "on-primary-fixed": "#1d1c16",
+            "primary-fixed-dim": "#cbc6bd",
+            "on-secondary-container": "#006f61",
+            "primary-fixed": "#e7e2d9",
+            "secondary-fixed": "#99f3e0",
+            "error-container": "#ffdad6",
+            "on-background": "#1a1c1c",
+            "on-primary-container": "#a19d95",
+            "secondary-container": "#96f0de",
+            "surface-container-lowest": "#ffffff",
+            "inverse-on-surface": "#f1f1f0",
+            "surface-container-high": "#e8e8e7",
+            "secondary-fixed-dim": "#7cd7c5",
+            "surface-variant": "#e2e2e2",
+            "primary": "#21201a",
+            "on-error-container": "#93000a",
+            "surface-container-low": "#f3f4f3",
+            "on-primary-fixed-variant": "#494740",
+            "outline": "#7a776e",
+            "tertiary-fixed": "#eae2cb",
+            "on-tertiary": "#ffffff",
+            "on-secondary-fixed-variant": "#005046",
+            "background": "#f9f9f8",
+            "inverse-primary": "#cbc6bd",
+            "tertiary": "#232011",
+            "surface-container": "#eeeeed",
+            "surface-container-highest": "#e2e2e2",
+            "surface-tint": "#615e57",
+            "on-tertiary-container": "#a49e88",
+            "surface": "#f9f9f8",
+            "primary-container": "#37352f",
+            "tertiary-fixed-dim": "#cdc6b0",
+            "tertiary-container": "#393525",
+            "on-surface": "#1a1c1c",
+            "outline-variant": "#cbc6bc",
+            "on-surface-variant": "#49473f",
+            "on-error": "#ffffff",
+            "inverse-surface": "#2f3130"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {
+            "space-sm": "0.5rem",
+            "gutter": "1rem",
+            "space-xl": "2.5rem",
+            "space-xs": "0.25rem",
+            "space-lg": "1.5rem",
+            "space-md": "1rem",
+            "margin": "2rem"
+          },
+          "fontFamily": {
+            "mono-sm": ["JetBrains Mono"],
+            "title-lg": ["Inter"],
+            "body-lg": ["Inter"],
+            "body-sm": ["Inter"],
+            "headline-sm": ["Inter"],
+            "title-md": ["Inter"],
+            "headline-md": ["Inter"],
+            "body-md": ["Inter"],
+            "headline-lg": ["Inter"],
+            "label-sm": ["Inter"],
+            "mono-md": ["JetBrains Mono"],
+            "label-md": ["Inter"]
+          },
+          "fontSize": {
+            "mono-sm": ["12px", { "lineHeight": "16px", "fontWeight": "400" }],
+            "title-lg": ["16px", { "lineHeight": "22px", "fontWeight": "600" }],
+            "body-lg": ["15px", { "lineHeight": "22px", "fontWeight": "400" }],
+            "body-sm": ["13px", { "lineHeight": "18px", "fontWeight": "400" }],
+            "headline-sm": ["18px", { "lineHeight": "24px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+            "title-md": ["14px", { "lineHeight": "20px", "fontWeight": "600" }],
+            "headline-md": ["22px", { "lineHeight": "28px", "letterSpacing": "-0.015em", "fontWeight": "600" }],
+            "body-md": ["14px", { "lineHeight": "20px", "fontWeight": "400" }],
+            "headline-lg": ["28px", { "lineHeight": "36px", "letterSpacing": "-0.02em", "fontWeight": "600" }],
+            "label-sm": ["11px", { "lineHeight": "14px", "fontWeight": "500" }],
+            "mono-md": ["13px", { "lineHeight": "18px", "fontWeight": "400" }],
+            "label-md": ["12px", { "lineHeight": "16px", "fontWeight": "500" }]
+          }
+        }
+      }
+    };
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+      vertical-align: middle;
+      user-select: none;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body-md text-body-md antialiased">
+<!-- Fixed SideNavBar -->
+<aside class="fixed left-0 top-0 bottom-0 w-60 flex flex-col justify-between bg-surface-container-low dark:bg-inverse-surface border-r border-outline-variant dark:border-on-surface-variant">
+<div class="flex flex-col h-full px-3 py-4 justify-between">
+<div>
+<!-- Brand Header -->
+<div class="flex items-center gap-2.5 px-2.5 py-2 mb-4">
+<div class="w-7 h-7 rounded-lg bg-primary-container text-on-primary flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[16px]">terminal</span>
+</div>
+<div class="min-w-0">
+<div class="text-title-lg font-title-lg text-on-surface dark:text-inverse-on-surface leading-tight">proxyctl</div>
+<div class="text-mono-sm font-mono-sm text-on-surface-variant">SOCKS5 / HTTP</div>
+</div>
+</div>
+<!-- Navigation Items -->
+<nav aria-label="主导航" class="space-y-0.5">
+<a class="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-label-md font-label-md text-on-surface-variant dark:text-surface-variant hover:bg-surface-container dark:hover:bg-primary-container hover:text-on-surface dark:hover:text-inverse-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[18px]">dashboard</span>
+<span>概览</span>
+</a>
+<a class="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-label-md font-label-md text-on-surface-variant dark:text-surface-variant hover:bg-surface-container dark:hover:bg-primary-container hover:text-on-surface dark:hover:text-inverse-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[18px]">dns</span>
+<span>来源</span>
+</a>
+<a aria-current="page" class="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-label-md font-label-md bg-surface-container text-primary dark:text-inverse-primary font-semibold hover:bg-surface-container dark:hover:bg-primary-container transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[18px]">hub</span>
+<span>节点</span>
+</a>
+<a class="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-label-md font-label-md text-on-surface-variant dark:text-surface-variant hover:bg-surface-container dark:hover:bg-primary-container hover:text-on-surface dark:hover:text-inverse-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[18px]">route</span>
+<span>链路</span>
+</a>
+<a class="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-label-md font-label-md text-on-surface-variant dark:text-surface-variant hover:bg-surface-container dark:hover:bg-primary-container hover:text-on-surface dark:hover:text-inverse-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[18px]">receipt_long</span>
+<span>日志</span>
+</a>
+<a class="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-label-md font-label-md text-on-surface-variant dark:text-surface-variant hover:bg-surface-container dark:hover:bg-primary-container hover:text-on-surface dark:hover:text-inverse-on-surface transition-colors duration-150" href="#">
+<span class="material-symbols-outlined text-[18px]">settings</span>
+<span>设置</span>
+</a>
+</nav>
+</div>
+<!-- Bottom Status Pill -->
+<div class="px-2 pt-2">
+<div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary-container/60 text-on-secondary-container text-label-md font-label-md">
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+<span>运行中</span>
+</div>
+</div>
+</div>
+</aside>
+<!-- Main Workspace + Side Peek -->
+<div class="ml-60 flex min-h-screen bg-surface">
+<!-- Main Content Canvas -->
+<main class="flex-1 min-w-0 px-8 py-6">
+<!-- 1. Notion Callout Banner -->
+<div class="flex items-center gap-2.5 bg-tertiary-fixed text-on-tertiary-fixed rounded-lg px-4 py-3 mb-6">
+<span class="material-symbols-outlined text-[18px] text-on-tertiary-fixed-variant">info</span>
+<span class="font-body-sm text-body-sm">选择出口后需要应用变更才会生效</span>
+</div>
+<!-- 2. Page Header -->
+<div class="flex items-center gap-3 mb-5">
+<span class="material-symbols-outlined text-[26px] text-on-surface-variant">hub</span>
+<h1 class="font-headline-lg text-headline-lg text-on-surface">节点</h1>
+</div>
+<!-- 3. View Toolbar Row -->
+<div class="flex flex-wrap items-center justify-between gap-4 border-b border-outline-variant/60 pb-2.5 mb-1">
+<!-- Left Tabs -->
+<div class="flex items-center gap-5">
+<button class="pb-2 -mb-[11px] border-b-2 border-primary font-title-md text-title-md text-on-surface" type="button">
+            全部
+          </button>
+<button class="pb-2 -mb-[11px] border-b-2 border-transparent font-body-md text-body-md text-on-surface-variant hover:text-on-surface transition-colors" type="button">
+            airport1
+          </button>
+</div>
+<!-- Right Controls -->
+<div class="flex items-center gap-2">
+<div class="relative">
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none">search</span>
+<input class="w-44 pl-8 pr-3 py-1 bg-surface-container-lowest border border-outline-variant rounded-lg font-body-sm text-body-sm text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none focus:border-primary" placeholder="搜索节点…" type="text"/>
+</div>
+<button class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-outline-variant bg-surface-container-lowest hover:bg-surface-container text-on-surface-variant font-label-md text-label-md transition-colors" type="button">
+<span class="material-symbols-outlined text-[15px]">filter_list</span>
+<span>类型</span>
+</button>
+<button class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-outline-variant bg-surface-container-lowest hover:bg-surface-container text-on-surface-variant font-label-md text-label-md transition-colors" type="button">
+<span class="material-symbols-outlined text-[15px]">dns</span>
+<span>来源</span>
+</button>
+<button class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-outline-variant bg-transparent hover:bg-surface-container text-on-surface font-label-md text-label-md transition-colors" type="button">
+<span class="material-symbols-outlined text-[15px]">speed</span>
+<span>批量测速</span>
+</button>
+</div>
+</div>
+<!-- 4. Notion Database Table View -->
+<div class="overflow-x-auto">
+<table class="w-full border-collapse text-left">
+<thead>
+<tr class="border-b border-outline-variant/60 text-on-surface-variant font-label-md text-label-md">
+<th class="py-2.5 pr-4 font-medium">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[15px] text-outline">title</span>
+<span>名称</span>
+</div>
+</th>
+<th class="py-2.5 px-3 font-medium">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[15px] text-outline">label</span>
+<span>类型</span>
+</div>
+</th>
+<th class="py-2.5 px-3 font-medium">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[15px] text-outline">language</span>
+<span>服务器</span>
+</div>
+</th>
+<th class="py-2.5 px-3 font-medium">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[15px] text-outline">dns</span>
+<span>来源</span>
+</div>
+</th>
+<th class="py-2.5 px-3 font-medium">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[15px] text-outline">schedule</span>
+<span>延迟</span>
+</div>
+</th>
+<th class="py-2.5 pl-3 text-right font-medium w-28"></th>
+</tr>
+</thead>
+<tbody class="divide-y divide-outline-variant/50">
+<!-- Row 1: HK-01 -->
+<tr class="hover:bg-surface-container-low/70 transition-colors">
+<td class="py-3 pr-4 font-body-md text-body-md text-on-surface font-medium">HK-01</td>
+<td class="py-3 px-3">
+<span class="inline-block px-2 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-mono-sm text-mono-sm">ss</span>
+</td>
+<td class="py-3 px-3 font-mono-md text-mono-md text-on-surface-variant">hk1.example.net:8388</td>
+<td class="py-3 px-3 font-body-sm text-body-sm text-on-surface-variant">airport1</td>
+<td class="py-3 px-3 font-mono-sm text-mono-sm text-secondary">132 ms</td>
+<td class="py-3 pl-3 text-right">
+<span class="inline-flex items-center px-2 py-0.5 rounded-lg bg-secondary-container/70 text-on-secondary-container font-label-sm text-label-sm">当前出口</span>
+</td>
+</tr>
+<!-- Row 2: HK-02 -->
+<tr class="hover:bg-surface-container-low/70 transition-colors">
+<td class="py-3 pr-4 font-body-md text-body-md text-on-surface font-medium">HK-02</td>
+<td class="py-3 px-3">
+<span class="inline-block px-2 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-mono-sm text-mono-sm">vless</span>
+</td>
+<td class="py-3 px-3 font-mono-md text-mono-md text-on-surface-variant">hk2.example.net:443</td>
+<td class="py-3 px-3 font-body-sm text-body-sm text-on-surface-variant">airport1</td>
+<td class="py-3 px-3 font-mono-sm text-mono-sm text-secondary">148 ms</td>
+<td class="py-3 pl-3 text-right">
+<button class="px-2.5 py-1 rounded-lg border border-outline-variant bg-transparent hover:bg-surface-container text-on-surface font-label-md text-label-md transition-colors" type="button">设为出口</button>
+</td>
+</tr>
+<!-- Row 3: JP-01 -->
+<tr class="hover:bg-surface-container-low/70 transition-colors">
+<td class="py-3 pr-4 font-body-md text-body-md text-on-surface font-medium">JP-01</td>
+<td class="py-3 px-3">
+<span class="inline-block px-2 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-mono-sm text-mono-sm">trojan</span>
+</td>
+<td class="py-3 px-3 font-mono-md text-mono-md text-on-surface-variant">jp1.example.net:443</td>
+<td class="py-3 px-3 font-body-sm text-body-sm text-on-surface-variant">airport1</td>
+<td class="py-3 px-3 font-mono-sm text-mono-sm text-secondary">96 ms</td>
+<td class="py-3 pl-3 text-right">
+<button class="px-2.5 py-1 rounded-lg border border-outline-variant bg-transparent hover:bg-surface-container text-on-surface font-label-md text-label-md transition-colors" type="button">设为出口</button>
+</td>
+</tr>
+<!-- Row 4: JP-02 (Highlighted as open in side peek) -->
+<tr class="bg-surface-container-low transition-colors">
+<td class="py-3 pr-4 font-body-md text-body-md text-on-surface font-semibold">JP-02</td>
+<td class="py-3 px-3">
+<span class="inline-block px-2 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-mono-sm text-mono-sm">vless</span>
+</td>
+<td class="py-3 px-3 font-mono-md text-mono-md text-on-surface-variant">jp2.example.net:443</td>
+<td class="py-3 px-3 font-body-sm text-body-sm text-on-surface-variant">airport1</td>
+<td class="py-3 px-3 font-mono-sm text-mono-sm text-secondary">112 ms</td>
+<td class="py-3 pl-3 text-right">
+<button class="px-2.5 py-1 rounded-lg border border-outline-variant bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md transition-colors" type="button">设为出口</button>
+</td>
+</tr>
+<!-- Row 5: SG-01 -->
+<tr class="hover:bg-surface-container-low/70 transition-colors">
+<td class="py-3 pr-4 font-body-md text-body-md text-on-surface font-medium">SG-01</td>
+<td class="py-3 px-3">
+<span class="inline-block px-2 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-mono-sm text-mono-sm">hysteria2</span>
+</td>
+<td class="py-3 px-3 font-mono-md text-mono-md text-on-surface-variant">sg1.example.net:8443</td>
+<td class="py-3 px-3 font-body-sm text-body-sm text-on-surface-variant">airport1</td>
+<td class="py-3 px-3 font-mono-sm text-mono-sm text-secondary">165 ms</td>
+<td class="py-3 pl-3 text-right">
+<button class="px-2.5 py-1 rounded-lg border border-outline-variant bg-transparent hover:bg-surface-container text-on-surface font-label-md text-label-md transition-colors" type="button">设为出口</button>
+</td>
+</tr>
+<!-- Row 6: US-01 -->
+<tr class="hover:bg-surface-container-low/70 transition-colors">
+<td class="py-3 pr-4 font-body-md text-body-md text-on-surface font-medium">US-01</td>
+<td class="py-3 px-3">
+<span class="inline-block px-2 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-mono-sm text-mono-sm">vless</span>
+</td>
+<td class="py-3 px-3 font-mono-md text-mono-md text-on-surface-variant">us1.example.net:443</td>
+<td class="py-3 px-3 font-body-sm text-body-sm text-on-surface-variant">airport1</td>
+<td class="py-3 px-3 font-body-sm text-body-sm text-error">超时</td>
+<td class="py-3 pl-3 text-right">
+<button class="px-2.5 py-1 rounded-lg border border-outline-variant bg-transparent hover:bg-surface-container text-on-surface font-label-md text-label-md transition-colors" type="button">设为出口</button>
+</td>
+</tr>
+<!-- Row 7: TW-01 -->
+<tr class="hover:bg-surface-container-low/70 transition-colors">
+<td class="py-3 pr-4 font-body-md text-body-md text-on-surface font-medium">TW-01</td>
+<td class="py-3 px-3">
+<span class="inline-block px-2 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-mono-sm text-mono-sm">ss</span>
+</td>
+<td class="py-3 px-3 font-mono-md text-mono-md text-on-surface-variant">tw1.example.net:8388</td>
+<td class="py-3 px-3 font-body-sm text-body-sm text-on-surface-variant">airport1</td>
+<td class="py-3 px-3 font-mono-sm text-mono-sm text-outline">—</td>
+<td class="py-3 pl-3 text-right">
+<button class="px-2.5 py-1 rounded-lg border border-outline-variant bg-transparent hover:bg-surface-container text-on-surface font-label-md text-label-md transition-colors" type="button">设为出口</button>
+</td>
+</tr>
+<!-- Row 8: KR-01 -->
+<tr class="hover:bg-surface-container-low/70 transition-colors">
+<td class="py-3 pr-4 font-body-md text-body-md text-on-surface font-medium">KR-01</td>
+<td class="py-3 px-3">
+<span class="inline-block px-2 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-mono-sm text-mono-sm">trojan</span>
+</td>
+<td class="py-3 px-3 font-mono-md text-mono-md text-on-surface-variant">kr1.example.net:443</td>
+<td class="py-3 px-3 font-body-sm text-body-sm text-on-surface-variant">airport1</td>
+<td class="py-3 px-3 font-mono-sm text-mono-sm text-secondary">88 ms</td>
+<td class="py-3 pl-3 text-right">
+<button class="px-2.5 py-1 rounded-lg border border-outline-variant bg-transparent hover:bg-surface-container text-on-surface font-label-md text-label-md transition-colors" type="button">设为出口</button>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</main>
+<!-- Right Side Peek Panel (420px) -->
+<aside class="w-[420px] shrink-0 bg-surface-container-lowest border-l border-outline-variant flex flex-col justify-between p-6">
+<div>
+<!-- Top Bar -->
+<div class="flex items-center justify-between mb-6">
+<div class="flex items-center gap-1">
+<button class="p-1 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors" title="关闭" type="button">
+<span class="material-symbols-outlined text-[18px]">keyboard_double_arrow_right</span>
+</button>
+<button class="p-1 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors" title="展开" type="button">
+<span class="material-symbols-outlined text-[18px]">open_in_full</span>
+</button>
+</div>
+<button class="p-1 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors" title="更多" type="button">
+<span class="material-symbols-outlined text-[18px]">more_horiz</span>
+</button>
+</div>
+<!-- Title -->
+<h2 class="font-headline-md text-headline-md text-on-surface mb-6">JP-02</h2>
+<!-- 2-Column Notion Property List -->
+<div class="space-y-3.5 text-body-sm font-body-sm">
+<div class="grid grid-cols-[110px_1fr] items-center gap-2">
+<div class="flex items-center gap-1.5 text-on-surface-variant">
+<span class="material-symbols-outlined text-[15px] text-outline">label</span>
+<span>类型</span>
+</div>
+<div>
+<span class="inline-block px-2 py-0.5 rounded-lg bg-surface-container text-on-surface-variant font-mono-sm text-mono-sm">vless</span>
+</div>
+</div>
+<div class="grid grid-cols-[110px_1fr] items-center gap-2">
+<div class="flex items-center gap-1.5 text-on-surface-variant">
+<span class="material-symbols-outlined text-[15px] text-outline">language</span>
+<span>服务器</span>
+</div>
+<div class="font-mono-md text-mono-md text-on-surface">jp2.example.net</div>
+</div>
+<div class="grid grid-cols-[110px_1fr] items-center gap-2">
+<div class="flex items-center gap-1.5 text-on-surface-variant">
+<span class="material-symbols-outlined text-[15px] text-outline">tag</span>
+<span>端口</span>
+</div>
+<div class="font-mono-md text-mono-md text-on-surface">443</div>
+</div>
+<div class="grid grid-cols-[110px_1fr] items-center gap-2">
+<div class="flex items-center gap-1.5 text-on-surface-variant">
+<span class="material-symbols-outlined text-[15px] text-outline">dns</span>
+<span>来源</span>
+</div>
+<div class="text-on-surface">airport1</div>
+</div>
+<div class="grid grid-cols-[110px_1fr] items-center gap-2">
+<div class="flex items-center gap-1.5 text-on-surface-variant">
+<span class="material-symbols-outlined text-[15px] text-outline">key</span>
+<span>UUID</span>
+</div>
+<div class="text-on-surface-variant">•••••••• <span class="text-outline">(已隐藏)</span></div>
+</div>
+<div class="grid grid-cols-[110px_1fr] items-center gap-2">
+<div class="flex items-center gap-1.5 text-on-surface-variant">
+<span class="material-symbols-outlined text-[15px] text-outline">lock</span>
+<span>TLS</span>
+</div>
+<div class="text-on-surface">开</div>
+</div>
+<div class="grid grid-cols-[110px_1fr] items-center gap-2">
+<div class="flex items-center gap-1.5 text-on-surface-variant">
+<span class="material-symbols-outlined text-[15px] text-outline">fingerprint</span>
+<span>节点 ID</span>
+</div>
+<div class="font-mono-sm text-mono-sm text-on-surface-variant">n_7c21e0</div>
+</div>
+</div>
+<!-- Muted Note -->
+<p class="mt-6 pt-4 border-t border-outline-variant/60 font-body-sm text-body-sm text-outline">
+          凭据不在界面中显示
+        </p>
+</div>
+<!-- Bottom Action Buttons -->
+<div class="flex items-center gap-2.5 pt-6 border-t border-outline-variant/60">
+<button class="px-3.5 py-1.5 rounded-lg bg-primary-container hover:bg-primary text-on-primary font-label-md text-label-md transition-colors" type="button">
+          设为出口
+        </button>
+<button class="px-3.5 py-1.5 rounded-lg border border-outline-variant bg-transparent hover:bg-surface-container text-on-surface font-label-md text-label-md transition-colors" type="button">
+          测速
+        </button>
+</div>
+</aside>
+</div>
+</body></html>

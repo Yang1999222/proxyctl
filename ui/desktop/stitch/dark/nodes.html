@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Clash Cage — 内置代理</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "background": "#121212",
+            "surface": "#121212",
+            "surface-card": "#1a1a1a",
+            "surface-elevated": "#1e1e1e",
+            "border-subtle": "#2a2a2a",
+            "secondary": "#4edea3",
+            "secondary-container": "#00a572",
+            "on-secondary-container": "#00311f",
+            "on-surface": "#e5e2e1",
+            "on-surface-variant": "#9ca3af",
+            "error": "#ffb4ab"
+          },
+          fontFamily: {
+            sans: ["Inter", "sans-serif"],
+            mono: ["JetBrains Mono", "monospace"]
+          }
+        }
+      }
+    };
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+      vertical-align: middle;
+      user-select: none;
+    }
+  </style>
+</head>
+<body class="bg-[#121212] text-[#e5e2e1] font-sans antialiased min-h-screen flex flex-col">
+<!-- Top Navigation Bar -->
+<header class="sticky top-0 z-30 h-14 bg-[#121212]/90 backdrop-blur-md border-b border-[#2a2a2a] px-6 flex items-center justify-between">
+<!-- Left: Clash Cage Branding -->
+<div class="flex items-center gap-2.5">
+<div class="w-7 h-7 rounded-lg bg-white text-[#121212] flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[17px]">shield</span>
+</div>
+<span class="text-[15px] font-semibold tracking-tight text-white">Clash Cage</span>
+<span class="hidden sm:inline-block text-[11px] font-mono text-[#8e9192] bg-[#1e1e1e] border border-[#2a2a2a] px-1.5 py-0.5 rounded">v2.4.1</span>
+</div>
+<!-- Center: Pill Tabs -->
+<nav aria-label="主导航" class="flex items-center gap-1 bg-[#1a1a1a] border border-[#2a2a2a] p-1 rounded-full">
+<a aria-current="page" class="px-4 py-1 rounded-full text-[13px] font-medium bg-white text-[#121212] transition-colors" href="#">
+        节点
+      </a>
+<a class="px-4 py-1 rounded-full text-[13px] font-medium text-[#9ca3af] hover:text-white transition-colors" href="#">
+        订阅
+      </a>
+<a class="px-4 py-1 rounded-full text-[13px] font-medium text-[#9ca3af] hover:text-white transition-colors" href="#">
+        连接
+      </a>
+<a class="px-4 py-1 rounded-full text-[13px] font-medium text-[#9ca3af] hover:text-white transition-colors" href="#">
+        诊断
+      </a>
+</nav>
+<!-- Right: Status Pill -->
+<div class="flex items-center gap-2">
+<div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#1a1a1a] border border-[#2a2a2a] text-[12px] font-medium text-[#e5e2e1]">
+<span class="w-2 h-2 rounded-full bg-[#4edea3] shadow-[0_0_8px_#4edea3]"></span>
+<span>运行中</span>
+</div>
+</div>
+</header>
+<!-- Main Content -->
+<main class="flex-1 w-full max-w-5xl mx-auto px-6 py-8 space-y-6">
+<!-- Page Header -->
+<div class="flex items-center justify-between">
+<div>
+<h1 class="text-[24px] font-semibold tracking-tight text-white">内置代理</h1>
+<p class="text-[13px] text-[#8e9192] mt-1">管理本地 Clash 配置文件、代理连接模式与出口节点</p>
+</div>
+<div class="flex items-center gap-2">
+<button class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1e1e1e] hover:bg-[#2a2a2a] border border-[#2a2a2a] text-[13px] font-medium text-[#e5e2e1] transition-colors" type="button">
+<span class="material-symbols-outlined text-[16px]">speed</span>
+<span>批量测速</span>
+</button>
+</div>
+</div>
+<!-- Section 1: Import from Clash Configs -->
+<section class="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl p-5">
+<div class="flex items-center justify-between mb-4">
+<div class="flex items-center gap-2.5">
+<span class="material-symbols-outlined text-[20px] text-[#9ca3af]">folder_open</span>
+<div>
+<h2 class="text-[15px] font-semibold text-white">从 Clash 配置导入</h2>
+<p class="text-[12px] text-[#8e9192]">自动扫描本地常见 Clash 客户端配置目录</p>
+</div>
+</div>
+<button class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1e1e1e] hover:bg-[#2a2a2a] border border-[#2a2a2a] text-[12px] font-medium text-[#e5e2e1] transition-colors" type="button">
+<span class="material-symbols-outlined text-[15px]">refresh</span>
+<span>重新检测</span>
+</button>
+</div>
+<div class="divide-y divide-[#2a2a2a] border border-[#2a2a2a] rounded-lg bg-[#1e1e1e] overflow-hidden">
+<!-- Config Row 1 -->
+<div class="flex items-center justify-between px-4 py-3 gap-4">
+<div class="min-w-0">
+<div class="flex items-center gap-2">
+<span class="text-[13px] font-medium text-white">Clash Verge</span>
+<span class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[#121212] border border-[#2a2a2a] text-[#4edea3]">32 节点</span>
+</div>
+<div class="text-[12px] font-mono text-[#8e9192] truncate mt-0.5">~/.config/clash-verge/profiles/airport1.yaml</div>
+</div>
+<button class="shrink-0 px-3 py-1.5 rounded-lg bg-white hover:bg-[#e5e2e1] text-[#121212] text-[12px] font-semibold transition-colors" type="button">
+            导入此配置
+          </button>
+</div>
+<!-- Config Row 2 -->
+<div class="flex items-center justify-between px-4 py-3 gap-4">
+<div class="min-w-0">
+<div class="flex items-center gap-2">
+<span class="text-[13px] font-medium text-white">Mihomo Party</span>
+<span class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[#121212] border border-[#2a2a2a] text-[#9ca3af]">18 节点</span>
+</div>
+<div class="text-[12px] font-mono text-[#8e9192] truncate mt-0.5">~/Library/Application Support/mihomo-party/config.yaml</div>
+</div>
+<button class="shrink-0 px-3 py-1.5 rounded-lg bg-white hover:bg-[#e5e2e1] text-[#121212] text-[12px] font-semibold transition-colors" type="button">
+            导入此配置
+          </button>
+</div>
+</div>
+</section>
+<!-- Section 2: 配置连接方式 -->
+<section class="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+<div class="flex items-center gap-2.5">
+<span class="material-symbols-outlined text-[20px] text-[#9ca3af]">route</span>
+<div>
+<h2 class="text-[15px] font-semibold text-white">配置连接方式</h2>
+<p class="text-[12px] text-[#8e9192]">选择单节点直连出口或启用多跳链式代理</p>
+</div>
+</div>
+<!-- Proxy Toggle: 单节点 / 链式代理 -->
+<div class="inline-flex items-center bg-[#121212] border border-[#2a2a2a] p-1 rounded-lg self-start sm:self-auto">
+<button class="px-4 py-1.5 rounded-md bg-[#1e1e1e] border border-[#2a2a2a] text-[13px] font-medium text-white shadow-sm transition-colors" type="button">
+          单节点
+        </button>
+<button class="px-4 py-1.5 rounded-md text-[13px] font-medium text-[#8e9192] hover:text-white transition-colors" type="button">
+          链式代理
+        </button>
+</div>
+</section>
+<!-- Section 3: Node List -->
+<section class="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl p-5 space-y-4">
+<!-- Search & Region Filter Chips -->
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+<!-- Region Filter Chips -->
+<div class="flex flex-wrap items-center gap-1.5">
+<button class="px-3 py-1 rounded-full bg-white text-[#121212] text-[12px] font-medium transition-colors" type="button">全部</button>
+<button class="px-3 py-1 rounded-full bg-[#1e1e1e] hover:bg-[#2a2a2a] border border-[#2a2a2a] text-[#9ca3af] hover:text-white text-[12px] font-medium transition-colors" type="button">HK</button>
+<button class="px-3 py-1 rounded-full bg-[#1e1e1e] hover:bg-[#2a2a2a] border border-[#2a2a2a] text-[#9ca3af] hover:text-white text-[12px] font-medium transition-colors" type="button">US</button>
+<button class="px-3 py-1 rounded-full bg-[#1e1e1e] hover:bg-[#2a2a2a] border border-[#2a2a2a] text-[#9ca3af] hover:text-white text-[12px] font-medium transition-colors" type="button">JP</button>
+<button class="px-3 py-1 rounded-full bg-[#1e1e1e] hover:bg-[#2a2a2a] border border-[#2a2a2a] text-[#9ca3af] hover:text-white text-[12px] font-medium transition-colors" type="button">SG</button>
+<button class="px-3 py-1 rounded-full bg-[#1e1e1e] hover:bg-[#2a2a2a] border border-[#2a2a2a] text-[#9ca3af] hover:text-white text-[12px] font-medium transition-colors" type="button">TW</button>
+<button class="px-3 py-1 rounded-full bg-[#1e1e1e] hover:bg-[#2a2a2a] border border-[#2a2a2a] text-[#9ca3af] hover:text-white text-[12px] font-medium transition-colors" type="button">KR</button>
+</div>
+<!-- Search Bar -->
+<div class="relative w-full md:w-64">
+<span class="material-symbols-outlined text-[16px] text-[#8e9192] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">search</span>
+<input class="w-full pl-9 pr-3 py-1.5 bg-[#121212] border border-[#2a2a2a] rounded-lg text-[13px] text-white placeholder:text-[#6b7280] focus:outline-none focus:border-[#4edea3]" placeholder="搜索节点名称或服务器…" type="text"/>
+</div>
+</div>
+<!-- Node Rows -->
+<div class="divide-y divide-[#2a2a2a] border border-[#2a2a2a] rounded-lg bg-[#1e1e1e] overflow-hidden">
+<!-- Node 1: Active -->
+<div class="flex items-center justify-between px-4 py-3 hover:bg-[#242424] transition-colors gap-4">
+<div class="flex items-center gap-3 min-w-0">
+<span class="w-2 h-2 rounded-full bg-[#4edea3] shrink-0"></span>
+<div class="min-w-0">
+<div class="flex items-center gap-2">
+<span class="text-[14px] font-medium text-white truncate">HK-01</span>
+<span class="font-mono text-[11px] px-2 py-0.5 rounded bg-[#121212] border border-[#2a2a2a] text-[#9ca3af]">ss</span>
+</div>
+<div class="font-mono text-[12px] text-[#8e9192] truncate mt-0.5">hk1.example.net:8388</div>
+</div>
+</div>
+<div class="flex items-center gap-4 shrink-0">
+<span class="font-mono text-[12px] text-[#4edea3]">132 ms</span>
+<span class="px-2.5 py-1 rounded-lg bg-[#4edea3]/15 border border-[#4edea3]/30 text-[#4edea3] text-[12px] font-medium">当前出口</span>
+</div>
+</div>
+<!-- Node 2 -->
+<div class="flex items-center justify-between px-4 py-3 hover:bg-[#242424] transition-colors gap-4">
+<div class="flex items-center gap-3 min-w-0">
+<span class="w-2 h-2 rounded-full bg-[#4b5563] shrink-0"></span>
+<div class="min-w-0">
+<div class="flex items-center gap-2">
+<span class="text-[14px] font-medium text-white truncate">JP-02</span>
+<span class="font-mono text-[11px] px-2 py-0.5 rounded bg-[#121212] border border-[#2a2a2a] text-[#9ca3af]">vless</span>
+</div>
+<div class="font-mono text-[12px] text-[#8e9192] truncate mt-0.5">jp2.example.net:443</div>
+</div>
+</div>
+<div class="flex items-center gap-4 shrink-0">
+<span class="font-mono text-[12px] text-[#8e9192]">未测速</span>
+<button class="px-3 py-1 rounded-lg bg-[#121212] hover:bg-[#2a2a2a] border border-[#2a2a2a] text-[12px] font-medium text-[#e5e2e1] transition-colors" type="button">设为出口</button>
+</div>
+</div>
+<!-- Node 3 -->
+<div class="flex items-center justify-between px-4 py-3 hover:bg-[#242424] transition-colors gap-4">
+<div class="flex items-center gap-3 min-w-0">
+<span class="w-2 h-2 rounded-full bg-[#4b5563] shrink-0"></span>
+<div class="min-w-0">
+<div class="flex items-center gap-2">
+<span class="text-[14px] font-medium text-white truncate">SG-01</span>
+<span class="font-mono text-[11px] px-2 py-0.5 rounded bg-[#121212] border border-[#2a2a2a] text-[#9ca3af]">hysteria2</span>
+</div>
+<div class="font-mono text-[12px] text-[#8e9192] truncate mt-0.5">sg1.example.net:8443</div>
+</div>
+</div>
+<div class="flex items-center gap-4 shrink-0">
+<span class="font-mono text-[12px] text-[#8e9192]">未测速</span>
+<button class="px-3 py-1 rounded-lg bg-[#121212] hover:bg-[#2a2a2a] border border-[#2a2a2a] text-[12px] font-medium text-[#e5e2e1] transition-colors" type="button">设为出口</button>
+</div>
+</div>
+<!-- Node 4 -->
+<div class="flex items-center justify-between px-4 py-3 hover:bg-[#242424] transition-colors gap-4">
+<div class="flex items-center gap-3 min-w-0">
+<span class="w-2 h-2 rounded-full bg-[#4b5563] shrink-0"></span>
+<div class="min-w-0">
+<div class="flex items-center gap-2">
+<span class="text-[14px] font-medium text-white truncate">US-01</span>
+<span class="font-mono text-[11px] px-2 py-0.5 rounded bg-[#121212] border border-[#2a2a2a] text-[#9ca3af]">vless</span>
+</div>
+<div class="font-mono text-[12px] text-[#8e9192] truncate mt-0.5">us1.example.net:443</div>
+</div>
+</div>
+<div class="flex items-center gap-4 shrink-0">
+<span class="font-mono text-[12px] text-[#ffb4ab]">超时</span>
+<button class="px-3 py-1 rounded-lg bg-[#121212] hover:bg-[#2a2a2a] border border-[#2a2a2a] text-[12px] font-medium text-[#e5e2e1] transition-colors" type="button">设为出口</button>
+</div>
+</div>
+<!-- Node 5 -->
+<div class="flex items-center justify-between px-4 py-3 hover:bg-[#242424] transition-colors gap-4">
+<div class="flex items-center gap-3 min-w-0">
+<span class="w-2 h-2 rounded-full bg-[#4b5563] shrink-0"></span>
+<div class="min-w-0">
+<div class="flex items-center gap-2">
+<span class="text-[14px] font-medium text-white truncate">KR-01</span>
+<span class="font-mono text-[11px] px-2 py-0.5 rounded bg-[#121212] border border-[#2a2a2a] text-[#9ca3af]">trojan</span>
+</div>
+<div class="font-mono text-[12px] text-[#8e9192] truncate mt-0.5">kr1.example.net:443</div>
+</div>
+</div>
+<div class="flex items-center gap-4 shrink-0">
+<span class="font-mono text-[12px] text-[#8e9192]">未测速</span>
+<button class="px-3 py-1 rounded-lg bg-[#121212] hover:bg-[#2a2a2a] border border-[#2a2a2a] text-[12px] font-medium text-[#e5e2e1] transition-colors" type="button">设为出口</button>
+</div>
+</div>
+</div>
+</section>
+</main>
+</body></html>

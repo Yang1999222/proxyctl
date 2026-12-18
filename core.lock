@@ -1,0 +1,8 @@
+{
+  "name": "mihomo",
+  "version": "v1.19.34",
+  "platform": "linux-amd64",
+  "sha256": "0a68807c7c93963bb66d07717fe0f3ac3945b422b525f8a1e19438d278d7ae11",
+  "source": "https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.34",
+  "note": "P0 不捆绑二进制。请自行下载同版本 linux-amd64 到 ~/.local/share/proxyctl/bin/mihomo 或设置 PROXYCTL_CORE。e2e 使用 test/e2e/testdata/core.lock。"
+}

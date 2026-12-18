@@ -1,0 +1,478 @@
+// Package exitgate implements a fail-closed exit verification gate for isolated
+// browser profiles. Every probe request is strictly routed through the profile's
+// loopback authenticated proxy without ever falling back to direct connections
+// or environment proxy variables.
+package exitgate
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Yang1999222/proxyctl/internal/store"
+)
+
+const maxProbeBodyBytes = 64 << 10 // 64 KiB
+
+// ProbeEndpoint defines an egress IP/country probe endpoint.
+type ProbeEndpoint struct {
+	URL  string
+	Kind string // "country_is" | "ipinfo" | "ifconfig_co" | "generic"
+}
+
+// DefaultProbeEndpoints is the ordered fallback list of HTTPS egress probe endpoints.
+var DefaultProbeEndpoints = []ProbeEndpoint{
+	{URL: "https://api.country.is/", Kind: "country_is"},
+	{URL: "https://ipinfo.io/json", Kind: "ipinfo"},
+	{URL: "https://ifconfig.co/json", Kind: "ifconfig_co"},
+}
+
+// ProbeResult captures the outcome of probing egress identity through a proxy.
+type ProbeResult struct {
+	OK        bool      `json:"ok"`
+	EgressIP  string    `json:"egress_ip,omitempty"`
+	Country   string    `json:"country,omitempty"`
+	LatencyMS int       `json:"latency_ms,omitempty"`
+	Endpoint  string    `json:"endpoint,omitempty"`
+	Error     string    `json:"error,omitempty"`
+	CheckedAt time.Time `json:"checked_at"`
+}
+
+// GateResult is the fail-closed evaluation verdict for a profile launch or preflight.
+type GateResult struct {
+	Allowed   bool        `json:"allowed"`
+	Reason    string      `json:"reason,omitempty"`
+	Enforced  bool        `json:"enforced"`
+	Probe     ProbeResult `json:"probe"`
+	CheckedAt time.Time   `json:"checked_at"`
+}
+
+// ProbeOptions configures probe endpoints, timeout, and test-only HTTP allowance.
+type ProbeOptions struct {
+	Endpoints        []ProbeEndpoint
+	Timeout          time.Duration
+	AllowHTTPForTest bool
+}
+
+// ValidateProxyURL verifies that raw is an authenticated loopback proxy URL using
+// one of the allowed schemes (http, socks5, socks5h), host 127.0.0.1, a valid port,
+// and non-empty username and password.
+func ValidateProxyURL(raw string) (*url.URL, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, errors.New("proxy URL is empty")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return nil, errors.New("invalid proxy URL")
+	}
+
+	switch strings.ToLower(u.Scheme) {
+	case "http", "socks5", "socks5h":
+	default:
+		return nil, fmt.Errorf("unsupported proxy scheme %q", u.Scheme)
+	}
+
+	if u.Hostname() != "127.0.0.1" {
+		return nil, fmt.Errorf("proxy host must be 127.0.0.1, got %q", u.Hostname())
+	}
+
+	portStr := u.Port()
+	if portStr == "" {
+		return nil, errors.New("proxy URL must specify a port")
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != portStr {
+		return nil, fmt.Errorf("invalid proxy port %q", portStr)
+	}
+
+	if u.User == nil {
+		return nil, errors.New("proxy URL must include username and password")
+	}
+	user := u.User.Username()
+	pass, hasPass := u.User.Password()
+	if user == "" || !hasPass || pass == "" {
+		return nil, errors.New("proxy URL must include non-empty username and password")
+	}
+
+	return u, nil
+}
+
+// ProbeProxy queries configured egress probe endpoints strictly through proxyURL.
+// It never uses ProxyFromEnvironment and never falls back to direct connections.
+func ProbeProxy(ctx context.Context, proxyURL string, opts ProbeOptions) ProbeResult {
+	u, err := ValidateProxyURL(proxyURL)
+	if err != nil {
+		return ProbeResult{
+			OK:        false,
+			Error:     err.Error(),
+			CheckedAt: time.Now().UTC(),
+		}
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = time.Duration(store.DefaultProbeTimeoutS) * time.Second
+	}
+	overallCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	endpoints := opts.Endpoints
+	if len(endpoints) == 0 {
+		endpoints = DefaultProbeEndpoints
+	}
+
+	// Go's net/http SOCKS5 dialer passes target hostnames to the proxy (remote DNS),
+	// matching socks5h semantics; normalize socks5h to socks5 for http.Transport compatibility.
+	proxyForTransport := u
+	if strings.EqualFold(u.Scheme, "socks5h") {
+		cloned := *u
+		cloned.Scheme = "socks5"
+		proxyForTransport = &cloned
+	}
+
+	tr := &http.Transport{
+		Proxy:             http.ProxyURL(proxyForTransport),
+		DisableKeepAlives: true,
+	}
+	defer tr.CloseIdleConnections()
+
+	client := &http.Client{
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return errors.New("too many redirects")
+			}
+			if !isAllowedEndpointScheme(req.URL.Scheme, opts.AllowHTTPForTest) {
+				return fmt.Errorf("redirect to disallowed scheme %q", req.URL.Scheme)
+			}
+			return nil
+		},
+	}
+
+	var lastErr string
+	for i, ep := range endpoints {
+		if overallCtx.Err() != nil {
+			if lastErr == "" {
+				lastErr = overallCtx.Err().Error()
+			}
+			break
+		}
+
+		epURL, parseErr := url.Parse(strings.TrimSpace(ep.URL))
+		if parseErr != nil || epURL.Host == "" {
+			lastErr = fmt.Sprintf("invalid probe endpoint %q", ep.URL)
+			continue
+		}
+		if !isAllowedEndpointScheme(epURL.Scheme, opts.AllowHTTPForTest) {
+			lastErr = fmt.Sprintf("probe endpoint %q requires https scheme", ep.URL)
+			continue
+		}
+
+		attemptCtx := overallCtx
+		var attemptCancel context.CancelFunc
+		if len(endpoints) > 1 && i < len(endpoints)-1 {
+			perAttempt := timeout / 2
+			if perAttempt <= 0 {
+				perAttempt = timeout
+			}
+			attemptCtx, attemptCancel = context.WithTimeout(overallCtx, perAttempt)
+		}
+
+		res, probeErr := probeOnce(attemptCtx, client, epURL, ep, u)
+		if attemptCancel != nil {
+			attemptCancel()
+		}
+		if probeErr == nil {
+			return res
+		}
+		lastErr = probeErr.Error()
+	}
+
+	if lastErr == "" {
+		lastErr = "all probe endpoints failed"
+	}
+	return ProbeResult{
+		OK:        false,
+		Error:     lastErr,
+		CheckedAt: time.Now().UTC(),
+	}
+}
+
+// ProbeProfileExit probes egress identity using the profile's authenticated loopback HTTP proxy.
+func ProbeProfileExit(ctx context.Context, p store.BrowserProfile, opts ProbeOptions) ProbeResult {
+	if opts.Timeout <= 0 {
+		sec := p.ExitPolicy.TimeoutSec
+		if sec <= 0 {
+			sec = store.DefaultProbeTimeoutS
+		}
+		opts.Timeout = time.Duration(sec) * time.Second
+	}
+	return ProbeProxy(ctx, p.HTTPProxyURL(), opts)
+}
+
+// Evaluate applies policy to probe in a strictly fail-closed manner when policy.Enabled is true.
+func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
+	now := time.Now().UTC()
+	if !policy.Enabled {
+		return GateResult{
+			Allowed:   true,
+			Enforced:  false,
+			Probe:     probe,
+			CheckedAt: now,
+		}
+	}
+
+	if !probe.OK {
+		reason := "exit probe failed"
+		if msg := strings.TrimSpace(probe.Error); msg != "" {
+			reason = "exit probe failed: " + msg
+		}
+		return GateResult{
+			Allowed:   false,
+			Reason:    reason,
+			Enforced:  true,
+			Probe:     probe,
+			CheckedAt: now,
+		}
+	}
+
+	rawIP := strings.TrimSpace(probe.EgressIP)
+	parsedIP := net.ParseIP(rawIP)
+	if rawIP == "" || parsedIP == nil {
+		return GateResult{
+			Allowed:   false,
+			Reason:    "exit probe returned empty or invalid egress IP",
+			Enforced:  true,
+			Probe:     probe,
+			CheckedAt: now,
+		}
+	}
+
+	if addr, err := netip.ParseAddr(parsedIP.String()); err == nil && CNAddrVeto(addr) {
+		return GateResult{
+			Allowed:   false,
+			Reason:    "mainland_cn: egress IP matches offline CN CIDR veto",
+			Enforced:  true,
+			Probe:     probe,
+			CheckedAt: now,
+		}
+	}
+
+	if bound := strings.TrimSpace(policy.BoundIPv4); bound != "" {
+		parsedBound := net.ParseIP(bound)
+		if parsedBound == nil || parsedBound.To4() == nil {
+			return GateResult{
+				Allowed:   false,
+				Reason:    fmt.Sprintf("invalid bound_ipv4 policy %q", bound),
+				Enforced:  true,
+				Probe:     probe,
+				CheckedAt: now,
+			}
+		}
+		if parsedIP.To4() == nil || parsedIP.To4().String() != parsedBound.To4().String() {
+			return GateResult{
+				Allowed:   false,
+				Reason:    fmt.Sprintf("egress IP %s does not match bound IPv4 %s", parsedIP.String(), parsedBound.To4().String()),
+				Enforced:  true,
+				Probe:     probe,
+				CheckedAt: now,
+			}
+		}
+	}
+
+	if len(policy.AllowedCountries) > 0 {
+		country := strings.ToUpper(strings.TrimSpace(probe.Country))
+		if !isISO2Country(country) {
+			return GateResult{
+				Allowed:   false,
+				Reason:    "exit probe did not return a valid 2-letter country code",
+				Enforced:  true,
+				Probe:     probe,
+				CheckedAt: now,
+			}
+		}
+		matched := false
+		allowed := make([]string, 0, len(policy.AllowedCountries))
+		for _, c := range policy.AllowedCountries {
+			cc := strings.ToUpper(strings.TrimSpace(c))
+			if cc == "" {
+				continue
+			}
+			allowed = append(allowed, cc)
+			if cc == country {
+				matched = true
+			}
+		}
+		if !matched {
+			return GateResult{
+				Allowed:   false,
+				Reason:    fmt.Sprintf("egress country %s is not in allowed countries [%s]", country, strings.Join(allowed, ",")),
+				Enforced:  true,
+				Probe:     probe,
+				CheckedAt: now,
+			}
+		}
+	}
+
+	if policy.MaxLatencyMS > 0 && probe.LatencyMS > policy.MaxLatencyMS {
+		return GateResult{
+			Allowed:   false,
+			Reason:    fmt.Sprintf("egress latency %dms exceeds max_latency_ms %d", probe.LatencyMS, policy.MaxLatencyMS),
+			Enforced:  true,
+			Probe:     probe,
+			CheckedAt: now,
+		}
+	}
+
+	return GateResult{
+		Allowed:   true,
+		Enforced:  true,
+		Probe:     probe,
+		CheckedAt: now,
+	}
+}
+
+// CheckProfile probes the profile's exit via its local proxy and evaluates the result
+// against the profile's ExitPolicy.
+func CheckProfile(ctx context.Context, p store.BrowserProfile, opts ProbeOptions) GateResult {
+	probe := ProbeProfileExit(ctx, p, opts)
+	return Evaluate(p.ExitPolicy, probe)
+}
+
+func probeOnce(ctx context.Context, client *http.Client, epURL *url.URL, ep ProbeEndpoint, proxyU *url.URL) (ProbeResult, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, epURL.String(), nil)
+	if err != nil {
+		return ProbeResult{}, fmt.Errorf("build probe request: %s", sanitizeErr(err, proxyU))
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "proxyctl-exitgate/1")
+
+	start := time.Now()
+	resp, err := client.Do(req)
+	if err != nil {
+		return ProbeResult{}, fmt.Errorf("probe request failed: %s", sanitizeErr(err, proxyU))
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return ProbeResult{}, fmt.Errorf("probe endpoint returned HTTP %d", resp.StatusCode)
+	}
+
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxProbeBodyBytes+1))
+	if readErr != nil {
+		return ProbeResult{}, fmt.Errorf("read probe response: %s", sanitizeErr(readErr, proxyU))
+	}
+	if int64(len(body)) > maxProbeBodyBytes {
+		return ProbeResult{}, errors.New("probe response exceeded 64 KiB limit")
+	}
+
+	egressIP, country, parseErr := parseProbeBody(body, ep.Kind)
+	if parseErr != nil {
+		return ProbeResult{}, parseErr
+	}
+
+	latencyMS := int(time.Since(start).Milliseconds())
+	if latencyMS < 1 {
+		latencyMS = 1
+	}
+
+	return ProbeResult{
+		OK:        true,
+		EgressIP:  egressIP,
+		Country:   country,
+		LatencyMS: latencyMS,
+		Endpoint:  ep.URL,
+		CheckedAt: time.Now().UTC(),
+	}, nil
+}
+
+func parseProbeBody(body []byte, kind string) (string, string, error) {
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", "", fmt.Errorf("decode probe JSON: %w", err)
+	}
+	if payload == nil {
+		return "", "", errors.New("empty probe JSON object")
+	}
+
+	rawIP := stringField(payload, "ip")
+	parsedIP := net.ParseIP(rawIP)
+	if parsedIP == nil {
+		return "", "", errors.New("probe JSON missing valid ip")
+	}
+
+	var countryKeys []string
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "country_is", "ipinfo":
+		countryKeys = []string{"country", "country_iso", "country_code", "countryCode"}
+	default:
+		countryKeys = []string{"country_iso", "country_code", "countryCode", "country"}
+	}
+
+	var country string
+	for _, key := range countryKeys {
+		cand := strings.ToUpper(stringField(payload, key))
+		if isISO2Country(cand) {
+			country = cand
+			break
+		}
+	}
+
+	return parsedIP.String(), country, nil
+}
+
+func stringField(m map[string]any, key string) string {
+	v, ok := m[key]
+	if !ok || v == nil {
+		return ""
+	}
+	s, ok := v.(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(s)
+}
+
+func isAllowedEndpointScheme(scheme string, allowHTTP bool) bool {
+	switch strings.ToLower(scheme) {
+	case "https":
+		return true
+	case "http":
+		return allowHTTP
+	default:
+		return false
+	}
+}
+
+func isISO2Country(s string) bool {
+	return len(s) == 2 && s[0] >= 'A' && s[0] <= 'Z' && s[1] >= 'A' && s[1] <= 'Z'
+}
+
+func sanitizeErr(err error, u *url.URL) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if u != nil && u.User != nil {
+		if ui := u.User.String(); ui != "" {
+			msg = strings.ReplaceAll(msg, ui+"@", "***@")
+		}
+		if pass, ok := u.User.Password(); ok && len(pass) >= 6 {
+			msg = strings.ReplaceAll(msg, pass, "***")
+		}
+	}
+	return msg
+}

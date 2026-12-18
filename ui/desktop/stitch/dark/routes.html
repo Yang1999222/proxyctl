@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Clash Cage — 命名链路与多跳</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-primary-fixed": "#1a1c1c",
+            "surface": "#131313",
+            "on-primary": "#2f3131",
+            "on-primary-fixed-variant": "#454747",
+            "outline-variant": "#444748",
+            "on-secondary": "#003824",
+            "on-tertiary-fixed": "#1f1b19",
+            "surface-container": "#201f1f",
+            "inverse-surface": "#e5e2e1",
+            "primary-fixed": "#e2e2e2",
+            "primary-container": "#e2e2e2",
+            "error": "#ffb4ab",
+            "surface-dim": "#131313",
+            "on-background": "#e5e2e1",
+            "on-error-container": "#ffdad6",
+            "tertiary-fixed": "#eae1dd",
+            "secondary-fixed-dim": "#4edea3",
+            "surface-tint": "#c6c6c7",
+            "tertiary-fixed-dim": "#cec5c1",
+            "on-tertiary-fixed-variant": "#4b4643",
+            "surface-container-lowest": "#0e0e0e",
+            "primary-fixed-dim": "#c6c6c7",
+            "outline": "#8e9192",
+            "surface-container-low": "#1c1b1b",
+            "background": "#131313",
+            "on-secondary-fixed-variant": "#005236",
+            "inverse-on-surface": "#313030",
+            "secondary-container": "#00a572",
+            "on-primary-container": "#636565",
+            "secondary": "#4edea3",
+            "on-surface-variant": "#c4c7c8",
+            "error-container": "#93000a",
+            "tertiary": "#ffffff",
+            "surface-variant": "#353534",
+            "primary": "#ffffff",
+            "surface-container-high": "#2a2a2a",
+            "on-tertiary-container": "#696360",
+            "on-secondary-container": "#00311f",
+            "on-surface": "#e5e2e1",
+            "secondary-fixed": "#6ffbbe",
+            "on-error": "#690005",
+            "inverse-primary": "#5d5f5f",
+            "on-tertiary": "#342f2d",
+            "surface-bright": "#393939",
+            "on-secondary-fixed": "#002113",
+            "surface-container-highest": "#353534",
+            "tertiary-container": "#eae1dd"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "gutter": "1rem",
+            "space-xs": "0.25rem",
+            "space-lg": "1.5rem",
+            "margin": "1.5rem",
+            "space-md": "1rem",
+            "space-xl": "2rem",
+            "space-sm": "0.5rem"
+          },
+          "fontFamily": {
+            "mono-sm": ["JetBrains Mono"],
+            "headline-lg": ["Inter"],
+            "label-sm": ["Inter"],
+            "headline-md": ["Inter"],
+            "headline-sm": ["Inter"],
+            "label-lg": ["Inter"],
+            "body-lg": ["Inter"],
+            "body-md": ["Inter"],
+            "mono-md": ["JetBrains Mono"],
+            "label-md": ["Inter"],
+            "body-sm": ["Inter"]
+          },
+          "fontSize": {
+            "mono-sm": ["12px", { "lineHeight": "16px", "fontWeight": "400" }],
+            "headline-lg": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.02em", "fontWeight": "600" }],
+            "label-sm": ["11px", { "lineHeight": "14px", "letterSpacing": "0.02em", "fontWeight": "500" }],
+            "headline-md": ["18px", { "lineHeight": "26px", "letterSpacing": "-0.015em", "fontWeight": "600" }],
+            "headline-sm": ["15px", { "lineHeight": "22px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+            "label-lg": ["13px", { "lineHeight": "18px", "fontWeight": "500" }],
+            "body-lg": ["15px", { "lineHeight": "22px", "fontWeight": "400" }],
+            "body-md": ["14px", { "lineHeight": "20px", "fontWeight": "400" }],
+            "mono-md": ["13px", { "lineHeight": "18px", "fontWeight": "400" }],
+            "label-md": ["12px", { "lineHeight": "16px", "fontWeight": "500" }],
+            "body-sm": ["13px", { "lineHeight": "18px", "fontWeight": "400" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #131313;
+      color: #e5e2e1;
+      -webkit-font-smoothing: antialiased;
+    }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+      user-select: none;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface min-h-screen flex flex-col">
+<!-- Top Navigation Bar -->
+<header class="sticky top-0 z-30 w-full bg-surface/95 backdrop-blur-sm">
+<div class="flex justify-between items-center w-full px-6 py-3.5 max-w-7xl mx-auto">
+<!-- Left: Brand -->
+<div class="flex items-center gap-2.5">
+<div class="w-8 h-8 rounded-lg bg-surface-container-low border border-surface-container-high flex items-center justify-center text-primary">
+<span class="material-symbols-outlined text-[18px]" style="font-variation-settings: 'FILL' 1;">shield</span>
+</div>
+<span class="font-headline-md text-headline-md text-on-surface font-bold tracking-tight">Clash Cage</span>
+<span class="px-2 py-0.5 rounded-full bg-surface-container-low border border-surface-container-high font-mono-sm text-mono-sm text-on-surface-variant">proxyctl</span>
+</div>
+<!-- Center: Pill Tab Bar -->
+<nav aria-label="主导航" class="hidden md:flex items-center gap-1 p-1 rounded-full bg-surface-container-low border border-surface-container-high">
+<a class="px-4 py-1.5 rounded-full font-label-lg text-label-lg text-on-surface-variant hover:text-on-surface transition-colors duration-150" href="#">节点</a>
+<a class="px-4 py-1.5 rounded-full font-label-lg text-label-lg text-on-surface-variant hover:text-on-surface transition-colors duration-150" href="#">订阅</a>
+<a class="px-4 py-1.5 rounded-full font-label-lg text-label-lg bg-primary text-on-primary font-semibold transition-all duration-150" href="#">链路</a>
+<a class="px-4 py-1.5 rounded-full font-label-lg text-label-lg text-on-surface-variant hover:text-on-surface transition-colors duration-150" href="#">连接</a>
+<a class="px-4 py-1.5 rounded-full font-label-lg text-label-lg text-on-surface-variant hover:text-on-surface transition-colors duration-150" href="#">诊断</a>
+</nav>
+<!-- Right: Status Pill -->
+<div class="flex items-center gap-3">
+<div class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-container-low border border-surface-container-high">
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+<span class="font-label-md text-label-md text-on-surface">运行中</span>
+</div>
+</div>
+</div>
+</header>
+<!-- Main Content -->
+<main class="flex-1 w-full max-w-6xl mx-auto px-6 py-8 space-y-6">
+<!-- Page Header -->
+<div class="flex flex-col gap-1.5">
+<h1 class="font-headline-lg text-headline-lg text-on-surface">命名链路与多跳</h1>
+<p class="font-body-md text-body-md text-on-surface-variant">基于 dialer-proxy 构建最多 8 跳的级联链路，支持中转节点组 url-test 自动优选与故障转移</p>
+</div>
+<!-- Card 1: 当前生效链路 -->
+<section class="bg-surface-container-low border border-surface-container-high rounded-xl p-5 space-y-4">
+<div class="flex flex-wrap items-center justify-between gap-3">
+<div class="flex items-center gap-2.5">
+<span class="material-symbols-outlined text-[20px] text-on-surface-variant">route</span>
+<h2 class="font-headline-sm text-headline-sm text-on-surface">当前生效链路</h2>
+</div>
+<div class="flex items-center gap-2 px-3 py-1 rounded-full bg-surface-container border border-surface-container-high">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>
+<span class="font-mono-sm text-mono-sm text-secondary font-medium">已连接 · 142 ms</span>
+</div>
+</div>
+<!-- Monospace Hop Path -->
+<div class="flex flex-wrap items-center gap-2 pt-1">
+<div class="px-3 py-2 rounded-lg bg-surface border border-surface-container-high font-mono-md text-mono-md text-on-surface-variant">
+          127.0.0.1:17890
+        </div>
+<span class="material-symbols-outlined text-[16px] text-outline">arrow_forward</span>
+<div class="px-3 py-2 rounded-lg bg-surface-container border border-surface-container-high flex items-center gap-2">
+<span class="font-mono-md text-mono-md text-on-surface">HK-01 中转</span>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">· ss</span>
+<span class="font-mono-sm text-mono-sm text-secondary">(48ms)</span>
+</div>
+<span class="material-symbols-outlined text-[16px] text-outline">arrow_forward</span>
+<div class="px-3 py-2 rounded-lg bg-surface-container border border-surface-container-high flex items-center gap-2">
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">url-test ·</span>
+<span class="font-mono-md text-mono-md text-on-surface">新加坡中转组</span>
+<span class="font-mono-sm text-mono-sm text-secondary">(62ms)</span>
+</div>
+<span class="material-symbols-outlined text-[16px] text-outline">arrow_forward</span>
+<div class="px-3 py-2 rounded-lg bg-surface-container border border-surface-container-high flex items-center gap-2">
+<span class="font-mono-md text-mono-md text-on-surface">US-01 落地</span>
+<span class="font-mono-sm text-mono-sm text-on-surface-variant">· vless</span>
+<span class="font-mono-sm text-mono-sm text-secondary">(142ms)</span>
+</div>
+<span class="material-symbols-outlined text-[16px] text-outline">arrow_forward</span>
+<div class="px-3 py-2 rounded-lg bg-surface border border-surface-container-high font-mono-md text-mono-md text-on-surface-variant">
+          目标出站
+        </div>
+</div>
+</section>
+<!-- Card 2: 已保存链路 -->
+<section class="bg-surface-container-low border border-surface-container-high rounded-xl p-5 space-y-4">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-2.5">
+<span class="material-symbols-outlined text-[20px] text-on-surface-variant">bookmarks</span>
+<h2 class="font-headline-sm text-headline-sm text-on-surface">已保存链路</h2>
+</div>
+<span class="font-label-sm text-label-sm text-on-surface-variant">共 3 条配置</span>
+</div>
+<div class="divide-y divide-surface-container-high border border-surface-container-high rounded-lg bg-surface overflow-hidden">
+<!-- Row 1 (Active) -->
+<div class="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 hover:bg-surface-container-low transition-colors">
+<div class="flex flex-wrap items-center gap-3">
+<span class="font-body-md text-body-md text-on-surface font-medium">美西 AI 专用链</span>
+<span class="px-2 py-0.5 rounded-full bg-surface-container border border-surface-container-high font-label-sm text-label-sm text-on-surface-variant">3 跳</span>
+<span class="px-2 py-0.5 rounded-full bg-surface-container border border-surface-container-high font-mono-sm text-mono-sm text-on-surface-variant">dialer-proxy</span>
+</div>
+<div class="flex items-center gap-3">
+<span class="font-mono-md text-mono-md text-secondary w-16 text-right" data-latency="">142 ms</span>
+<div class="flex items-center gap-1.5">
+<button class="px-3 py-1.5 rounded-lg bg-surface-container border border-surface-container-high font-label-md text-label-md text-on-surface hover:bg-surface-container-high transition-colors" type="button">编辑</button>
+<button class="px-3 py-1.5 rounded-lg bg-surface-container border border-surface-container-high font-label-md text-label-md text-on-surface hover:bg-surface-container-high transition-colors" onclick="pingChain(this)" type="button">测速</button>
+<span class="px-3 py-1.5 rounded-lg bg-primary text-on-primary font-label-md text-label-md font-semibold">当前使用</span>
+</div>
+</div>
+</div>
+<!-- Row 2 -->
+<div class="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 hover:bg-surface-container-low transition-colors">
+<div class="flex flex-wrap items-center gap-3">
+<span class="font-body-md text-body-md text-on-surface font-medium">日本低延迟中转</span>
+<span class="px-2 py-0.5 rounded-full bg-surface-container border border-surface-container-high font-label-sm text-label-sm text-on-surface-variant">2 跳</span>
+<span class="px-2 py-0.5 rounded-full bg-surface-container border border-surface-container-high font-mono-sm text-mono-sm text-on-surface-variant">url-test</span>
+</div>
+<div class="flex items-center gap-3">
+<span class="font-mono-md text-mono-md text-secondary w-16 text-right" data-latency="">68 ms</span>
+<div class="flex items-center gap-1.5">
+<button class="px-3 py-1.5 rounded-lg bg-surface-container border border-surface-container-high font-label-md text-label-md text-on-surface hover:bg-surface-container-high transition-colors" type="button">编辑</button>
+<button class="px-3 py-1.5 rounded-lg bg-surface-container border border-surface-container-high font-label-md text-label-md text-on-surface hover:bg-surface-container-high transition-colors" onclick="pingChain(this)" type="button">测速</button>
+<button class="px-3 py-1.5 rounded-lg bg-surface-container border border-surface-container-high font-label-md text-label-md text-on-surface hover:bg-surface-container-high transition-colors" type="button">启用</button>
+</div>
+</div>
+</div>
+<!-- Row 3 -->
+<div class="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 hover:bg-surface-container-low transition-colors">
+<div class="flex flex-wrap items-center gap-3">
+<span class="font-body-md text-body-md text-on-surface font-medium">欧洲备用容灾链</span>
+<span class="px-2 py-0.5 rounded-full bg-surface-container border border-surface-container-high font-label-sm text-label-sm text-on-surface-variant">3 跳</span>
+<span class="px-2 py-0.5 rounded-full bg-surface-container border border-surface-container-high font-mono-sm text-mono-sm text-on-surface-variant">fallback</span>
+</div>
+<div class="flex items-center gap-3">
+<span class="font-mono-md text-mono-md text-secondary w-16 text-right" data-latency="">215 ms</span>
+<div class="flex items-center gap-1.5">
+<button class="px-3 py-1.5 rounded-lg bg-surface-container border border-surface-container-high font-label-md text-label-md text-on-surface hover:bg-surface-container-high transition-colors" type="button">编辑</button>
+<button class="px-3 py-1.5 rounded-lg bg-surface-container border border-surface-container-high font-label-md text-label-md text-on-surface hover:bg-surface-container-high transition-colors" onclick="pingChain(this)" type="button">测速</button>
+<button class="px-3 py-1.5 rounded-lg bg-surface-container border border-surface-container-high font-label-md text-label-md text-on-surface hover:bg-surface-container-high transition-colors" type="button">启用</button>
+</div>
+</div>
+</div>
+</div>
+</section>
+<!-- Card 3: 链路编排器 -->
+<section class="bg-surface-container-low border border-surface-container-high rounded-xl p-5 space-y-5">
+<div class="flex flex-wrap items-center justify-between gap-3">
+<div class="flex items-center gap-2.5">
+<span class="material-symbols-outlined text-[20px] text-on-surface-variant">tune</span>
+<h2 class="font-headline-sm text-headline-sm text-on-surface">链路编排器</h2>
+</div>
+<button class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container border border-surface-container-high font-label-md text-label-md text-on-surface hover:bg-surface-container-high transition-colors" id="add-hop-btn" onclick="addHop()" type="button">
+<span class="material-symbols-outlined text-[16px]">add</span>
+<span id="add-hop-label">添加跳点 (3/8)</span>
+</button>
+</div>
+<!-- Chain Name Input -->
+<div class="space-y-1.5">
+<label class="block font-label-md text-label-md text-on-surface-variant" for="chain-name">链路名称</label>
+<input class="w-full max-w-md px-3.5 py-2 rounded-lg bg-surface border border-surface-container-high font-body-md text-body-md text-on-surface placeholder-on-surface-variant focus:outline-none focus:ring-1 focus:ring-primary/60" id="chain-name" type="text" value="新建自定义链路"/>
+</div>
+<!-- Hop Rows -->
+<div class="space-y-2.5" id="hop-list">
+<!-- Hop 1 -->
+<div class="hop-row flex flex-wrap md:flex-nowrap items-center gap-3 p-3 rounded-lg bg-surface border border-surface-container-high">
+<div class="flex items-center gap-2 min-w-[130px]">
+<span class="material-symbols-outlined text-[18px] text-outline cursor-grab">drag_indicator</span>
+<span class="px-2 py-0.5 rounded bg-surface-container font-mono-sm text-mono-sm text-on-surface-variant hop-index">跳点 1</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant hop-role">(入口中转)</span>
+</div>
+<select class="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-surface-container-low border border-surface-container-high font-mono-sm text-mono-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary/60">
+<option selected="">HK-01 中转 (ss · 48ms)</option>
+<option>HK-02 中转 (trojan · 52ms)</option>
+<option>JP-01 入口 (vless · 64ms)</option>
+</select>
+<div class="flex items-center gap-2">
+<span class="font-label-sm text-label-sm text-on-surface-variant">模式:</span>
+<select class="px-3 py-1.5 rounded-lg bg-surface-container-low border border-surface-container-high font-label-md text-label-md text-on-surface focus:outline-none focus:ring-1 focus:ring-primary/60">
+<option selected="">固定节点</option>
+<option>url-test 自动优选</option>
+<option>fallback 故障转移</option>
+</select>
+</div>
+<button class="p-1.5 rounded-lg text-on-surface-variant hover:text-error hover:bg-surface-container transition-colors" onclick="removeHop(this)" title="移除跳点" type="button">
+<span class="material-symbols-outlined text-[18px]">close</span>
+</button>
+</div>
+<!-- Hop 2 -->
+<div class="hop-row flex flex-wrap md:flex-nowrap items-center gap-3 p-3 rounded-lg bg-surface border border-surface-container-high">
+<div class="flex items-center gap-2 min-w-[130px]">
+<span class="material-symbols-outlined text-[18px] text-outline cursor-grab">drag_indicator</span>
+<span class="px-2 py-0.5 rounded bg-surface-container font-mono-sm text-mono-sm text-on-surface-variant hop-index">跳点 2</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant hop-role">(二级中转)</span>
+</div>
+<select class="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-surface-container-low border border-surface-container-high font-mono-sm text-mono-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary/60">
+<option selected="">新加坡中转组 (12 节点)</option>
+<option>日本中转组 (8 节点)</option>
+<option>台湾中转组 (6 节点)</option>
+</select>
+<div class="flex items-center gap-2">
+<span class="font-label-sm text-label-sm text-on-surface-variant">模式:</span>
+<select class="px-3 py-1.5 rounded-lg bg-surface-container-low border border-surface-container-high font-label-md text-label-md text-on-surface focus:outline-none focus:ring-1 focus:ring-primary/60">
+<option>固定节点</option>
+<option selected="">url-test 自动优选</option>
+<option>fallback 故障转移</option>
+</select>
+</div>
+<button class="p-1.5 rounded-lg text-on-surface-variant hover:text-error hover:bg-surface-container transition-colors" onclick="removeHop(this)" title="移除跳点" type="button">
+<span class="material-symbols-outlined text-[18px]">close</span>
+</button>
+</div>
+<!-- Hop 3 -->
+<div class="hop-row flex flex-wrap md:flex-nowrap items-center gap-3 p-3 rounded-lg bg-surface border border-surface-container-high">
+<div class="flex items-center gap-2 min-w-[130px]">
+<span class="material-symbols-outlined text-[18px] text-outline cursor-grab">drag_indicator</span>
+<span class="px-2 py-0.5 rounded bg-surface-container font-mono-sm text-mono-sm text-on-surface-variant hop-index">跳点 3</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant hop-role">(最终落地)</span>
+</div>
+<select class="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-surface-container-low border border-surface-container-high font-mono-sm text-mono-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary/60">
+<option selected="">US-01 落地 (vless · 142ms)</option>
+<option>US-02 落地 (trojan · 158ms)</option>
+<option>DE-01 落地 (vless · 215ms)</option>
+</select>
+<div class="flex items-center gap-2">
+<span class="font-label-sm text-label-sm text-on-surface-variant">模式:</span>
+<select class="px-3 py-1.5 rounded-lg bg-surface-container-low border border-surface-container-high font-label-md text-label-md text-on-surface focus:outline-none focus:ring-1 focus:ring-primary/60">
+<option selected="">固定节点</option>
+<option>url-test 自动优选</option>
+<option>fallback 故障转移</option>
+</select>
+</div>
+<button class="p-1.5 rounded-lg text-on-surface-variant hover:text-error hover:bg-surface-container transition-colors" onclick="removeHop(this)" title="移除跳点" type="button">
+<span class="material-symbols-outlined text-[18px]">close</span>
+</button>
+</div>
+</div>
+<!-- Footer -->
+<div class="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-surface-container-high">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[18px] text-secondary">check_circle</span>
+<span class="font-body-sm text-body-sm text-secondary" id="validation-hint">校验通过：未检测到环路，共 3 跳（上限 8 跳）</span>
+</div>
+<button class="px-5 py-2 rounded-lg bg-primary text-on-primary font-label-lg text-label-lg font-semibold hover:opacity-90 transition-opacity" type="button">
+          保存链路
+        </button>
+</div>
+</section>
+</main>
+<script>
+    function pingChain(btn) {
+      const row = btn.closest('div').parentElement;
+      const latencyEl = row.querySelector('[data-latency]');
+      const original = latencyEl.textContent;
+      latencyEl.textContent = '...';
+      setTimeout(() => {
+        const base = parseInt(original, 10) || 120;
+        const jitter = Math.floor(Math.random() * 14) - 7;
+        latencyEl.textContent = `${Math.max(24, base + jitter)} ms`;
+      }, 320);
+    }
+
+    function updateHopMeta() {
+      const rows = document.querySelectorAll('#hop-list .hop-row');
+      const count = rows.length;
+      document.getElementById('add-hop-label').textContent = `添加跳点 (${count}/8)`;
+      document.getElementById('validation-hint').textContent = `校验通过：未检测到环路，共 ${count} 跳（上限 8 跳）`;
+      rows.forEach((row, idx) => {
+        row.querySelector('.hop-index').textContent = `跳点 ${idx + 1}`;
+        const roleEl = row.querySelector('.hop-role');
+        if (idx === 0) roleEl.textContent = '(入口中转)';
+        else if (idx === count - 1) roleEl.textContent = '(最终落地)';
+        else roleEl.textContent = '(级联中转)';
+      });
+    }
+
+    function addHop() {
+      const list = document.getElementById('hop-list');
+      if (list.children.length >= 8) return;
+      const newRow = list.children[1].cloneNode(true);
+      list.appendChild(newRow);
+      updateHopMeta();
+    }
+
+    function removeHop(btn) {
+      const list = document.getElementById('hop-list');
+      if (list.children.length <= 2) return;
+      btn.closest('.hop-row').remove();
+      updateHopMeta();
+    }
+  </script>
+</body></html>
