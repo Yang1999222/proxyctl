@@ -12,7 +12,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -49,6 +48,9 @@ type ProbeResult struct {
 	Endpoint  string    `json:"endpoint,omitempty"`
 	Error     string    `json:"error,omitempty"`
 	CheckedAt time.Time `json:"checked_at"`
+
+	// SecondaryIPs holds the other-family egress address of a dual-stack exit (§1.2).
+	SecondaryIPs []string `json:"-"`
 }
 
 // GateResult is the fail-closed evaluation verdict for a profile launch or preflight.
@@ -179,6 +181,7 @@ func ProbeProxy(ctx context.Context, proxyURL string, opts ProbeOptions) ProbeRe
 
 	// Multi-source consensus: any failure or disagreement is unknown, never a fallback.
 	var primary ProbeResult
+	var consensus *egressConsensus
 	for i, ep := range identity {
 		res, err := probeEndpoint(overallCtx, client, ep, opts.AllowHTTPForTest, u)
 		if err != nil {
@@ -186,9 +189,12 @@ func ProbeProxy(ctx context.Context, proxyURL string, opts ProbeOptions) ProbeRe
 		}
 		if i == 0 {
 			primary = res
+			if consensus, err = newEgressConsensus(res); err != nil {
+				return failedProbe(err.Error())
+			}
 			continue
 		}
-		if err := crossCheckProbe(primary, res); err != nil {
+		if err := consensus.add(res); err != nil {
 			return failedProbe(err.Error())
 		}
 	}
@@ -198,7 +204,7 @@ func ProbeProxy(ctx context.Context, proxyURL string, opts ProbeOptions) ProbeRe
 		if err != nil {
 			return failedProbe(err.Error())
 		}
-		if err := crossCheckProbe(primary, res); err != nil {
+		if err := consensus.add(res); err != nil {
 			return failedProbe(err.Error())
 		}
 		if err := requireGeoFields(opts.AnchorMode, res); err != nil {
@@ -207,6 +213,7 @@ func ProbeProxy(ctx context.Context, proxyURL string, opts ProbeOptions) ProbeRe
 		primary.Region = res.Region
 		primary.City = res.City
 	}
+	primary.SecondaryIPs = consensus.secondaryIPs()
 	return primary
 }
 
@@ -283,13 +290,25 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 		}
 	}
 
-	if addr, err := netip.ParseAddr(parsedIP.String()); err == nil && CNAddrVeto(addr) {
+	egressAddrs, ok := reportedEgressAddrs(probe)
+	if !ok {
 		return GateResult{
 			Allowed:   false,
-			Reason:    "mainland_cn: egress IP matches offline CN CIDR veto",
+			Reason:    "exit probe returned an invalid secondary egress IP",
 			Enforced:  true,
 			Probe:     probe,
 			CheckedAt: now,
+		}
+	}
+	for _, addr := range egressAddrs {
+		if CNAddrVeto(addr) {
+			return GateResult{
+				Allowed:   false,
+				Reason:    "mainland_cn: egress IP matches offline CN CIDR veto",
+				Enforced:  true,
+				Probe:     probe,
+				CheckedAt: now,
+			}
 		}
 	}
 
@@ -304,10 +323,20 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 				CheckedAt: now,
 			}
 		}
-		if parsedIP.To4() == nil || parsedIP.To4().String() != parsedBound.To4().String() {
+		v4, found := firstIPv4(egressAddrs)
+		if !found {
 			return GateResult{
 				Allowed:   false,
-				Reason:    fmt.Sprintf("egress IP %s does not match bound IPv4 %s", parsedIP.String(), parsedBound.To4().String()),
+				Reason:    ReasonNoIPv4ForBound,
+				Enforced:  true,
+				Probe:     probe,
+				CheckedAt: now,
+			}
+		}
+		if v4.String() != parsedBound.To4().String() {
+			return GateResult{
+				Allowed:   false,
+				Reason:    fmt.Sprintf("egress IP %s does not match bound IPv4 %s", v4.String(), parsedBound.To4().String()),
 				Enforced:  true,
 				Probe:     probe,
 				CheckedAt: now,

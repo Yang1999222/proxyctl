@@ -209,9 +209,37 @@ func TestProbeProxyCrossCheckMismatchUnknown(t *testing.T) {
 			mutate: func(g *geoTargets) { g.traceBody = "ip=203.0.113.20\nloc=T1\n" },
 		},
 		{
-			name:   "ipv6 primary vs ipv4 cross-check",
-			mode:   store.AnchorModeAny,
-			mutate: func(g *geoTargets) { g.traceBody = "ip=2001:db8::20\nloc=US\n" },
+			name: "ipv6 primary vs different ipv6 cross-check",
+			mode: store.AnchorModeAny,
+			mutate: func(g *geoTargets) {
+				g.traceBody = "ip=2001:db8::20\nloc=US\n"
+				g.cisBody = `{"ip":"2001:db8::21","country":"US"}`
+			},
+		},
+		{
+			name: "ipv6 primary vs ipv4 cross-check different country",
+			mode: store.AnchorModeAny,
+			mutate: func(g *geoTargets) {
+				g.traceBody = "ip=2001:db8::20\nloc=US\n"
+				g.cisBody = `{"ip":"203.0.113.20","country":"CA"}`
+			},
+		},
+		{
+			name: "mixed family without any country",
+			mode: store.AnchorModeAny,
+			mutate: func(g *geoTargets) {
+				g.traceBody = "ip=2001:db8::20\nloc=T1\n"
+				g.cisBody = `{"ip":"203.0.113.20"}`
+			},
+		},
+		{
+			name: "ipinfo same-family ip differs while family-mixed sources agree",
+			mode: store.AnchorModeCity,
+			mutate: func(g *geoTargets) {
+				g.traceBody = "ip=2001:db8::20\nloc=US\n"
+				g.ipinfoBody = `{"ip":"198.51.100.9","city":"Los Angeles","region":"California","country":"US"}`
+			},
+			wantIPInfo: 1,
 		},
 	}
 	for _, tc := range cases {

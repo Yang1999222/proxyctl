@@ -64,19 +64,97 @@ func splitProbeEndpoints(endpoints []ProbeEndpoint) ([]ProbeEndpoint, *ProbeEndp
 	return identity, geo
 }
 
-// crossCheckProbe fails when two sources disagree on egress IP or country (§1.2: unknown, not drift).
-// Error messages never include the IPs themselves.
-func crossCheckProbe(primary, other ProbeResult) error {
-	a, errA := netip.ParseAddr(primary.EgressIP)
-	b, errB := netip.ParseAddr(other.EgressIP)
-	if errA != nil || errB != nil || a.Unmap() != b.Unmap() {
+// egressConsensus cross-checks probe sources against the primary (§1.2). Sources must
+// agree on country; addresses of the same family must be identical, while an address of
+// the other family (dual-stack exit) is accepted only when both report the same valid
+// country. Any disagreement is unknown, not drift. Errors never include the IPs.
+type egressConsensus struct {
+	country string
+	primary netip.Addr
+	v4, v6  netip.Addr
+}
+
+func newEgressConsensus(primary ProbeResult) (*egressConsensus, error) {
+	a, err := netip.ParseAddr(strings.TrimSpace(primary.EgressIP))
+	if err != nil {
+		return nil, errors.New("primary probe returned invalid egress IP")
+	}
+	c := &egressConsensus{country: normalizeCC(primary.Country), primary: a.Unmap()}
+	c.set(c.primary)
+	return c, nil
+}
+
+func (c *egressConsensus) set(a netip.Addr) {
+	if a.Is4() {
+		c.v4 = a
+	} else {
+		c.v6 = a
+	}
+}
+
+func (c *egressConsensus) add(other ProbeResult) error {
+	b, err := netip.ParseAddr(strings.TrimSpace(other.EgressIP))
+	if err != nil {
 		return errors.New("probe sources disagree on egress IP")
 	}
-	ca, cb := normalizeCC(primary.Country), normalizeCC(other.Country)
-	if ca != cb {
-		return fmt.Errorf("probe sources disagree on country (%s vs %s)", ccOrUnknown(ca), ccOrUnknown(cb))
+	b = b.Unmap()
+	if cb := normalizeCC(other.Country); cb != c.country {
+		return fmt.Errorf("probe sources disagree on country (%s vs %s)", ccOrUnknown(c.country), ccOrUnknown(cb))
 	}
+	known := c.v6
+	if b.Is4() {
+		known = c.v4
+	}
+	if known.IsValid() {
+		if known != b {
+			return errors.New("probe sources disagree on egress IP")
+		}
+		return nil
+	}
+	if c.country == "" {
+		return errors.New("probe sources disagree on egress IP family and report no country to compare")
+	}
+	c.set(b)
 	return nil
+}
+
+// secondaryIPs returns the other-family address confirmed by a cross-check source, if any.
+func (c *egressConsensus) secondaryIPs() []string {
+	other := c.v6
+	if c.primary.Is6() {
+		other = c.v4
+	}
+	if !other.IsValid() {
+		return nil
+	}
+	return []string{other.String()}
+}
+
+// ReasonNoIPv4ForBound denies (unknown) when bound_ipv4 is set but no source reported IPv4.
+const ReasonNoIPv4ForBound = "exit probe unknown: bound_ipv4 is set but no probe source reported an IPv4 egress"
+
+// reportedEgressAddrs returns the primary egress address followed by any secondary ones.
+// ok is false when any reported address is unparsable.
+func reportedEgressAddrs(probe ProbeResult) ([]netip.Addr, bool) {
+	raw := append([]string{probe.EgressIP}, probe.SecondaryIPs...)
+	out := make([]netip.Addr, 0, len(raw))
+	for _, s := range raw {
+		a, err := netip.ParseAddr(strings.TrimSpace(s))
+		if err != nil {
+			return nil, false
+		}
+		out = append(out, a.Unmap())
+	}
+	return out, true
+}
+
+func firstIPv4(addrs []netip.Addr) (netip.Addr, bool) {
+	for _, a := range addrs {
+		if a.Is4() {
+			return a, true
+		}
+	}
+	return netip.Addr{}, false
 }
 
 func ccOrUnknown(cc string) string {
