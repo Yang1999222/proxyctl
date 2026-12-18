@@ -36,7 +36,8 @@ type ProbeEndpoint struct {
 
 // DefaultProbeEndpoints are the built-in HTTPS egress probe endpoints (P8-DESIGN §1.1).
 // Every non-ipinfo endpoint is queried and all must agree on egress IP and country;
-// the first one is the primary. The ipinfo endpoint is queried only for region/city anchors.
+// the first one is the primary. The ipinfo endpoint is queried only for region/city anchors
+// and for supported-area profiles whose exit country has excluded regions (UA).
 var DefaultProbeEndpoints = []ProbeEndpoint{
 	{URL: "https://www.cloudflare.com/cdn-cgi/trace", Kind: KindCloudflareTrace},
 	{URL: "https://api.country.is/", Kind: KindCountryIs},
@@ -76,8 +77,11 @@ type ProbeOptions struct {
 	Endpoints        []ProbeEndpoint
 	Timeout          time.Duration
 	AllowHTTPForTest bool
-	// AnchorMode selects the endpoint set; only region/city also query ipinfo.
+	// AnchorMode selects the endpoint set; region/city always query ipinfo.
 	AnchorMode string
+	// RequireSupportedArea also queries ipinfo when the exit country has excluded
+	// regions (UA), whatever the anchor mode.
+	RequireSupportedArea bool
 }
 
 // ValidateProxyURL verifies that raw is an authenticated loopback proxy URL using
@@ -208,7 +212,11 @@ func ProbeProxy(ctx context.Context, proxyURL string, opts ProbeOptions) ProbeRe
 		}
 	}
 
-	if needGeo {
+	needSubdivision := opts.RequireSupportedArea && countryHasUnsupportedSubdivisions(primary.Country)
+	if needSubdivision && geo == nil {
+		return failedProbe("supported-area check requires an ipinfo probe endpoint for this country")
+	}
+	if needGeo || needSubdivision {
 		res, err := probeEndpoint(overallCtx, client, *geo, opts.AllowHTTPForTest, u)
 		if err != nil {
 			return failedProbe(err.Error())
@@ -218,6 +226,9 @@ func ProbeProxy(ctx context.Context, proxyURL string, opts ProbeOptions) ProbeRe
 		}
 		if err := requireGeoFields(opts.AnchorMode, res); err != nil {
 			return failedProbe(err.Error())
+		}
+		if needSubdivision && res.Region == "" {
+			return failedProbe("geo probe returned no region")
 		}
 		primary.Region = res.Region
 		primary.City = res.City
@@ -258,6 +269,7 @@ func ProbeProfileExit(ctx context.Context, p store.BrowserProfile, opts ProbeOpt
 		opts.Timeout = time.Duration(sec) * time.Second
 	}
 	opts.AnchorMode = p.ExitPolicy.AnchorMode
+	opts.RequireSupportedArea = store.RequireSupportedAreaEnabled(p.ExitPolicy)
 	return ProbeProxy(ctx, p.HTTPProxyURL(), opts)
 }
 
@@ -307,6 +319,7 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 			Allowed:   false,
 			Reason:    "exit probe returned an invalid secondary egress IP",
 			Enforced:  true,
+			Unknown:   true,
 			Probe:     probe,
 			CheckedAt: now,
 		}
@@ -344,6 +357,27 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 				CheckedAt: now,
 			}
 		}
+		if countryHasUnsupportedSubdivisions(cc) {
+			if strings.TrimSpace(probe.Region) == "" {
+				return GateResult{
+					Allowed:   false,
+					Reason:    fmt.Sprintf("%s: exit region unknown; supported-area check requires the region for %s", ReasonSupportedAreaUnknown, cc),
+					Enforced:  true,
+					Unknown:   true,
+					Probe:     probe,
+					CheckedAt: now,
+				}
+			}
+			if IsUnsupportedSubdivision(cc, probe.Region) {
+				return GateResult{
+					Allowed:   false,
+					Reason:    ReasonUnsupportedRegion + ": egress region is excluded by the supported-area policy",
+					Enforced:  true,
+					Probe:     probe,
+					CheckedAt: now,
+				}
+			}
+		}
 	}
 
 	if bound := strings.TrimSpace(policy.BoundIPv4); bound != "" {
@@ -363,6 +397,7 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 				Allowed:   false,
 				Reason:    ReasonNoIPv4ForBound,
 				Enforced:  true,
+				Unknown:   true,
 				Probe:     probe,
 				CheckedAt: now,
 			}

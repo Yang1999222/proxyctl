@@ -111,6 +111,8 @@ func EvaluateSupervisorTick(policy store.ExitPolicy, anchor *store.ExitAnchor, c
 		OK:           true,
 		EgressIP:     ipStr,
 		Country:      obs.Country,
+		Region:       obs.Region,
+		City:         obs.City,
 		SecondaryIPs: obs.SecondaryIPs,
 		LatencyMS:    obs.LatencyMS,
 		CheckedAt:    now,
@@ -149,13 +151,6 @@ func EvaluateSupervisorTick(policy store.ExitPolicy, anchor *store.ExitAnchor, c
 		out.Trip = true
 		out.Violation = violationFromGateReason(gate.Reason)
 		out.Reason = gate.Reason
-		out.State.ConsecutiveUnknown = 0
-		return out
-	}
-	if store.RequireSupportedAreaEnabled(policy) && IsUnsupportedSubdivision(obs.Country, obs.Region) {
-		out.Trip = true
-		out.Violation = ReasonUnsupportedRegion
-		out.Reason = ReasonUnsupportedRegion + ": egress region is excluded by the supported-area policy"
 		out.State.ConsecutiveUnknown = 0
 		return out
 	}

@@ -83,6 +83,13 @@ func IsSupportedRegion(cc string) bool {
 	return ok
 }
 
+// countryHasUnsupportedSubdivisions reports whether cc needs a region to decide support,
+// which is also when the probe must fetch region via ipinfo (P8-DESIGN §1.1).
+func countryHasUnsupportedSubdivisions(cc string) bool {
+	_, ok := unsupportedSubdivisions[normalizeCC(cc)]
+	return ok
+}
+
 // IsUnsupportedSubdivision reports whether region is an excluded part of country cc
 // (e.g. Crimea in UA). Empty or unrecognized regions return false.
 func IsUnsupportedSubdivision(cc, region string) bool {
