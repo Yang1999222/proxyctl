@@ -72,6 +72,7 @@
 | P8 confirm-anchor | ✅（#86/#87） | `POST /api/profiles/{id}/confirm-anchor` 清除熔断并解锁桥接 + 环境页「确认出口锚点」UI |
 | P8.3e | 🚧 用户已确认（2026-12-18），开发中 | 负向探测与审计报告 HTTP 接口 + UI 入口：`/api` 下仅 `POST` 的端点（如运行负向探测、生成脱敏 Markdown 审计报告），响应不含明文凭据或完整 IP；UI 入口替换现有「后续接入」占位 |
 | P8.3 | ✅/🚧（P8.3a–d 已合入；P8.3e 开发中） | 主动负向探测与审计报告：IPv6 直连、UDP/53 DNS、STUN、代理鉴权失效、非回环暴露 5 项三态探测，Windows `TZ`/页面时区实测校验，**受管环境自检**：`Fingerprint.Lang` / `accept-lang` 与 `ExitPolicy` 出口国家一致性；Markdown 本地脱敏审计报告，`ProfilesPage` 模块拆解与 100% CI 守卫 |
+| P8 真实节点验收 | 🧪 套件就绪，等待真实节点 | [`scripts/p8-real-node-acceptance.ps1`](../scripts/p8-real-node-acceptance.ps1) + [P8-REAL-NODE-ACCEPTANCE.md](./P8-REAL-NODE-ACCEPTANCE.md)：隔离沙箱内跑漂移→熔断→`confirm-anchor`、CN 否决、连续 unknown 熔断、负向探测与审计报告；`-SelfTest` 已跑通管线，但发现周期 `Supervisor` 未在生产路径启动（S5 FAIL，真实节点下 S2 预期同样 FAIL），`require_supported_area` 未在预检生效 |
 
 ## 暂缓（Deferred，不进主线）
 
