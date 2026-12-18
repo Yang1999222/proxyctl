@@ -132,6 +132,108 @@ func TestBuildAuditViewOmitsPasswordField(t *testing.T) {
 	}
 }
 
+func TestAuditReportSelfCheckNotRun(t *testing.T) {
+	in := sampleAuditInput(t)
+	in.SelfCheck = nil
+	in.ExpectedLanguage = "ja-JP"
+	v := BuildAuditView(in)
+	if v.SelfCheck != nil {
+		t.Fatalf("self_check=%+v want nil", v.SelfCheck)
+	}
+	for _, h := range v.Hints {
+		if strings.Contains(h, "timezone") || strings.Contains(h, "language") {
+			t.Fatalf("no self-check must not produce mismatch hint: %q", h)
+		}
+	}
+	md := RenderAuditMarkdown(in)
+	if !strings.Contains(md, "## Self-check\n\n_not run_\n") {
+		t.Fatalf("expected not run:\n%s", md)
+	}
+}
+
+func TestAuditReportSelfCheckPass(t *testing.T) {
+	in := sampleAuditInput(t)
+	in.SelfCheck = &SelfCheckSnapshot{
+		Timezone:   "America/Los_Angeles",
+		Language:   "en-us",
+		ReceivedAt: time.Date(2026, 12, 18, 11, 59, 0, 0, time.UTC),
+	}
+	in.ExpectedLanguage = "en-US"
+	v := BuildAuditView(in)
+	sc := v.SelfCheck
+	if sc == nil || !sc.Pass || sc.TimezoneMatch == nil || !*sc.TimezoneMatch || sc.LanguageMatch == nil || !*sc.LanguageMatch {
+		t.Fatalf("self_check=%+v", sc)
+	}
+	md := RenderAuditMarkdown(in)
+	for _, want := range []string{
+		"- result: **pass**",
+		"- timezone: `America/Los_Angeles` (expected `America/Los_Angeles`, ok)",
+		"- language: `en-us` (expected `en-US`, ok)",
+		"- received_at: `2026-12-18T11:59:00Z`",
+	} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("missing %q:\n%s", want, md)
+		}
+	}
+}
+
+func TestAuditReportSelfCheckFail(t *testing.T) {
+	in := sampleAuditInput(t)
+	in.ExpectedLanguage = "en-US"
+	base := BuildAuditView(AuditInput{Profile: in.Profile, Store: in.Store, Negative: in.Negative, GeneratedAt: in.GeneratedAt})
+	v := BuildAuditView(in)
+	if v.SelfCheck == nil || v.SelfCheck.Pass {
+		t.Fatalf("expected fail: %+v", v.SelfCheck)
+	}
+	if v.Score != base.Score-15 {
+		t.Fatalf("score=%d want %d", v.Score, base.Score-15)
+	}
+	md := RenderAuditMarkdown(in)
+	for _, want := range []string{
+		"- result: **fail**",
+		"(expected `America/Los_Angeles`, mismatch)",
+		"- language: `ja-JP` (expected `en-US`, mismatch)",
+		"browser language mismatches expected fingerprint",
+	} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("missing %q:\n%s", want, md)
+		}
+	}
+}
+
+func TestAuditReportSelfCheckNoExpectation(t *testing.T) {
+	in := sampleAuditInput(t)
+	in.ExpectedTimezone = ""
+	v := BuildAuditView(in)
+	if v.SelfCheck == nil || !v.SelfCheck.Pass || v.SelfCheck.TimezoneMatch != nil || v.SelfCheck.LanguageMatch != nil {
+		t.Fatalf("self_check=%+v", v.SelfCheck)
+	}
+	if md := RenderAuditMarkdown(in); !strings.Contains(md, "- timezone: `Asia/Tokyo` (no expected value)") {
+		t.Fatalf("md:\n%s", md)
+	}
+}
+
+func TestAuditReportSelfCheckRedacted(t *testing.T) {
+	in := sampleAuditInput(t)
+	in.SelfCheck = &SelfCheckSnapshot{
+		Timezone: "tz " + sentinelFullIP,
+		Language: "x password=" + sentinelPassword,
+	}
+	in.ExpectedTimezone = "token=" + sentinelToken
+	md := RenderAuditMarkdown(in)
+	raw, err := json.Marshal(BuildAuditView(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, blob := range []string{md, string(raw)} {
+		for _, secret := range []string{sentinelPassword, sentinelToken, sentinelFullIP} {
+			if strings.Contains(blob, secret) {
+				t.Fatalf("self-check leaked %q:\n%s", secret, blob)
+			}
+		}
+	}
+}
+
 func TestRenderAuditMarkdownNegativeTable(t *testing.T) {
 	in := sampleAuditInput(t)
 	md := RenderAuditMarkdown(in)

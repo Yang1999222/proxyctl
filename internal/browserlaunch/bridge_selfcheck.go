@@ -19,6 +19,10 @@ const (
 	defaultSelfCheckTTL = 60 * time.Second
 	selfCheckPath       = "/self-check"
 	selfCheckReportPath = "/report"
+
+	maxSelfCheckFieldLen = 64
+	// SelfCheckInvalidValue replaces browser-reported fields that fail validation.
+	SelfCheckInvalidValue = "[invalid]"
 )
 
 // SelfCheckReport is the browser-reported timezone/language snapshot.
@@ -78,6 +82,38 @@ func (b *Bridge) LastSelfCheckReport() *SelfCheckReport {
 	}
 	cp := *b.selfCheckReport
 	return &cp
+}
+
+// ClearSelfCheck drops any pending grant and recorded report.
+func (b *Bridge) ClearSelfCheck() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.selfCheck = nil
+	b.selfCheckReport = nil
+	b.mu.Unlock()
+}
+
+// sanitizeSelfCheckField keeps only short IANA-zone / BCP 47-shaped values so
+// page-controlled input cannot smuggle arbitrary text into reports.
+func sanitizeSelfCheckField(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if len(s) > maxSelfCheckFieldLen {
+		return SelfCheckInvalidValue
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '_', r == '-', r == '+', r == '/':
+		default:
+			return SelfCheckInvalidValue
+		}
+	}
+	return s
 }
 
 // SelfCheckURL builds the absolute URL the managed browser should open.
@@ -190,8 +226,8 @@ func (b *Bridge) serveSelfCheckReport(client net.Conn, req *http.Request) bool {
 	}
 	_ = json.Unmarshal(body, &payload)
 	report := &SelfCheckReport{
-		Timezone:   strings.TrimSpace(payload.Timezone),
-		Language:   strings.TrimSpace(payload.Language),
+		Timezone:   sanitizeSelfCheckField(payload.Timezone),
+		Language:   sanitizeSelfCheckField(payload.Language),
 		ProfileID:  g.profileID,
 		ReceivedAt: time.Now().UTC(),
 	}
