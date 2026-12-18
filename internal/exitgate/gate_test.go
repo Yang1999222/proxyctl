@@ -46,6 +46,7 @@ func newMockAuthProxy(t *testing.T, expectedUser, expectedPass string) (*httptes
 			return
 		}
 		outReq.Header.Set("Accept", r.Header.Get("Accept"))
+		outReq.Header.Set("User-Agent", r.Header.Get("User-Agent"))
 
 		resp, err := forwardClient.Do(outReq)
 		if err != nil {
@@ -193,7 +194,7 @@ func TestProbeProxyIgnoresEnvironmentProxy(t *testing.T) {
 	proxyURL := fmt.Sprintf("http://envuser:envsecret123@127.0.0.1:%d", proxyPort)
 
 	res := ProbeProxy(context.Background(), proxyURL, ProbeOptions{
-		Endpoints:        []ProbeEndpoint{{URL: target.URL, Kind: "ipinfo"}},
+		Endpoints:        []ProbeEndpoint{{URL: target.URL, Kind: "country_is"}},
 		Timeout:          5 * time.Second,
 		AllowHTTPForTest: true,
 	})
@@ -285,18 +286,15 @@ func TestProbeProxyUnreachableNeverFallsBackToDirect(t *testing.T) {
 	}
 }
 
-func TestProbeProxyFallbackAndPayloadFormats(t *testing.T) {
+func TestProbeProxySourceFailureNeverFallsBack(t *testing.T) {
 	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upstream down", http.StatusServiceUnavailable)
 	}))
 	defer failSrv.Close()
 
-	badJSONSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"ip":"not-an-ip","country":"US"}`))
-	}))
-	defer badJSONSrv.Close()
-
+	var okHits atomic.Int32
 	ifconfigSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		okHits.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ip":"198.51.100.7","country":"United States","country_iso":"us","asn":64500}`))
 	}))
@@ -308,17 +306,16 @@ func TestProbeProxyFallbackAndPayloadFormats(t *testing.T) {
 	res := ProbeProxy(context.Background(), proxyURL, ProbeOptions{
 		Endpoints: []ProbeEndpoint{
 			{URL: failSrv.URL, Kind: "country_is"},
-			{URL: badJSONSrv.URL, Kind: "ipinfo"},
 			{URL: ifconfigSrv.URL, Kind: "ifconfig_co"},
 		},
 		Timeout:          5 * time.Second,
 		AllowHTTPForTest: true,
 	})
-	if !res.OK {
-		t.Fatalf("expected fallback to third endpoint to succeed, got %+v", res)
+	if res.OK {
+		t.Fatalf("a failed source must make the probe unknown, got %+v", res)
 	}
-	if res.EgressIP != "198.51.100.7" || res.Country != "US" || res.Endpoint != ifconfigSrv.URL {
-		t.Fatalf("unexpected fallback result: %+v", res)
+	if okHits.Load() != 0 {
+		t.Fatalf("later source must not be used as a fallback, hits=%d", okHits.Load())
 	}
 }
 

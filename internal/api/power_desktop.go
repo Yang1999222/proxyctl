@@ -121,6 +121,8 @@ func (p profileProber) Probe(ctx context.Context, profile store.BrowserProfile) 
 		OK:        pr.OK,
 		EgressIP:  pr.EgressIP,
 		Country:   pr.Country,
+		Region:    pr.Region,
+		City:      pr.City,
 		LatencyMS: pr.LatencyMS,
 		Error:     pr.Error,
 	}

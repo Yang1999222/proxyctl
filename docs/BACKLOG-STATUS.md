@@ -62,6 +62,7 @@
 | P8.1c | ✅（#78） | CircuitBreak 侧车 + compile REJECT；PUT 不能清除；重启保留 |
 | P8.1d | ✅（#79） | 48h IP 历史（盐化 HMAC）+ 碰撞检测；reset 快照不清历史 |
 | P8.2a | ✅（#80） | Supervisor 周期探测/漂移判定（注入 clock+prober）；失败不解锁；漂移当拍合闸；`Evaluate` 内 CN 一票否决 |
+| P8 修复：region/city 探针 | 🚧（`feat/p8-region-city-probe`） | 探针按 §1.1 改为多源一致：主探针 Cloudflare `cdn-cgi/trace`（`ip=`/`loc=`）+ 交叉核对 `api.country.is`，两者出口 IP 或国家不一致 → unknown（不算漂移），不再顺序回退；**仅** `region`/`city` 锚定模式额外请求 `ipinfo.io/json` 取 `region`/`city`，其 IP/国家须与主探针一致，缺所需字段 → unknown（§4）；移除默认 `ifconfig.co`。固定 UA `proxyctl-exit-probe/<版本>`（§1.5）；所有请求只经该配置 127.0.0.1 认证代理（显式 `Proxy`，忽略环境代理），64 KiB 响应上限 + 整体超时。连续两次 region/city 不一致才漂移（§3）沿用既有 `EvaluateSupervisorTick`。已知限制：双栈出口若各源返回不同地址族会记 unknown（fail-closed） |
 | P8.2b | ✅（#81） | `Bridge.Lock/Unlock`（锁定返回 503）、熔断切断隧道、Bridge 转发前拒绝 localhost / 回环目标（含 IPv6） |
 | P8.2c | ✅（#83） | 挂起时 `LockAll`，唤醒后防抖重验 |
 | P8.2 | ✅（#80–#83） | 连续监督器与休眠唤醒联动：`Supervisor` 周期漂移探测、`CloseConnectionsByChainPrefix`、`Bridge.Lock/Unlock`（默认 `CloseBrowserOnBreak=false` 仅锁桥接返回 503，硬前提：① WebRTC UDP 已关、② 本地 DNS 已禁、③ 无绕过代理列表）、`WM_POWERBROADCAST` 挂起自锁与唤醒重验 |
