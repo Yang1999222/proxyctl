@@ -83,6 +83,7 @@ type Supervisor struct {
 	randMu       sync.Mutex
 	generationSeq uint64
 	watchers     map[string]*profileWatch
+	loops        sync.WaitGroup
 
 	wakeMu       sync.Mutex
 	wakeTimer    *time.Timer
@@ -166,6 +167,11 @@ func (s *Supervisor) runOnceWithGen(ctx context.Context, profile store.BrowserPr
 		return res, nil
 	}
 	if res.Trip {
+		// Lock the bridge before the (slower) persist + recompile so new traffic stops at
+		// once and a confirm-anchor that lands after persist is never undone by a late lock.
+		if s.Bridges != nil {
+			s.Bridges.OnCircuitBreak(profile.ID, res.Violation, profile.ExitPolicy.CloseBrowserOnBreak)
+		}
 		if s.Enforce != nil {
 			err := s.Enforce.TripCircuitBreak(ctx, profile.ID, store.CircuitBreakState{
 				Active:      true,
@@ -184,10 +190,7 @@ func (s *Supervisor) runOnceWithGen(ctx context.Context, profile store.BrowserPr
 				return res, err
 			}
 		}
-		// Bridge lock + selective tunnel cut after persist — never auto-unlock here.
-		if s.Bridges != nil {
-			s.Bridges.OnCircuitBreak(profile.ID, res.Violation, profile.ExitPolicy.CloseBrowserOnBreak)
-		}
+		// Selective tunnel cut after persist — never auto-unlock here.
 		if s.Tunnels != nil {
 			prefix := store.ProfileGroupName(profile.ID)
 			_, _ = s.Tunnels.CloseByChainPrefix(ctx, prefix)
@@ -221,6 +224,7 @@ func (s *Supervisor) Start(parent context.Context, profile store.BrowserProfile)
 	gen := s.generationSeq
 	w := &profileWatch{cancel: cancel, generation: gen}
 	s.watchers[profile.ID] = w
+	s.loops.Add(1)
 	go s.loop(ctx, gen, profile.ID, profile)
 }
 
@@ -234,7 +238,58 @@ func (s *Supervisor) Stop(profileID string) {
 	}
 }
 
+// Watching reports whether profileID currently has a monitoring loop.
+func (s *Supervisor) Watching(profileID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.watchers[profileID]
+	return ok
+}
+
+// StopAll cancels every monitoring loop and any pending wake flush, then waits up to
+// timeout for loop goroutines to exit. Returns false if the wait timed out.
+func (s *Supervisor) StopAll(timeout time.Duration) bool {
+	if s == nil {
+		return true
+	}
+	s.mu.Lock()
+	for id, w := range s.watchers {
+		w.cancel()
+		delete(s.watchers, id)
+	}
+	s.mu.Unlock()
+
+	s.wakeMu.Lock()
+	if s.wakeTimer != nil && s.wakeTimer.Stop() {
+		if s.wakeDone != nil {
+			close(s.wakeDone)
+		}
+		s.wakeDone = nil
+	}
+	s.wakeTimer = nil
+	s.wakeProfiles = nil
+	s.wakeMu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		s.loops.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
+
+// MonitorInterval is the base periodic spacing for policy (before jitter); 0 means off.
+func MonitorInterval(policy store.ExitPolicy) time.Duration {
+	return time.Duration(store.EffectiveMonitorIntervalSec(policy)) * time.Second
+}
+
 func (s *Supervisor) loop(ctx context.Context, gen uint64, profileID string, lastGood store.BrowserProfile) {
+	defer s.loops.Done()
 	profile := lastGood
 	for {
 		loaded, err := s.loadProfileForTick(ctx, profileID)
@@ -246,8 +301,8 @@ func (s *Supervisor) loop(ctx context.Context, gen uint64, profileID string, las
 		} else if lastGood.ID != "" {
 			profile = lastGood
 		}
-		interval := time.Duration(store.EffectiveMonitorIntervalSec(profile.ExitPolicy)) * time.Second
-		if s.TestInterval > 0 {
+		interval := MonitorInterval(profile.ExitPolicy)
+		if interval > 0 && s.TestInterval > 0 {
 			interval = s.TestInterval
 		}
 		if interval <= 0 {
@@ -449,11 +504,11 @@ func (s *Supervisor) reverifyAfterWake(ctx context.Context, profile store.Browse
 				BoundAt:     now,
 			},
 		}
-		if s.Enforce != nil {
-			_ = s.Enforce.TripCircuitBreak(ctx, profile.ID, st)
-		}
 		if s.Bridges != nil {
 			s.Bridges.OnCircuitBreak(profile.ID, ViolationWakeReverifyFailed, profile.ExitPolicy.CloseBrowserOnBreak)
+		}
+		if s.Enforce != nil {
+			_ = s.Enforce.TripCircuitBreak(ctx, profile.ID, st)
 		}
 		if s.Tunnels != nil {
 			_, _ = s.Tunnels.CloseByChainPrefix(ctx, store.ProfileGroupName(profile.ID))
@@ -486,11 +541,11 @@ func (s *Supervisor) tripWakeFailure(ctx context.Context, profile store.BrowserP
 			BoundAt:     now,
 		},
 	}
-	if s.Enforce != nil {
-		_ = s.Enforce.TripCircuitBreak(ctx, profile.ID, st)
-	}
 	if s.Bridges != nil {
 		s.Bridges.OnCircuitBreak(profile.ID, ViolationWakeReverifyFailed, profile.ExitPolicy.CloseBrowserOnBreak)
+	}
+	if s.Enforce != nil {
+		_ = s.Enforce.TripCircuitBreak(ctx, profile.ID, st)
 	}
 	if s.Tunnels != nil {
 		_, _ = s.Tunnels.CloseByChainPrefix(ctx, store.ProfileGroupName(profile.ID))

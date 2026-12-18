@@ -55,12 +55,14 @@ func (s *Server) HandlePowerSuspend() {
 	}
 }
 
-// HandlePowerWake debounces then reverifies each profile exit.
+// HandlePowerWake debounces then reverifies the exit of every running isolated browser
+// on the same Supervisor instance that runs periodic monitoring.
 func (s *Server) HandlePowerWake() {
 	if s == nil || s.profiles == nil {
 		return
 	}
 	s.profiles.ensureSupervisor()
+	sup := s.profiles.sup()
 	e, err := openEnv()
 	if err != nil {
 		return
@@ -69,17 +71,48 @@ func (s *Server) HandlePowerWake() {
 	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	reverify := wakeReverifyProfiles(s.profiles.mgr, st.Profiles)
+
+	parent := context.Background()
+	if runCtx, ok := s.profiles.runnerContext(); ok {
+		parent = runCtx
+	}
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	go func() {
 		// Keep ctx alive through debounce + probes; cancel when wake flush completes.
 		defer cancel()
-		sup := s.profiles.supervisor
-		if sup == nil {
-			return
-		}
-		sup.OnPowerWake(ctx, append([]store.BrowserProfile(nil), st.Profiles...))
+		sup.OnPowerWake(ctx, reverify)
 		_ = sup.WaitWakeFlush(2 * time.Minute)
+		s.profiles.supervisorChanged("")
 	}()
+}
+
+// wakeReverifyProfiles selects running browsers for wake reverify. Profiles without an
+// exit policy were locked only by suspend and are unlocked directly (an active break is
+// never unlocked here); profiles without a running browser have no bridge to unlock and
+// are not probed, so a stopped core cannot spuriously break idle profiles.
+func wakeReverifyProfiles(mgr *browserlaunch.Manager, profiles []store.BrowserProfile) []store.BrowserProfile {
+	out := make([]store.BrowserProfile, 0, len(profiles))
+	for _, p := range profiles {
+		if mgr == nil || !mgr.IsRunning(p.ID) {
+			continue
+		}
+		if !p.ExitPolicy.Enabled {
+			if !p.IsCircuitBroken() {
+				mgr.Unlock(p.ID)
+			}
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func (ps *profileService) runnerContext() (context.Context, bool) {
+	ps.mu.RLock()
+	r := ps.runner
+	ps.mu.RUnlock()
+	return r.activeContext()
 }
 
 type managerBridgeControl struct {
@@ -112,6 +145,13 @@ type profileProber struct {
 }
 
 func (p profileProber) Probe(ctx context.Context, profile store.BrowserProfile) exitgate.Observation {
+	e, err := openEnv()
+	if err != nil {
+		return exitgate.Observation{OK: false, Unknown: true, Error: "chain_dropped: " + err.Error()}
+	}
+	if p.ps != nil && !p.ps.isCoreAlive(e) {
+		return exitgate.Observation{OK: false, Unknown: true, Error: "chain_dropped: core not running"}
+	}
 	opts := exitgate.ProbeOptions{}
 	if p.ps != nil {
 		opts = p.ps.probeOpts

@@ -259,6 +259,14 @@ func (m *Manager) Unlock(profileID string) bool {
 	return true
 }
 
+// Locked reports whether profileID has a running bridge that is currently locked.
+func (m *Manager) Locked(profileID string) bool {
+	m.mu.Lock()
+	inst, ok := m.instances[profileID]
+	m.mu.Unlock()
+	return ok && inst != nil && inst.bridge.Locked()
+}
+
 // LockAll locks every running bridge (e.g. system suspend). Browsers stay alive.
 func (m *Manager) LockAll(reason string) {
 	m.mu.Lock()

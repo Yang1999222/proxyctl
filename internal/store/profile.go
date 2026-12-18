@@ -288,13 +288,18 @@ func NormalizeExitAnchor(a *ExitAnchor) error {
 }
 
 // EffectiveMonitorIntervalSec returns the Supervisor poll interval.
-// -1 → 0 (disabled); 0 → DefaultMonitorIntervalSec; else the clamped value.
+// -1 → 0 (disabled); 0 → DefaultMonitorIntervalSec; else clamped to
+// [MinMonitorIntervalSec, MaxMonitorIntervalSec] even if the policy was never normalized.
 func EffectiveMonitorIntervalSec(p ExitPolicy) int {
-	if p.MonitorIntervalSec < 0 {
+	switch {
+	case p.MonitorIntervalSec < 0:
 		return 0
-	}
-	if p.MonitorIntervalSec == 0 {
+	case p.MonitorIntervalSec == 0:
 		return DefaultMonitorIntervalSec
+	case p.MonitorIntervalSec < MinMonitorIntervalSec:
+		return MinMonitorIntervalSec
+	case p.MonitorIntervalSec > MaxMonitorIntervalSec:
+		return MaxMonitorIntervalSec
 	}
 	return p.MonitorIntervalSec
 }

@@ -65,6 +65,7 @@
 | P8.2b | ✅（#81） | `Bridge.Lock/Unlock`（锁定返回 503）、熔断切断隧道、Bridge 转发前拒绝 localhost / 回环目标（含 IPv6） |
 | P8.2c | ✅（#83） | 挂起时 `LockAll`，唤醒后防抖重验 |
 | P8.2 | ✅（#80–#83） | 连续监督器与休眠唤醒联动：`Supervisor` 周期漂移探测、`CloseConnectionsByChainPrefix`、`Bridge.Lock/Unlock`（默认 `CloseBrowserOnBreak=false` 仅锁桥接返回 503，硬前提：① WebRTC UDP 已关、② 本地 DNS 已禁、③ 无绕过代理列表）、`WM_POWERBROADCAST` 挂起自锁与唤醒重验 |
+| P8.2 wiring | ✅（`feat/p8-2-supervisor-wiring`） | 修复：周期 `Supervisor` 此前未在生产启动。现由 `api.Server` 持有唯一实例，`serve` 与 Wails 桌面启动时 `StartExitSupervisor`，`Shutdown` 有界停止（5s）；唤醒重验复用同一实例。**监督范围**：出口策略启用、`monitor_interval_sec != -1`、隔离浏览器运行中、且无活动熔断的环境（每 10s + 启动/停止/更新/删除/confirm-anchor 时对账）；熔断后移出周期监督，confirm-anchor 后重新纳入并清零连续计数。核心未运行 → 探针记 unknown（`chain_dropped`），连续 3 次熔断，绝不解锁。唤醒只重验运行中浏览器；未启用出口策略的运行中环境仅解除挂起锁。熔断时先锁桥接再落盘+编译 REJECT。已知限制：探针尚未实现 ipinfo 的 region/city 字段，`region`/`city` 锚定模式会按 §4 记 unknown 并在 3 拍后熔断（fail-closed） |
 | P8.3a | ✅（#86/#87） | 5 项负向泄漏探测（`internal/probe/negative.go`），三态结果 |
 | P8.3b | ✅（#86/#87） | 隔离浏览器首次启动打开 `proxyctl.invalid` 一次性自检页 |
 | P8.3c | ✅（#86/#87） | 本地脱敏 Markdown 审计报告（`internal/diag/report.go`） |
