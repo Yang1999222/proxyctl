@@ -23,6 +23,12 @@ import (
 
 const maxProbeBodyBytes = 64 << 10 // 64 KiB
 
+// Gate reason codes (prefix of GateResult.Reason) for supported-area enforcement.
+const (
+	ReasonUnsupportedRegion    = "unsupported_region"
+	ReasonSupportedAreaUnknown = "probe_unknown"
+)
+
 // ProbeEndpoint defines an egress IP/country probe endpoint.
 type ProbeEndpoint struct {
 	URL  string
@@ -49,9 +55,12 @@ type ProbeResult struct {
 
 // GateResult is the fail-closed evaluation verdict for a profile launch or preflight.
 type GateResult struct {
-	Allowed   bool        `json:"allowed"`
-	Reason    string      `json:"reason,omitempty"`
-	Enforced  bool        `json:"enforced"`
+	Allowed  bool   `json:"allowed"`
+	Reason   string `json:"reason,omitempty"`
+	Enforced bool   `json:"enforced"`
+	// Unknown marks a denial caused by an unconfirmable exit (probe failure or a
+	// missing field the policy requires); the Supervisor counts it as unknown, not drift.
+	Unknown   bool        `json:"unknown,omitempty"`
 	Probe     ProbeResult `json:"probe"`
 	CheckedAt time.Time   `json:"checked_at"`
 }
@@ -244,6 +253,7 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 			Allowed:   false,
 			Reason:    reason,
 			Enforced:  true,
+			Unknown:   true,
 			Probe:     probe,
 			CheckedAt: now,
 		}
@@ -256,6 +266,7 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 			Allowed:   false,
 			Reason:    "exit probe returned empty or invalid egress IP",
 			Enforced:  true,
+			Unknown:   true,
 			Probe:     probe,
 			CheckedAt: now,
 		}
@@ -268,6 +279,29 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 			Enforced:  true,
 			Probe:     probe,
 			CheckedAt: now,
+		}
+	}
+
+	if store.RequireSupportedAreaEnabled(policy) {
+		cc := normalizeCC(probe.Country)
+		if cc == "" {
+			return GateResult{
+				Allowed:   false,
+				Reason:    ReasonSupportedAreaUnknown + ": exit country unknown; supported-area check requires a valid 2-letter country code",
+				Enforced:  true,
+				Unknown:   true,
+				Probe:     probe,
+				CheckedAt: now,
+			}
+		}
+		if !IsSupportedRegion(cc) {
+			return GateResult{
+				Allowed:   false,
+				Reason:    fmt.Sprintf("%s: egress country %s is not in the supported-area table", ReasonUnsupportedRegion, cc),
+				Enforced:  true,
+				Probe:     probe,
+				CheckedAt: now,
+			}
 		}
 	}
 

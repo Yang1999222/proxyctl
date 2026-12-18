@@ -4,6 +4,7 @@ package diag
 import (
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,8 +14,8 @@ import (
 
 // SelfCheckSnapshot is the browser-reported timezone/language (no secrets).
 type SelfCheckSnapshot struct {
-	Timezone  string
-	Language  string
+	Timezone   string
+	Language   string
 	ReceivedAt time.Time
 }
 
@@ -32,20 +33,20 @@ type AuditInput struct {
 
 // AuditView is the redacted structure used for JSON export and Markdown rendering.
 type AuditView struct {
-	GeneratedAt   time.Time               `json:"generated_at"`
-	ProfileID     string                  `json:"profile_id"`
-	ProfileName   string                  `json:"profile_name"`
-	Listen        string                  `json:"listen"`
-	Port          int                     `json:"port"`
-	Username      string                  `json:"username,omitempty"`
-	ChainID       string                  `json:"chain_id,omitempty"`
-	AnchorMode    string                  `json:"anchor_mode,omitempty"`
-	AnchorSummary string                  `json:"anchor_summary,omitempty"`
-	CircuitBreak  string                  `json:"circuit_break,omitempty"`
-	Score         int                     `json:"score"`
-	Hints         []string                `json:"hints,omitempty"`
-	Negative      []probe.NegativeResult  `json:"negative,omitempty"`
-	SelfCheck     *SelfCheckSnapshot      `json:"self_check,omitempty"`
+	GeneratedAt   time.Time              `json:"generated_at"`
+	ProfileID     string                 `json:"profile_id"`
+	ProfileName   string                 `json:"profile_name"`
+	Listen        string                 `json:"listen"`
+	Port          int                    `json:"port"`
+	Username      string                 `json:"username,omitempty"`
+	ChainID       string                 `json:"chain_id,omitempty"`
+	AnchorMode    string                 `json:"anchor_mode,omitempty"`
+	AnchorSummary string                 `json:"anchor_summary,omitempty"`
+	CircuitBreak  string                 `json:"circuit_break,omitempty"`
+	Score         int                    `json:"score"`
+	Hints         []string               `json:"hints,omitempty"`
+	Negative      []probe.NegativeResult `json:"negative,omitempty"`
+	SelfCheck     *SelfCheckSnapshot     `json:"self_check,omitempty"`
 }
 
 // BuildAuditView redacts the profile and assembles a safe audit projection.
@@ -205,25 +206,57 @@ func scoreAudit(v AuditView, expectedTZ string) (int, []string) {
 	return score, hints
 }
 
+const (
+	maskBitsIPv4 = 24
+	maskBitsIPv6 = 48
+)
+
 // MaskIP redacts a full IP to a coarse prefix (IPv4 /24, IPv6 /48). Empty → "".
+// Already-masked prefixes (e.g. "a.b.c.0/24") are returned unchanged, so masking is
+// idempotent; narrower prefixes such as "/32" are widened to the mask.
 func MaskIP(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
 	}
+	if addrPart, bitsPart, ok := strings.Cut(raw, "/"); ok {
+		addr, err := netip.ParseAddr(addrPart)
+		if err != nil {
+			return "[invalid-ip]"
+		}
+		bits, err := strconv.Atoi(bitsPart)
+		if err != nil || bits < 0 || bits > addr.BitLen() {
+			return "[invalid-ip]"
+		}
+		return maskAddr(addr, bits)
+	}
 	addr, err := netip.ParseAddr(raw)
 	if err != nil {
 		return "[invalid-ip]"
 	}
-	addr = addr.Unmap()
-	if addr.Is4() {
-		p, err := addr.Prefix(24)
-		if err != nil {
-			return "[redacted-ip]"
+	return maskAddr(addr, -1)
+}
+
+// maskAddr masks addr to at most the redaction prefix; bits < 0 means a bare address.
+func maskAddr(addr netip.Addr, bits int) string {
+	if addr.Is4In6() {
+		if bits >= 0 {
+			bits -= 96
+			if bits < 0 {
+				bits = 0
+			}
 		}
-		return p.String()
+		addr = addr.Unmap()
 	}
-	p, err := addr.Prefix(48)
+	addr = addr.WithZone("")
+	limit := maskBitsIPv6
+	if addr.Is4() {
+		limit = maskBitsIPv4
+	}
+	if bits < 0 || bits > limit {
+		bits = limit
+	}
+	p, err := addr.Prefix(bits)
 	if err != nil {
 		return "[redacted-ip]"
 	}
@@ -250,15 +283,23 @@ func scrubText(s string) string {
 	return out
 }
 
+// maskIPsInText replaces IPv4/IPv6 literals (optionally followed by "/bits") with
+// their masked prefix. Every start offset is tried so a literal glued to other text
+// is still caught, and an existing "/bits" suffix is consumed so re-scrubbing an
+// already-masked report is a no-op.
 func maskIPsInText(s string) string {
-	// Replace IPv4 literals.
 	var b strings.Builder
 	b.Grow(len(s))
 	i := 0
 	for i < len(s) {
-		if ip, n := scanIPv4(s[i:]); n > 0 {
-			b.WriteString(MaskIP(ip))
-			i += n
+		addr, n := scanIPv6(s[i:])
+		if n == 0 {
+			addr, n = scanIPv4(s[i:])
+		}
+		if n > 0 {
+			bits, sn := scanPrefixBits(s[i+n:], addr)
+			b.WriteString(maskAddr(addr, bits))
+			i += n + sn
 			continue
 		}
 		b.WriteByte(s[i])
@@ -267,29 +308,64 @@ func maskIPsInText(s string) string {
 	return b.String()
 }
 
-func scanIPv4(s string) (string, int) {
-	// Greedy scan for a.b.c.d with digit runs.
-	dots := 0
+// scanPrefixBits parses a "/bits" suffix valid for addr; it returns (-1, 0) if absent.
+func scanPrefixBits(s string, addr netip.Addr) (int, int) {
+	if len(s) < 2 || s[0] != '/' {
+		return -1, 0
+	}
+	end := 1
+	for end < len(s) && end <= 3 && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	if end == 1 || (end < len(s) && s[end] >= '0' && s[end] <= '9') {
+		return -1, 0
+	}
+	bits, err := strconv.Atoi(s[1:end])
+	if err != nil || bits > addr.BitLen() {
+		return -1, 0
+	}
+	return bits, end
+}
+
+func scanIPv4(s string) (netip.Addr, int) {
 	end := 0
-	for end < len(s) {
-		c := s[end]
-		if c >= '0' && c <= '9' {
-			end++
-			continue
+	for end < len(s) && (s[end] == '.' || (s[end] >= '0' && s[end] <= '9')) {
+		end++
+	}
+	for end > 0 && s[end-1] == '.' {
+		end--
+	}
+	if strings.Count(s[:end], ".") != 3 {
+		return netip.Addr{}, 0
+	}
+	addr, err := netip.ParseAddr(s[:end])
+	if err != nil {
+		return netip.Addr{}, 0
+	}
+	return addr, end
+}
+
+func scanIPv6(s string) (netip.Addr, int) {
+	end := 0
+	for end < len(s) && isIPv6TextByte(s[end]) {
+		end++
+	}
+	if strings.Count(s[:end], ":") < 2 {
+		return netip.Addr{}, 0
+	}
+	for end > 0 {
+		if addr, err := netip.ParseAddr(s[:end]); err == nil && addr.Is6() {
+			return addr, end
 		}
-		if c == '.' {
-			dots++
-			end++
-			continue
+		if c := s[end-1]; c != '.' && c != ':' {
+			break
 		}
-		break
+		end--
 	}
-	if dots != 3 || end < 7 {
-		return "", 0
-	}
-	cand := s[:end]
-	if _, err := netip.ParseAddr(cand); err != nil {
-		return "", 0
-	}
-	return cand, end
+	return netip.Addr{}, 0
+}
+
+func isIPv6TextByte(c byte) bool {
+	return c == ':' || c == '.' ||
+		(c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
