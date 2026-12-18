@@ -136,6 +136,13 @@ func EvaluateSupervisorTick(policy store.ExitPolicy, anchor *store.ExitAnchor, c
 		out.State.ConsecutiveUnknown = 0
 		return out
 	}
+	if store.RequireSupportedAreaEnabled(policy) && IsUnsupportedSubdivision(obs.Country, obs.Region) {
+		out.Trip = true
+		out.Violation = ReasonUnsupportedRegion
+		out.Reason = ReasonUnsupportedRegion + ": egress region is excluded by the supported-area policy"
+		out.State.ConsecutiveUnknown = 0
+		return out
+	}
 
 	cc := normalizeCC(obs.Country)
 	region := normalizeGeo(obs.Region)

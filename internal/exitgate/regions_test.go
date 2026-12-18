@@ -16,19 +16,95 @@ func okProbe(ip, cc string) ProbeResult {
 	return ProbeResult{OK: true, EgressIP: ip, Country: cc, LatencyMS: 10, CheckedAt: time.Now().UTC()}
 }
 
+const officialSupportedRegionCount = 185
+
 func TestClaudeSupportedRegionsTableIsWellFormed(t *testing.T) {
-	if len(ClaudeSupportedRegions) < 150 {
-		t.Fatalf("supported-area table unexpectedly small: %d", len(ClaudeSupportedRegions))
+	if len(ClaudeSupportedRegions) != officialSupportedRegionCount {
+		t.Fatalf("supported-area table has %d codes, official page lists %d", len(ClaudeSupportedRegions), officialSupportedRegionCount)
 	}
-	for cc := range ClaudeSupportedRegions {
-		if !isISO2Country(cc) {
-			t.Fatalf("invalid table entry %q", cc)
+	for _, table := range []map[string]struct{}{ClaudeSupportedRegions, ClaudeSupportedTerritories} {
+		for cc := range table {
+			if !isISO2Country(cc) {
+				t.Fatalf("invalid table entry %q", cc)
+			}
 		}
 	}
-	for _, cc := range []string{"CN", "HK", "MO", "RU", "BY", "IR", "KP", "SY", "CU"} {
+	for cc := range ClaudeSupportedTerritories {
+		if _, dup := ClaudeSupportedRegions[cc]; dup {
+			t.Fatalf("%s is in both the country and territory tables", cc)
+		}
+	}
+	for _, cc := range []string{"US", "GB", "UA", "TW", "PS", "VA", "CD", "CG", "SS", "NI"} {
+		if !IsSupportedRegion(cc) {
+			t.Fatalf("%s is listed on the official page", cc)
+		}
+	}
+	for _, cc := range []string{"CN", "HK", "MO", "RU", "BY", "IR", "KP", "SY", "CU", "VE", "AF", "MM", "YE", "XK", "CK", "NU", "EH", "AQ"} {
 		if IsSupportedRegion(cc) {
-			t.Fatalf("%s must not be in the supported-area table", cc)
+			t.Fatalf("%s must not be supported", cc)
 		}
+	}
+}
+
+func TestClaudeSupportedTerritories(t *testing.T) {
+	for _, cc := range []string{"PR", "GU", "VI", "RE", "GI", "JE", "CW", "GL", "AX", "pr", " gu "} {
+		if !IsSupportedRegion(cc) {
+			t.Fatalf("territory %q should be supported", cc)
+		}
+	}
+	for _, cc := range []string{"HK", "MO", "CN", "CK", "NU"} {
+		if _, ok := ClaudeSupportedTerritories[cc]; ok {
+			t.Fatalf("%s must not be in the territory table", cc)
+		}
+	}
+}
+
+func TestIsUnsupportedSubdivisionUkraine(t *testing.T) {
+	for _, region := range []string{
+		"Crimea", "Autonomous Republic of Crimea", "Republic of Crimea", "Sevastopol", "Sevastopol City",
+		"Donetsk Oblast", "Donetsk", "Donets'k Oblast", "Donetsk People's Republic",
+		"Kherson Oblast", "Luhansk Oblast", "Lugansk", "Luhansk People's Republic",
+		"Zaporizhzhia Oblast", "Zaporizhia", "zaporizhzhya oblast", "Zaporozhye", "  CRIMEA ",
+	} {
+		if !IsUnsupportedSubdivision("UA", region) {
+			t.Fatalf("UA region %q must be excluded", region)
+		}
+		if !IsUnsupportedSubdivision(" ua ", region) {
+			t.Fatalf("lower-case UA with region %q must be excluded", region)
+		}
+	}
+	for _, tc := range []struct{ cc, region string }{
+		{"UA", "Kyiv City"}, {"UA", "Lviv Oblast"}, {"UA", "Odesa Oblast"}, {"UA", ""},
+		{"US", "Crimea"}, {"RU", "Donetsk"}, {"", "Crimea"},
+	} {
+		if IsUnsupportedSubdivision(tc.cc, tc.region) {
+			t.Fatalf("%q/%q must not be flagged", tc.cc, tc.region)
+		}
+	}
+}
+
+func TestEvaluateSupervisorTickUkraineExcludedRegionTrips(t *testing.T) {
+	policy := supportedAreaPolicy(true)
+	policy.AnchorMode = store.AnchorModeRegion
+	obs := Observation{OK: true, EgressIP: "203.0.113.10", Country: "UA", Region: "Autonomous Republic of Crimea", LatencyMS: 10}
+	res := EvaluateSupervisorTick(policy, nil, false, TickState{}, obs, time.Now().UTC())
+	if !res.Trip || res.Violation != ReasonUnsupportedRegion || res.BindAnchor != nil || res.RecordHistory {
+		t.Fatalf("excluded UA region must trip unsupported_region: %+v", res)
+	}
+	if strings.Contains(res.Reason, "203.0.113") {
+		t.Fatalf("reason leaked IP: %q", res.Reason)
+	}
+
+	obs.Region = "Lviv Oblast"
+	if res := EvaluateSupervisorTick(policy, nil, false, TickState{}, obs, time.Now().UTC()); res.Trip {
+		t.Fatalf("supported UA region must pass: %+v", res)
+	}
+
+	off := supportedAreaPolicy(false)
+	off.AnchorMode = store.AnchorModeRegion
+	obs.Region = "Crimea"
+	if res := EvaluateSupervisorTick(off, nil, false, TickState{}, obs, time.Now().UTC()); res.Trip {
+		t.Fatalf("flag off must not check subdivisions: %+v", res)
 	}
 }
 

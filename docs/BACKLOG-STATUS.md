@@ -65,7 +65,7 @@
 | P8.2b | ✅（#81） | `Bridge.Lock/Unlock`（锁定返回 503）、熔断切断隧道、Bridge 转发前拒绝 localhost / 回环目标（含 IPv6） |
 | P8.2c | ✅（#83） | 挂起时 `LockAll`，唤醒后防抖重验 |
 | P8.2 | ✅（#80–#83） | 连续监督器与休眠唤醒联动：`Supervisor` 周期漂移探测、`CloseConnectionsByChainPrefix`、`Bridge.Lock/Unlock`（默认 `CloseBrowserOnBreak=false` 仅锁桥接返回 503，硬前提：① WebRTC UDP 已关、② 本地 DNS 已禁、③ 无绕过代理列表）、`WM_POWERBROADCAST` 挂起自锁与唤醒重验 |
-| P8 修复：支持地区 / 报告脱敏 | 🚧（`feat/p8-supported-area-check`） | 真机验收发现：`require_supported_area` 此前只存储未执行，现于共享 `Evaluate` 内生效（Preflight / Launch / Supervisor 均经此路径）：国家不在 `internal/exitgate/regions.go` 静态表 → `unsupported_region` 阻断（非漂移）；开启时国家未知 → fail-closed 拒绝，Supervisor 按 unknown 计数；CN CIDR 仍先否决。审计报告 IP 掩码改为幂等（不再出现 `/24/24`），并补齐正文 IPv6 掩码。**AI 规则预设自动开启 `require_supported_area` 的绑定尚未实现**（目前仅可显式开启），待产品确认后另开 PR |
+| P8 修复：支持地区 / 报告脱敏 | 🚧（`feat/p8-supported-area-check`） | 真机验收发现：`require_supported_area` 此前只存储未执行，现于共享 `Evaluate` 内生效（Preflight / Launch / Supervisor 均经此路径）：国家不在 `internal/exitgate/regions.go` 静态表 → `unsupported_region` 阻断（非漂移）；开启时国家未知 → fail-closed 拒绝，Supervisor 按 unknown 计数；CN CIDR 仍先否决。支持表来源于 Anthropic 官方页面（政策生效 2026-11-12，抓取 2026-12-19，185 项 + 属地表，见 `P8-DESIGN.md` §2.2）；乌克兰被占地区排除目前仅 Supervisor 生效，Launch/Preflight 待探针提供 `region` 后跟进。审计报告 IP 掩码改为幂等（不再出现 `/24/24`），并补齐正文 IPv6 掩码。**AI 规则预设自动开启 `require_supported_area` 的绑定尚未实现**（目前仅可显式开启），待产品确认后另开 PR |
 | P8.3a | ✅（#86/#87） | 5 项负向泄漏探测（`internal/probe/negative.go`），三态结果 |
 | P8.3b | ✅（#86/#87） | 隔离浏览器首次启动打开 `proxyctl.invalid` 一次性自检页 |
 | P8.3c | ✅（#86/#87） | 本地脱敏 Markdown 审计报告（`internal/diag/report.go`） |

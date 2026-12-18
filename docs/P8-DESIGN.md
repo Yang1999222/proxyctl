@@ -74,6 +74,7 @@
 - **用途**：仅当 `RequireSupportedArea == true`（绑定 AI 规则预设或显式开启）时校验 **ISO-3166-1 alpha-2** 是否在内置表内。
 - **数据**：`internal/exitgate/regions.go` 静态表（蓝图 **ClaudeSupportedRegions**，176+ 代码）；**无** MaxMind/第三方 API。
 - **许可证**：自建常量表，无外部数据库依赖。
+- **来源**：Anthropic「Supported Regions Policy」<https://www.anthropic.com/supported-countries>（政策生效 2026-11-12，抓取 2026-12-19），页面 185 个名称逐一映射为 `ClaudeSupportedRegions`；「所列国家的属地/依附领土亦支持」条款落为独立表 `ClaudeSupportedTerritories`（仅宗主国明确者，不含 CK/NU 等自由联系国及 HK/MO）；乌克兰除克里米亚、顿涅茨克、赫尔松、卢甘斯克、扎波罗热外支持（国家级仅能放行 UA，地区排除仅在 Supervisor 带 `region` 字段时生效）。**更新流程**：人工对照官方页面重新映射，单独 PR 提交，运行时不联网拉取。
 
 ### 2.3 城市/区域级锚定
 
