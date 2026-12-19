@@ -129,6 +129,12 @@
 - P8 全栈验证报告：[P8-VERIFICATION-REPORT.md](./P8-VERIFICATION-REPORT.md)
 - 桌面 UI：[UI-STITCH.md](./UI-STITCH.md)、[UI-DARK-CAGE.md](./UI-DARK-CAGE.md)、[UI-CHANGELOG.md](./UI-CHANGELOG.md)
 
+## 来源编辑（2026-12-20 用户确认）
+
+| 事项 | 状态 | 范围 |
+|---|---|---|
+| 已导入来源可编辑 | ✅ 已实现，待合并 | 来源页可改已导入订阅的名称、URL 与抓取方式；文件/粘贴来源可改名称。改 URL 或抓取方式后重新抓取；失败保留上次节点与原链接，且不回退直连。`PUT /api/sources/{id}` |
+
 ## 可选后续（未列入矩阵）
 
 - URI → compiler 联调单测（vmess/vless）— ✅ `compiler/import_uri_compile_test.go`、见 [TEST-PLAN.md](./TEST-PLAN.md)

@@ -19,6 +19,7 @@
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | POST | `/api/sources` | 可选 `interval`（添加成功后写入） |
+| PUT | `/api/sources/{id}` | 编辑名称；订阅可改 `url` / `direct`。改链接或抓取方式后重新抓取，失败保留原链接与节点 |
 | POST | `/api/sources/{id}/interval` | `{ "interval": 3600 }` |
 | POST | `/api/sources/refresh-due` | 立即刷新所有到期项 |
 
