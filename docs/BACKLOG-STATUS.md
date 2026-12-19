@@ -92,7 +92,7 @@
 
 | 事项 | 状态 | 范围 |
 |---|---|---|
-| 节点用户名在 API 响应中脱敏 | 📋 待确认，未开始 | `/api/status`、`/api/sources`、`/api/nodes` 目前明文返回节点用户名（密码已掩码），与 P8 真实节点验收脚本把用户名列为不得泄漏项相冲突；待决定是否在这些 API 响应中同样掩码用户名，并保持显式「复制代理地址」为唯一返回明文凭据的路径 |
+| 节点用户名在 API 响应中脱敏 | ✅ | `store.RedactNode` 掩码节点 `config.username`；`GET /api/status`、`/api/sources`、`/api/nodes` 经既有 redact 路径不再泄漏；显式 `POST /api/proxy-url` / `POST /api/profiles/{id}/proxy-url` 仍为唯一返回明文凭据的路径 |
 
 ## 暂缓（Deferred，不进主线）
 
