@@ -77,6 +77,13 @@
 | P8.3 | ✅（P8.3a–d 已合入；P8.3e #3） | 主动负向探测与审计报告：IPv6 直连、UDP/53 DNS、STUN、代理鉴权失效、非回环暴露 5 项三态探测，Windows `TZ`/页面时区实测校验，**受管环境自检**：`Fingerprint.Lang` / `accept-lang` 与 `ExitPolicy` 出口国家一致性；Markdown 本地脱敏审计报告，`ProfilesPage` 模块拆解与 100% CI 守卫 |
 | P8 真实节点验收 | 🧪 套件就绪，等待真实节点 | [`scripts/p8-real-node-acceptance.ps1`](../scripts/p8-real-node-acceptance.ps1) + [P8-REAL-NODE-ACCEPTANCE.md](./P8-REAL-NODE-ACCEPTANCE.md)：隔离沙箱内跑漂移→熔断→`confirm-anchor`、CN 否决、连续 unknown 熔断、负向探测与审计报告；`-SelfTest` 已跑通管线；其发现的两个问题已修复：周期 `Supervisor` 已在 serve/桌面启动（#6），`require_supported_area` 已在 Preflight / Launch / Supervisor 生效（#7）。`-SelfTest` 下 `S5.unknown_streak_break` 记 SKIP（监督范围只含运行中的隔离浏览器，而 SelfTest 的启动因 unknown 被 fail-closed 拒绝，无浏览器可监督），自检期望 0 FAIL；真实节点运行中该项未熔断仍记 FAIL，S2/S5 闭环需真实节点验证 |
 
+## 桌面前端依赖与类型检查（待办）
+
+| 事项 | 状态 | 范围 |
+|---|---|---|
+| vite 6 → 8 升级 | 📋 待确认，未开始 | `ui/desktop` 将 `vite` 从 6 升级到 8；这是 `@vitejs/plugin-react` 6 的前置条件，Dependabot #14（`@vitejs/plugin-react` 4.7.0 → 6.3.1）在此之前保持搁置 |
+| 补充 `@types/node` | 📋 待确认，未开始 | `ui/desktop` 添加 `@types/node` 开发依赖，使 `tsconfig.node.json`（`vite.config.ts`）能通过类型检查（当前报 `Cannot find name 'process'`，TS 5.7 下已存在，非 TS 7 引入）；可选：将该检查加入 CI |
+
 ## 暂缓（Deferred，不进主线）
 
 - 更新清单/manifest 请求的 DNS 重绑定防护（公网域名解析到 loopback 时需在 `net.Dialer.Control` 钩子里拒绝实际连接 IP）；`updatecheck` 当前仅做 URL 主机名字符串检查（P7.5.2 已记录，未实施）
