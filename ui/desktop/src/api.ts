@@ -119,6 +119,7 @@ export type DesktopAppInfo = {
   goos: string;
   goarch: string;
   manifest_default_url: string;
+  core_compat?: string;
 };
 
 export type DesktopShortcut = {

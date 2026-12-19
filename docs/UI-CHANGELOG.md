@@ -3,9 +3,22 @@
 每次桌面 UI 或相关 API 有用户可见改动时：
 
 1. 在本文件**顶部**追加一节（最新在上）  
-2. 必要时同步 [UI-DARK-CAGE.md](./UI-DARK-CAGE.md) / [UI-STITCH.md](./UI-STITCH.md) / [UI-CLASH-REFERENCE.md](./UI-CLASH-REFERENCE.md)
+2. 新条目用 `### 新增` / `### 优化` / `### 修复` 分组  
+3. 必要时同步 [UI-DARK-CAGE.md](./UI-DARK-CAGE.md) / [UI-STITCH.md](./UI-STITCH.md) / [UI-CLASH-REFERENCE.md](./UI-CLASH-REFERENCE.md)
 
 ---
+
+## 2026-12-20 — 更新记录分组与关于页资料
+
+### 新增
+
+- 更新记录页头显示当前安装版本与 Mihomo 核心兼容版本。
+- 关于页应用信息增加应用名称、运行模式与核心引擎；项目资料列出开源协议，未知的问题反馈标为待确认。
+
+### 优化
+
+- 更新记录按新增 / 优化 / 修复分组展示本地 `changelog.md`，并写明这不是网络访问历史。
+- 关于页保留检查更新、开始菜单快捷方式与复制版本信息；安全边界仍写明仅回环、强制认证、无链路 `MATCH,REJECT` 且不回退 DIRECT。
 
 ## 2026-12-20 — 概览对齐终稿
 

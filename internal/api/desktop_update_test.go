@@ -124,8 +124,14 @@ func TestDesktopAppInfoHandler(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/desktop/app", nil)
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"app_version"`) {
-		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `"app_version"`) {
+		t.Fatalf("%d %s", rec.Code, body)
+	}
+	for _, leak := range []string{"password", "passwd", "secret", "core.lock", `:\`, "/Users/", "/home/"} {
+		if strings.Contains(strings.ToLower(body), strings.ToLower(leak)) {
+			t.Fatalf("desktop app info leaked %q: %s", leak, body)
+		}
 	}
 }
 

@@ -1,90 +1,77 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { StitchLayout } from "../components/StitchLayout";
+import { StatusBadge } from "../components/StatusBadge";
+import { api, type DesktopAppInfo, type Status } from "../api";
+import { changelogInlineParts, parseChangelog, type ChangelogCard } from "../lib/changelog";
+import { formatCoreVersion } from "../lib/format";
 
-type ChangelogSection = {
-  title: string;
-  html: string;
-};
+const FALLBACK_CORE_COMPAT = "v1.19.x";
 
-/** Minimal markdown → HTML for changelog (headings, lists, code, hr). */
-function mdToHtml(md: string): string {
-  const esc = (s: string) =>
-    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const lines = md.split("\n");
-  const out: string[] = [];
-  let inUl = false;
-  for (const line of lines) {
-    if (line.startsWith("### ")) {
-      if (inUl) {
-        out.push("</ul>");
-        inUl = false;
-      }
-      out.push(`<h3>${esc(line.slice(4))}</h3>`);
-    } else if (line.trim() === "---") {
-      if (inUl) {
-        out.push("</ul>");
-        inUl = false;
-      }
-      out.push("<hr />");
-    } else if (line.startsWith("- ")) {
-      if (!inUl) {
-        out.push("<ul>");
-        inUl = true;
-      }
-      out.push(`<li>${inlineMd(esc(line.slice(2)))}</li>`);
-    } else if (line.trim() === "") {
-      if (inUl) {
-        out.push("</ul>");
-        inUl = false;
-      }
-    } else if (line.startsWith("# ")) {
-      continue;
-    } else {
-      if (inUl) {
-        out.push("</ul>");
-        inUl = false;
-      }
-      out.push(`<p>${inlineMd(esc(line))}</p>`);
-    }
-  }
-  if (inUl) out.push("</ul>");
-  return out.join("\n");
+function dash(v?: string | null): string {
+  const t = v?.trim();
+  return t ? t : "—";
 }
 
-function inlineMd(s: string): string {
-  return s
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+function coreCompatLabel(app: DesktopAppInfo | null, status: Status | null): string {
+  const locked = app?.core_compat?.trim();
+  if (locked) return locked;
+  const live = formatCoreVersion(status?.core.version);
+  if (live) return live;
+  return FALLBACK_CORE_COMPAT;
 }
 
-/** Split changelog markdown on ## headings into version/date cards. */
-function parseChangelog(md: string): ChangelogSection[] {
-  const lines = md.replace(/\r\n/g, "\n").split("\n");
-  const sections: { title: string; body: string[] }[] = [];
-  let current: { title: string; body: string[] } | null = null;
+function InlineText({ text }: { text: string }) {
+  return (
+    <>
+      {changelogInlineParts(text).map((part, i) => {
+        if (part.kind === "code") {
+          return (
+            <code key={i} className="font-mono-sm text-mono-sm">
+              {part.value}
+            </code>
+          );
+        }
+        if (part.kind === "strong") {
+          return (
+            <strong key={i} className="font-medium text-on-surface">
+              {part.value}
+            </strong>
+          );
+        }
+        return <span key={i}>{part.value}</span>;
+      })}
+    </>
+  );
+}
 
-  for (const line of lines) {
-    if (line.startsWith("## ")) {
-      if (current) sections.push(current);
-      current = { title: line.slice(3).trim(), body: [] };
-      continue;
-    }
-    if (current) current.body.push(line);
-  }
-  if (current) sections.push(current);
-
-  return sections
-    .filter((s) => s.title)
-    .map((s) => ({
-      title: s.title,
-      html: mdToHtml(s.body.join("\n")),
-    }));
+function GroupBlock({ label, items }: { label: string; items: string[] }) {
+  return (
+    <div className="mt-4">
+      <p className="mb-1.5 inline-flex rounded-md bg-surface-container px-1.5 py-0.5 font-label-sm text-label-sm text-on-surface-variant">
+        {label}
+      </p>
+      <ul className="list-disc space-y-1 pl-5 font-body-sm text-body-sm text-on-surface-variant">
+        {items.map((item, i) => (
+          <li key={`${label}-${i}`}>
+            <InlineText text={item} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 export function HistoryPage() {
-  const [sections, setSections] = useState<ChangelogSection[]>([]);
+  const [cards, setCards] = useState<ChangelogCard[]>([]);
+  const [app, setApp] = useState<DesktopAppInfo | null>(null);
+  const [status, setStatus] = useState<Status | null>(null);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    void api.desktopApp().then(setApp).catch(() => setApp(null));
+    void api.status().then(setStatus).catch(() => setStatus(null));
+  }, []);
 
   useEffect(() => {
     void fetch("/changelog.md")
@@ -93,7 +80,7 @@ export function HistoryPage() {
         return r.text();
       })
       .then((t) => {
-        setSections(parseChangelog(t));
+        setCards(parseChangelog(t));
         setLoading(false);
       })
       .catch((e) => {
@@ -102,42 +89,74 @@ export function HistoryPage() {
       });
   }, []);
 
+  const version = dash(app?.app_version);
+  const compat = coreCompatLabel(app, status);
+
+  let body: ReactNode = null;
+  if (err) {
+    body = (
+      <p className="rounded-xl border border-danger/40 px-3 py-2 font-body-sm text-danger">
+        无法加载 changelog：{err}
+      </p>
+    );
+  } else if (loading) {
+    body = <p className="font-body-sm text-on-surface-variant">加载更新记录…</p>;
+  } else if (cards.length === 0) {
+    body = <p className="font-body-sm text-on-surface-variant">暂无更新记录。</p>;
+  }
+
   return (
     <div>
       <StitchLayout
         icon="history"
         title="更新记录"
-        subtitle="这是桌面界面变更记录，不是网络访问历史。条目来自本地 changelog.md。"
+        subtitle="proxyctl 软件版本迭代与功能变更说明（仅展示本地版本记录，非网络访问历史）。"
       />
-      {err && (
-        <p className="rounded-xl border border-danger/40 px-3 py-2 font-body-sm text-danger">
-          无法加载 changelog：{err}
+
+      <section className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-outline-variant bg-surface-container-low px-4 py-3">
+        <p className="flex items-center gap-2 font-body-sm text-body-sm text-on-surface">
+          <span className="h-1.5 w-1.5 rounded-full bg-secondary" />
+          当前安装版本：<span className="font-mono-sm text-mono-sm">{version}</span>
+          <span className="text-on-surface-variant">· Mihomo 核心兼容 {compat}</span>
         </p>
-      )}
-      {loading && !err && (
-        <p className="font-body-sm text-on-surface-variant">加载更新记录…</p>
-      )}
-      {!loading && !err && sections.length === 0 && (
-        <p className="font-body-sm text-on-surface-variant">暂无更新记录。</p>
-      )}
+        <span className="rounded-md border border-outline-variant px-2 py-0.5 font-label-sm text-label-sm text-on-surface-variant">
+          本地记录
+        </span>
+      </section>
+
+      {body}
+
       <div className="space-y-4">
-        {sections.map((section, i) => (
+        {cards.map((card, i) => (
           <article
-            key={`${section.title}-${i}`}
-            className="changelog-md rounded-xl border border-outline-variant bg-surface-container-low p-5"
+            key={`${card.title}-${i}`}
+            className="rounded-xl border border-outline-variant bg-surface-container-low p-5"
           >
-            <h2 className="font-title-md text-title-md text-on-surface">{section.title}</h2>
-            {section.html ? (
-              <div
-                className="mt-3"
-                dangerouslySetInnerHTML={{ __html: section.html }}
-              />
-            ) : (
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-headline-sm text-headline-sm text-on-surface">
+                  {card.headline || card.title}
+                </h2>
+                {i === 0 ? <StatusBadge tone="current" label="当前版本" /> : null}
+              </div>
+              {card.date ? (
+                <p className="font-body-sm text-body-sm text-on-surface-variant">{card.date}</p>
+              ) : null}
+            </div>
+            {card.groups.length === 0 ? (
               <p className="mt-3 font-body-sm text-on-surface-variant">本条没有更多说明。</p>
+            ) : (
+              card.groups.map((g) => <GroupBlock key={g.kind} label={g.label} items={g.items} />)
             )}
           </article>
         ))}
       </div>
+
+      {!loading && !err && cards.length > 0 ? (
+        <p className="mt-8 border-t border-outline-variant pt-4 text-center font-body-sm text-body-sm text-on-surface-variant">
+          版本记录仅用于本地软件更新参考，不包含任何网络流量或访问历史数据
+        </p>
+      ) : null}
     </div>
   );
 }
