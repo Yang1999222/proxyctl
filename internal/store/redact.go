@@ -3,6 +3,7 @@ package store
 import "strings"
 
 var secretKeys = map[string]bool{
+	"username": true,
 	"password": true, "uuid": true, "private-key": true, "private_key": true,
 	"token": true, "psk": true, "auth": true, "secret": true,
 	"private-key-passphrase": true, "client-key": true,
