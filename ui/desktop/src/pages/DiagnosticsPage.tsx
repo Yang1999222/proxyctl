@@ -12,6 +12,7 @@ import {
   type Status,
 } from "../api";
 import { useAdvanced } from "../lib/advanced";
+import { buildDiagnosticSummary, redactDiagnosticText } from "../lib/diagnosticSummary";
 import { formatDelayLabel } from "../lib/format";
 
 const SYMPTOM_CHIPS = [
@@ -24,9 +25,10 @@ const SYMPTOM_CHIPS = [
 const DNS_OPTIONS = ["系统默认", "1.1.1.1 (Cloudflare)", "8.8.8.8 (Google)", "关闭 (P0)"];
 const LS = "proxyctl-ui-diagnostics";
 const STEP_IDS = ["core", "port", "egress", "dns"] as const;
+const CHECK_URL = "https://api.ipify.org?format=json";
 
 type StepId = (typeof STEP_IDS)[number];
-type StepState = "idle" | "busy" | "ok" | "fail";
+type StepState = "idle" | "busy" | "ok" | "fail" | "stopped";
 type RecoveryTo = "/overview" | "/routes" | "/rules-dns";
 
 type CheckStep = {
@@ -38,21 +40,39 @@ type CheckStep = {
 };
 
 const IDLE_STEPS: CheckStep[] = [
-  { id: "core", title: "核心", state: "idle", detail: "尚未检查", recoveries: [] },
-  { id: "port", title: "端口", state: "idle", detail: "尚未检查", recoveries: [] },
-  { id: "egress", title: "出口", state: "idle", detail: "尚未检查", recoveries: [] },
-  { id: "dns", title: "DNS", state: "idle", detail: "尚未检查", recoveries: [] },
+  { id: "core", title: "本机 Mihomo 核心状态", state: "idle", detail: "尚未检查", recoveries: [] },
+  { id: "port", title: "本地代理端口与连通性", state: "idle", detail: "尚未检查", recoveries: [] },
+  { id: "egress", title: "当前出口链路验证", state: "idle", detail: "尚未检查", recoveries: [] },
+  { id: "dns", title: "DNS 解析与防泄漏检查", state: "idle", detail: "尚未检查", recoveries: [] },
 ];
 
 function stepBadge(state: StepState): { tone: "ok" | "fail" | "busy" | "idle"; label: string } {
   if (state === "ok") return { tone: "ok", label: "通过" };
   if (state === "fail") return { tone: "fail", label: "失败" };
   if (state === "busy") return { tone: "busy", label: "检查中" };
+  if (state === "stopped") return { tone: "idle", label: "已停止" };
   return { tone: "idle", label: "未检查" };
 }
 
 function errText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  return redactDiagnosticText(e instanceof Error ? e.message : String(e));
+}
+
+function isAbortError(e: unknown): boolean {
+  return (e instanceof DOMException || e instanceof Error) && e.name === "AbortError";
+}
+
+function dnsStepLabel(policy?: string): string {
+  switch (policy ?? "off") {
+    case "system":
+      return "系统默认";
+    case "cloudflare":
+      return "Cloudflare";
+    case "google":
+      return "Google";
+    default:
+      return "关闭";
+  }
 }
 
 type Saved = {
@@ -143,12 +163,23 @@ export function DiagnosticsPage() {
   const [lastReloadMs, setLastReloadMs] = useState<number | null>(null);
   const [steps, setSteps] = useState<CheckStep[]>(IDLE_STEPS);
   const [stepBusy, setStepBusy] = useState(false);
-  const [stepDone, setStepDone] = useState(0);
+  const [copyHint, setCopyHint] = useState("");
   const ready = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const runGen = useRef(0);
+  const lastStatus = useRef<Status | null>(null);
+  const lastCheck = useRef<DelayResult | null>(null);
 
   useEffect(() => {
     void api.diagnosticPresets().then((r) => setPresets(r.presets)).catch(() => {});
     void api.tunCapabilities().then((c) => setTunCap(c.notes ?? "")).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      runGen.current += 1;
+      abortRef.current?.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -243,7 +274,7 @@ export function DiagnosticsPage() {
     setBusy(true);
     setHint("");
     try {
-      const r = await api.check("https://api.ipify.org?format=json");
+      const r = await api.check(CHECK_URL);
       if (r.egress_ip) {
         setBoundIp(r.egress_ip);
         setHint(
@@ -252,12 +283,12 @@ export function DiagnosticsPage() {
             : "已从当前链路出口填写",
         );
       } else if (r.fetch_error) {
-        setHint(String(r.fetch_error));
+        setHint(redactDiagnosticText(String(r.fetch_error)));
       } else {
         setHint("未获取到 IP（核心未运行或未配置链路）");
       }
     } catch (e) {
-      setHint(e instanceof Error ? e.message : String(e));
+      setHint(errText(e));
     } finally {
       setBusy(false);
     }
@@ -278,54 +309,107 @@ export function DiagnosticsPage() {
     setSteps((prev) => prev.map((s) => (s.id === id ? { ...s, ...next } : s)));
   }
 
-  async function runStepCheck() {
+  function beginRun(): { signal: AbortSignal; gen: number } {
+    const gen = ++runGen.current;
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
     setStepBusy(true);
-    setStepDone(0);
-    setSteps(IDLE_STEPS.map((s) => ({ ...s, state: "busy", detail: "检查中…" })));
+    setCopyHint("");
+    return { signal: ac.signal, gen };
+  }
 
-    let status: Status | null = null;
-    let check: DelayResult | null = null;
-    let diag: DiagnosticsPrefs | null = null;
-    let coreOk = false;
-    let portOk = false;
-    let egressOk = false;
+  function stillCurrent(gen: number): boolean {
+    return gen === runGen.current;
+  }
 
-    patchStep("core", { state: "busy", detail: "正在读取核心状态…" });
+  function finishRun(gen: number) {
+    if (!stillCurrent(gen)) return;
+    setStepBusy(false);
+    if (abortRef.current?.signal.aborted) abortRef.current = null;
+  }
+
+  function stopChecks() {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    runGen.current += 1;
+    setStepBusy(false);
+    setSteps((prev) =>
+      prev.map((s) =>
+        s.state === "busy"
+          ? { ...s, state: "stopped", detail: "检查已停止。", recoveries: [] }
+          : s,
+      ),
+    );
+  }
+
+  async function runCoreStep(signal: AbortSignal, gen: number): Promise<Status | null> {
+    patchStep("core", { state: "busy", detail: "正在读取核心状态…", recoveries: [] });
     try {
-      status = await api.status();
-      coreOk = !!status.core.controller_alive;
+      const status = await api.status(signal);
+      if (!stillCurrent(gen)) return null;
+      lastStatus.current = status;
+      const coreOk = !!status.core.controller_alive;
       patchStep("core", {
         state: coreOk ? "ok" : "fail",
-        detail: coreOk
-          ? status.core.message || "核心运行中"
-          : status.core.message || "核心未运行。请先在概览启动核心。",
+        detail: redactDiagnosticText(
+          coreOk
+            ? status.core.message || "核心运行中"
+            : status.core.message || "核心未运行。请先在概览启动核心。",
+        ),
         recoveries: coreOk ? [] : [{ to: "/overview", label: "前往概览" }],
       });
+      return status;
     } catch (e) {
+      if (isAbortError(e) || !stillCurrent(gen)) return null;
+      lastStatus.current = null;
       patchStep("core", {
         state: "fail",
         detail: errText(e),
         recoveries: [{ to: "/overview", label: "前往概览" }],
       });
+      return null;
     }
-    setStepDone(1);
+  }
 
-    patchStep("port", { state: "busy", detail: "正在核对混合端口…" });
-    const port = status?.port ?? 0;
-    portOk = coreOk && port > 0;
+  async function runPortStep(signal: AbortSignal, gen: number, statusHint?: Status | null) {
+    patchStep("port", { state: "busy", detail: "正在核对混合端口…", recoveries: [] });
+    let status = statusHint ?? lastStatus.current;
+    if (!status) {
+      try {
+        status = await api.status(signal);
+        if (!stillCurrent(gen)) return;
+        lastStatus.current = status;
+      } catch (e) {
+        if (!stillCurrent(gen) || isAbortError(e)) return;
+        patchStep("port", {
+          state: "fail",
+          detail: errText(e),
+          recoveries: [{ to: "/overview", label: "前往概览" }],
+        });
+        return;
+      }
+    }
+    const coreOk = !!status.core.controller_alive;
+    const port = status.port ?? 0;
+    const portOk = coreOk && port > 0;
     patchStep("port", {
       state: portOk ? "ok" : "fail",
       detail: !coreOk
         ? "核心未运行，本机 mixed 端口未监听。"
         : port > 0
-          ? `本机 mixed 端口 127.0.0.1:${port} 已配置。`
+          ? "本机 mixed 端口已配置。"
           : "尚未分配 mixed 端口。",
       recoveries: portOk ? [] : [{ to: "/overview", label: "前往概览" }],
     });
-    setStepDone(2);
+  }
 
-    patchStep("egress", { state: "busy", detail: "正在经当前链路检测出口…" });
+  async function runEgressStep(signal: AbortSignal, gen: number, statusHint?: Status | null) {
+    patchStep("egress", { state: "busy", detail: "正在经当前链路检测出口…", recoveries: [] });
+    const status = statusHint ?? lastStatus.current;
+    const coreOk = !!status?.core.controller_alive;
     if (!coreOk) {
+      lastCheck.current = null;
       patchStep("egress", {
         state: "fail",
         detail: "核心未运行，无法检测出口。",
@@ -334,37 +418,58 @@ export function DiagnosticsPage() {
           { to: "/routes", label: "前往链路" },
         ],
       });
-    } else {
-      try {
-        check = await api.check("https://api.ipify.org?format=json");
-        const delay = formatDelayLabel(check);
-        egressOk = check.ok !== false && !check.fetch_error && !check.error;
-        patchStep("egress", {
-          state: egressOk ? "ok" : "fail",
-          detail: egressOk
+      return;
+    }
+    try {
+      const check = await api.check(CHECK_URL, signal);
+      if (!stillCurrent(gen)) return;
+      lastCheck.current = check;
+      const delay = formatDelayLabel(check);
+      const egressOk = check.ok !== false && !check.fetch_error && !check.error;
+      patchStep("egress", {
+        state: egressOk ? "ok" : "fail",
+        detail: redactDiagnosticText(
+          egressOk
             ? `出口可达${delay !== "未测速" ? ` · ${delay}` : ""}`
             : check.fetch_error || check.error || "出口检测未通过。请检查当前链路。",
-          recoveries: egressOk ? [] : [{ to: "/routes", label: "前往链路" }],
-        });
-      } catch (e) {
-        patchStep("egress", {
-          state: "fail",
-          detail: errText(e),
-          recoveries: [
-            { to: "/routes", label: "前往链路" },
-            { to: "/overview", label: "前往概览" },
-          ],
-        });
-      }
+        ),
+        recoveries: egressOk ? [] : [{ to: "/routes", label: "前往链路" }],
+      });
+    } catch (e) {
+      if (!stillCurrent(gen) || isAbortError(e)) return;
+      lastCheck.current = null;
+      patchStep("egress", {
+        state: "fail",
+        detail: errText(e),
+        recoveries: [
+          { to: "/routes", label: "前往链路" },
+          { to: "/overview", label: "前往概览" },
+        ],
+      });
     }
-    setStepDone(3);
+  }
 
-    patchStep("dns", { state: "busy", detail: "正在读取 DNS 偏好…" });
+  async function runDnsStep(signal: AbortSignal, gen: number, statusHint?: Status | null) {
+    patchStep("dns", { state: "busy", detail: "正在读取 DNS 偏好…", recoveries: [] });
+    const status = statusHint ?? lastStatus.current;
+    const coreOk = !!status?.core.controller_alive;
     try {
-      diag = await api.diagnostics();
-      const policy = dnsLabel(diag.dns_policy);
+      const diag = await api.diagnostics(signal);
+      if (!stillCurrent(gen)) return;
+      let check = lastCheck.current;
+      if (coreOk && !check) {
+        try {
+          check = await api.check(CHECK_URL, signal);
+          if (!stillCurrent(gen)) return;
+          lastCheck.current = check;
+        } catch (e) {
+          if (!stillCurrent(gen) || isAbortError(e)) return;
+          check = null;
+        }
+      }
+      const policy = dnsStepLabel(diag.dns_policy);
       const resolved = !!check && check.ok !== false && !check.fetch_error;
-      const dnsOk = !!diag && (!coreOk ? false : resolved || egressOk);
+      const dnsOk = !!diag && (!coreOk ? false : resolved || (check != null && check.ok !== false && !check.error));
       patchStep("dns", {
         state: dnsOk ? "ok" : "fail",
         detail: !coreOk
@@ -376,18 +481,62 @@ export function DiagnosticsPage() {
           ? []
           : [
               { to: "/rules-dns", label: "前往规则与 DNS" },
-              ...(!coreOk ? [{ to: "/overview" as const, label: "前往概览" }] : [{ to: "/routes" as const, label: "前往链路" }]),
+              ...(!coreOk
+                ? [{ to: "/overview" as const, label: "前往概览" }]
+                : [{ to: "/routes" as const, label: "前往链路" }]),
             ],
       });
     } catch (e) {
+      if (!stillCurrent(gen) || isAbortError(e)) return;
       patchStep("dns", {
         state: "fail",
         detail: errText(e),
         recoveries: [{ to: "/rules-dns", label: "前往规则与 DNS" }],
       });
     }
-    setStepDone(4);
-    setStepBusy(false);
+  }
+
+  async function runStepCheck() {
+    const { signal, gen } = beginRun();
+    setSteps(IDLE_STEPS.map((s) => ({ ...s, state: "busy", detail: "检查中…" })));
+    lastStatus.current = null;
+    lastCheck.current = null;
+
+    const status = await runCoreStep(signal, gen);
+    if (!stillCurrent(gen) || signal.aborted) return;
+
+    await runPortStep(signal, gen, status);
+    if (!stillCurrent(gen) || signal.aborted) return;
+
+    await runEgressStep(signal, gen, status);
+    if (!stillCurrent(gen) || signal.aborted) return;
+
+    await runDnsStep(signal, gen, status);
+    if (!stillCurrent(gen) || signal.aborted) return;
+    finishRun(gen);
+  }
+
+  async function retryStep(id: StepId) {
+    if (stepBusy) return;
+    const { signal, gen } = beginRun();
+    try {
+      if (id === "core") await runCoreStep(signal, gen);
+      else if (id === "port") await runPortStep(signal, gen);
+      else if (id === "egress") await runEgressStep(signal, gen);
+      else await runDnsStep(signal, gen);
+    } finally {
+      finishRun(gen);
+    }
+  }
+
+  async function copySummary() {
+    const text = buildDiagnosticSummary(steps);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyHint("已复制诊断摘要");
+    } catch {
+      setCopyHint("复制失败，请检查剪贴板权限");
+    }
   }
 
   function runSymptom(chip: (typeof SYMPTOM_CHIPS)[number]) {
@@ -416,58 +565,72 @@ export function DiagnosticsPage() {
       .then((r) =>
         setPresetRun({
           title: r.preset.title,
-          steps: r.steps,
-          summary: r.summary,
+          steps: r.steps.map((s) => ({ ...s, detail: redactDiagnosticText(s.detail) })),
+          summary: redactDiagnosticText(r.summary),
         }),
       )
       .catch((e) =>
         setPresetRun({
           title: p.title,
           steps: [],
-          summary: e instanceof Error ? e.message : String(e),
+          summary: errText(e),
         }),
       )
       .finally(() => setPresetBusy(false));
   }
+
+  const stepDone = steps.filter((s) => s.state === "ok" || s.state === "fail").length;
+
+  const startStopButton = (
+    <button
+      type="button"
+      className={
+        stepBusy
+          ? "rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+          : "rounded-lg bg-secondary px-4 py-2 font-label-md text-label-md text-on-secondary"
+      }
+      onClick={() => (stepBusy ? stopChecks() : void runStepCheck())}
+    >
+      {stepBusy ? "停止检查" : "开始诊断"}
+    </button>
+  );
 
   return (
     <div>
       <StitchLayout
         icon="stethoscope"
         title="诊断"
-        subtitle="一键检查核心、端口、出口与 DNS；下方可调整 IP 规则与诊断偏好。"
+        subtitle="检查核心、端口、出口与 DNS；下方可做症状排查并调整诊断偏好。"
         actions={
-          <Link
-            to="/rules-dns"
-            className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
-          >
-            规则与 DNS
-          </Link>
+          <>
+            <button
+              type="button"
+              className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+              onClick={() => void copySummary()}
+            >
+              复制诊断摘要
+            </button>
+            {startStopButton}
+          </>
         }
       />
       {syncHint && <p className="-mt-4 mb-6 font-body-sm text-body-sm text-outline">{syncHint}</p>}
+      {copyHint && <p className="-mt-4 mb-6 font-body-sm text-body-sm text-outline">{copyHint}</p>}
 
       <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="font-headline-sm text-headline-sm">分步检查</h2>
             <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-              依次核对核心、本机端口、当前出口与 DNS。失败项会给出恢复入口；无链路时出站保持 REJECT。
+              依次核对核心、本机端口、当前出口与 DNS。失败项可单项重试；无链路时出站保持 REJECT。
             </p>
           </div>
-          <button
-            type="button"
-            disabled={stepBusy}
-            className="rounded-lg bg-secondary px-4 py-2 font-label-md text-label-md text-on-secondary disabled:opacity-40"
-            onClick={() => void runStepCheck()}
-          >
-            {stepBusy ? "检查中…" : "开始检查"}
-          </button>
         </div>
         <ProgressBar value={stepDone} max={4} label={stepBusy ? "检查进度" : "完成步骤"} />
         <ul className="space-y-3">
           {steps.map((step) => {
             const badge = stepBadge(step.state);
+            const canRetry = !stepBusy && (step.state === "fail" || step.state === "stopped");
             return (
               <li
                 key={step.id}
@@ -477,18 +640,30 @@ export function DiagnosticsPage() {
                   <p className="font-body-md text-body-md font-medium">{step.title}</p>
                   <StatusBadge tone={badge.tone} label={badge.label} />
                 </div>
-                <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">{step.detail}</p>
-                {step.state === "fail" && step.recoveries.length > 0 && (
+                <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
+                  {redactDiagnosticText(step.detail)}
+                </p>
+                {(step.state === "fail" || canRetry) && (
                   <div className="mt-2 flex flex-wrap gap-2">
-                    {step.recoveries.map((r) => (
-                      <Link
-                        key={`${step.id}-${r.to}`}
-                        to={r.to}
+                    {step.state === "fail" &&
+                      step.recoveries.map((r) => (
+                        <Link
+                          key={`${step.id}-${r.to}`}
+                          to={r.to}
+                          className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+                        >
+                          {r.label}
+                        </Link>
+                      ))}
+                    {canRetry && (
+                      <button
+                        type="button"
                         className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+                        onClick={() => void retryStep(step.id)}
                       >
-                        {r.label}
-                      </Link>
-                    ))}
+                        重试此项
+                      </button>
+                    )}
                   </div>
                 )}
               </li>

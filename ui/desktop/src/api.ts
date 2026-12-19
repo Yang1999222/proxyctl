@@ -198,7 +198,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ auto_port: !!auto_port }),
     }),
-  status: () => req<Status>("/api/status"),
+  status: (signal?: AbortSignal) => req<Status>("/api/status", signal ? { signal } : undefined),
   desktopApp: () => req<DesktopAppInfo>("/api/desktop/app"),
   desktopSession: () => req<DesktopSession>("/api/desktop/session"),
   patchDesktopSession: (body: {
@@ -291,10 +291,10 @@ export const api = {
     ),
   proxyURLs: () =>
     req<{ proxy_url: string; http_proxy_url: string }>("/api/proxy-url", { method: "POST", body: "{}" }),
-  check: (url?: string) =>
+  check: (url?: string, signal?: AbortSignal) =>
     req<DelayResult>(
       `/api/check${url ? `?url=${encodeURIComponent(url)}` : ""}`,
-      { method: "POST" },
+      { method: "POST", ...(signal ? { signal } : {}) },
     ),
   nodeDelay: (node_id: string, signal?: AbortSignal) =>
     req<DelayResult>(`/api/nodes/${encodeURIComponent(node_id)}/delay`, {
@@ -380,7 +380,8 @@ export const api = {
   importURI: (name: string, uri: string) =>
     req<ImportResult>("/api/import/uri", { method: "POST", body: JSON.stringify({ name, uri }) }),
   tunCapabilities: () => req<TunCapabilities>("/api/tun/capabilities"),
-  diagnostics: () => req<DiagnosticsPrefs>("/api/diagnostics"),
+  diagnostics: (signal?: AbortSignal) =>
+    req<DiagnosticsPrefs>("/api/diagnostics", signal ? { signal } : undefined),
   saveDiagnostics: (body: DiagnosticsPrefs) =>
     req<DiagnosticsPrefs>("/api/diagnostics", {
       method: "POST",
