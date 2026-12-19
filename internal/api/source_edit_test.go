@@ -171,6 +171,9 @@ func TestSourceEditFailedFetchKeepsPrevious(t *testing.T) {
 	if got.URL != oldURL || len(got.Nodes) != 1 || got.Nodes[0].ID != "n1" {
 		t.Fatalf("failed edit mutated source: %+v", got)
 	}
+	if strings.Contains(rec.Body.String(), "keep-me") || strings.Contains(rec.Body.String(), oldURL) || strings.Contains(rec.Body.String(), bad.URL) {
+		t.Fatalf("failed edit error leaked subscription URL: %s", rec.Body.String())
+	}
 }
 
 func TestSourceEditRouteFailureDoesNotDirectFetch(t *testing.T) {

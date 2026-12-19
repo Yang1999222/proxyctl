@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -33,5 +34,18 @@ func TestFetchDirectNoFallback(t *testing.T) {
 	}
 	if hits != 1 {
 		t.Fatalf("hits=%d want 1 (no retry)", hits)
+	}
+}
+
+func TestFetchErrorDoesNotEchoSubscriptionURL(t *testing.T) {
+	const secret = "fetch-token-must-not-appear"
+	_, _, err := FetchSubscription(context.Background(), FetchOptions{
+		URL: "https://127.0.0.1:1/subscribe?token=" + secret, Direct: true, Timeout: 2 * time.Second,
+	})
+	if err == nil {
+		t.Fatal("expected fetch error")
+	}
+	if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "https://127.0.0.1:1") {
+		t.Fatalf("fetch error leaked subscription URL: %v", err)
 	}
 }

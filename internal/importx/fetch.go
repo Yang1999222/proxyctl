@@ -77,8 +77,8 @@ func FetchSubscription(ctx context.Context, opt FetchOptions) ([]byte, string, e
 
 	res, err := client.Do(req)
 	if err != nil {
-		// Do not retry via direct.
-		return nil, "", fmt.Errorf("订阅下载失败：%w", err)
+		// Do not retry via direct. net/http errors include the request URL.
+		return nil, "", fmt.Errorf("订阅下载失败：%s", store.RedactSecretURLs(err.Error()))
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {

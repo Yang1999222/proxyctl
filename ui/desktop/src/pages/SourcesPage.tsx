@@ -1,5 +1,6 @@
 import { FormEvent, forwardRef, useEffect, useId, useRef, useState } from "react";
 import { PageHeader, StitchLayout } from "../components/StitchLayout";
+import { SecretLinkField } from "../components/SecretLinkField";
 import { StatusBadge, type StatusTone } from "../components/StatusBadge";
 import { api, type Source } from "../api";
 import { formatSkipSummary, summarizeIssues } from "../lib/skipSummary";
@@ -98,7 +99,7 @@ export function SourcesPage() {
   function openEdit(source: Source) {
     setEditing(source);
     setEditName(source.name);
-    setEditUrl(source.url ?? "");
+    setEditUrl("");
     setEditDirect(source.fetch_via === "direct");
     setEditErr("");
   }
@@ -112,12 +113,15 @@ export function SourcesPage() {
       const body: { name: string; url?: string; direct?: boolean; insecure_http?: boolean } = {
         name: editName,
       };
-      if (editing.url) {
-        body.url = editUrl;
-        body.direct = editDirect;
-        if (editUrl.trim().toLowerCase().startsWith("http://")) {
-          body.insecure_http = true;
+      if (editing.kind === "url") {
+        const nextUrl = editUrl.trim();
+        if (nextUrl) {
+          body.url = nextUrl;
+          if (nextUrl.toLowerCase().startsWith("http://")) {
+            body.insecure_http = true;
+          }
         }
+        body.direct = editDirect;
       }
       await api.editSource(editing.id, body);
       setEditing(null);
@@ -343,7 +347,7 @@ function SourceTableRows({
         </td>
         <td className="px-3 py-2">
           <div className="flex flex-wrap gap-2">
-            {s.url && (
+            {s.kind === "url" && (
               <>
                 <select
                   className="rounded-lg border border-outline-variant bg-background px-2 py-1 font-label-md"
@@ -489,16 +493,13 @@ const AddFormsPanel = forwardRef<HTMLDivElement, AddPanelProps>(function AddForm
               required={showAdd}
             />
           </label>
-          <label className="font-label-md text-label-md text-on-surface-variant">
-            订阅 URL
-            <input
-              className="mt-1 w-full rounded-lg border border-outline-variant bg-background px-2.5 py-1.5 font-body-md text-body-md outline-none focus:border-secondary"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              required={showAdd}
-              type="url"
-            />
-          </label>
+          <SecretLinkField
+            label="订阅 URL"
+            value={url}
+            onChange={setUrl}
+            required={showAdd}
+            placeholder="粘贴订阅链接"
+          />
           <label className="flex items-center gap-2 font-body-md text-body-md">
             <input type="checkbox" checked={direct} onChange={(e) => setDirect(e.target.checked)} />
             直连抓取（不经当前链路）
@@ -541,17 +542,13 @@ const AddFormsPanel = forwardRef<HTMLDivElement, AddPanelProps>(function AddForm
               required
             />
           </label>
-          <label className="font-label-md text-label-md text-on-surface-variant">
-            socks5 / socks5h 链接
-            <input
-              className="mt-1 w-full rounded-lg border border-outline-variant bg-background px-2.5 py-1.5 font-body-md text-body-md outline-none focus:border-secondary"
-              value={uri}
-              onChange={(e) => setUri(e.target.value)}
-              required
-              placeholder="socks5h://user:pass@host:port"
-              autoComplete="off"
-            />
-          </label>
+          <SecretLinkField
+            label="socks5 / socks5h 链接"
+            value={uri}
+            onChange={setUri}
+            required
+            placeholder="粘贴代理链接"
+          />
           <button
             type="submit"
             className="mt-1 w-fit rounded-lg bg-secondary-container px-3.5 py-1.5 font-label-md text-label-md text-on-secondary hover:bg-secondary"
@@ -601,10 +598,9 @@ function EditSourceModal({
   }, [source, onClose]);
 
   if (!source) return null;
-  const canEditURL = !!source.url;
+  const canEditURL = source.kind === "url";
   const willFetch =
-    canEditURL &&
-    (url.trim() !== (source.url ?? "") || direct !== (source.fetch_via === "direct"));
+    canEditURL && (url.trim() !== "" || direct !== (source.fetch_via === "direct"));
 
   return (
     <div
@@ -625,7 +621,7 @@ function EditSourceModal({
             </h3>
             <p className="mt-0.5 font-label-sm text-label-sm text-on-surface-variant">
               {canEditURL
-                ? "可改名称、订阅链接和抓取方式。只有链接或抓取方式变化时才会重新抓取；失败时保留上次节点和原链接。"
+                ? "可改名称、订阅链接和抓取方式。原链接不显示；留空则保留。填写新链接或更改抓取方式后会重新抓取，失败时保留上次节点和原链接。"
                 : "本地文件或粘贴导入的来源可改名称。更换代理链接请删除后重新导入。"}
             </p>
           </div>
@@ -656,16 +652,12 @@ function EditSourceModal({
             </label>
             {canEditURL ? (
               <>
-                <label className="font-label-md text-label-md text-on-surface-variant">
-                  订阅 URL
-                  <input
-                    className="mt-1 w-full rounded-lg border border-outline-variant bg-background px-2.5 py-1.5 font-body-md text-body-md outline-none focus:border-secondary"
-                    value={url}
-                    onChange={(e) => setUrl(e.target.value)}
-                    required
-                    type="url"
-                  />
-                </label>
+                <SecretLinkField
+                  label="订阅 URL"
+                  value={url}
+                  onChange={setUrl}
+                  placeholder="留空则保留原链接"
+                />
                 <label className="mt-1 flex items-center gap-2 font-body-md text-body-md">
                   <input
                     type="checkbox"

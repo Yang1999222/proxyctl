@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { SecretLinkField } from "../components/SecretLinkField";
 import { StitchLayout } from "../components/StitchLayout";
 import { StatusBadge, type StatusTone } from "../components/StatusBadge";
 import {
@@ -300,16 +301,15 @@ function SlotCard({
         </div>
       ) : (
         <div className="mt-auto border-t border-outline-variant/60 pt-3">
-          <label className="block font-label-md text-label-md text-on-surface-variant">
-            更新 URI
-            <input
-              className="mt-1 w-full rounded-lg border border-outline-variant bg-surface px-2 py-1.5 font-mono-sm text-mono-sm"
-              placeholder="socks5h://user:pass@host:port"
-              value={draftUri}
-              disabled={disabled}
-              onChange={(e) => onDraftUri(e.target.value)}
-            />
-          </label>
+          <SecretLinkField
+            className="block font-label-md text-label-md text-on-surface-variant"
+            inputClassName="w-full rounded-lg border border-outline-variant bg-surface px-2 py-1.5 font-mono-sm text-mono-sm"
+            label="更新 URI"
+            placeholder="粘贴代理链接"
+            value={draftUri}
+            disabled={disabled}
+            onChange={onDraftUri}
+          />
           <button
             type="button"
             disabled={disabled}
