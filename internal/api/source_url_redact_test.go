@@ -105,6 +105,8 @@ func TestDesktopUIHidesLinkInputsByDefault(t *testing.T) {
 		filepath.Join(srcRoot, "pages", "SourcesPage.tsx"): {
 			"SecretLinkField",
 			`s.kind === "url"`,
+			`source.kind === "url"`,
+			"留空则保留原链接",
 		},
 		filepath.Join(srcRoot, "pages", "ResidentialSlotsPage.tsx"): {
 			"SecretLinkField",

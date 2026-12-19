@@ -183,6 +183,21 @@ try {
   if (urlInput.getAttribute("type") !== "password") {
     throw new Error("subscription URL became visible without the reveal control");
   }
+
+  const editBtn = [...document.querySelectorAll("button")].find((el) => (el.textContent || "").trim() === "编辑");
+  if (!editBtn) throw new Error("edit button missing");
+  editBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await waitFor(() => (document.body.textContent || "").includes("编辑来源"));
+  const editInputs = [...document.querySelectorAll("input")].filter((el) =>
+    (el.closest("label")?.textContent || "").includes("订阅 URL"),
+  );
+  const editUrlInput = editInputs[editInputs.length - 1];
+  if (!editUrlInput || editUrlInput.getAttribute("type") !== "password") {
+    throw new Error("edit subscription URL is not password-masked");
+  }
+  if ((editUrlInput.value || "").trim() !== "") {
+    throw new Error("edit dialog prefilled the subscription URL");
+  }
   console.log("sources page keeps subscription and proxy links hidden");
 } catch (err) {
   console.error(err);

@@ -12,8 +12,8 @@ function formatFetchVia(v?: string): string {
 }
 
 function formatKind(kind: string): string {
-  if (kind === "subscription") return "订阅";
-  if (kind === "local") return "文件";
+  if (kind === "subscription" || kind === "url") return "订阅";
+  if (kind === "local" || kind === "file") return "文件";
   return kind;
 }
 
@@ -65,9 +65,16 @@ export function SourcesPage() {
   const [uriName, setUriName] = useState("");
   const [uri, setUri] = useState("");
   const [updating, setUpdating] = useState<Record<string, boolean>>({});
+  const [editing, setEditing] = useState<Source | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editUrl, setEditUrl] = useState("");
+  const [editDirect, setEditDirect] = useState(false);
+  const [editErr, setEditErr] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const addPanelRef = useRef<HTMLDivElement>(null);
   const addHeadingId = useId();
+  const editHeadingId = useId();
 
   async function load() {
     setErr("");
@@ -87,6 +94,43 @@ export function SourcesPage() {
     requestAnimationFrame(() => {
       addPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
+  }
+
+  function openEdit(source: Source) {
+    setEditing(source);
+    setEditName(source.name);
+    setEditUrl("");
+    setEditDirect(source.fetch_via === "direct");
+    setEditErr("");
+  }
+
+  async function onSaveEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!editing) return;
+    setEditErr("");
+    setSavingEdit(true);
+    try {
+      const body: { name: string; url?: string; direct?: boolean; insecure_http?: boolean } = {
+        name: editName,
+      };
+      if (editing.kind === "url") {
+        const nextUrl = editUrl.trim();
+        if (nextUrl) {
+          body.url = nextUrl;
+          if (nextUrl.toLowerCase().startsWith("http://")) {
+            body.insecure_http = true;
+          }
+        }
+        body.direct = editDirect;
+      }
+      await api.editSource(editing.id, body);
+      setEditing(null);
+      await load();
+    } catch (ex) {
+      setEditErr(ex instanceof Error ? ex.message : String(ex));
+    } finally {
+      setSavingEdit(false);
+    }
   }
 
   async function onSubmit(e: FormEvent) {
@@ -181,6 +225,7 @@ export function SourcesPage() {
                           .catch((e) => setErr(String(e)))
                           .finally(() => setUpdating((p) => ({ ...p, [s.id]: false })));
                       }}
+                      onEdit={() => openEdit(s)}
                       onRemove={() =>
                         void api.removeSource(s.id).then(load).catch((e) => setErr(String(e)))
                       }
@@ -223,6 +268,26 @@ export function SourcesPage() {
           }}
           onDismiss={() => setShowAdd(false)}
         />
+
+        <EditSourceModal
+          source={editing}
+          headingId={editHeadingId}
+          name={editName}
+          setName={setEditName}
+          url={editUrl}
+          setUrl={setEditUrl}
+          direct={editDirect}
+          setDirect={setEditDirect}
+          saving={savingEdit}
+          error={editErr}
+          onSubmit={onSaveEdit}
+          onClose={() => {
+            if (!savingEdit) {
+              setEditing(null);
+              setEditErr("");
+            }
+          }}
+        />
       </StitchLayout>
     </div>
   );
@@ -237,6 +302,7 @@ function SourceTableRows({
   onToggle,
   onInterval,
   onUpdate,
+  onEdit,
   onRemove,
 }: {
   source: Source;
@@ -247,6 +313,7 @@ function SourceTableRows({
   onToggle: () => void;
   onInterval: (n: number) => void;
   onUpdate: () => void;
+  onEdit: () => void;
   onRemove: () => void;
 }) {
   const skipCount = s.skipped?.length ?? 0;
@@ -303,6 +370,13 @@ function SourceTableRows({
                 </button>
               </>
             )}
+            <button
+              type="button"
+              className="rounded-lg border border-outline-variant px-2 py-1 font-label-md text-label-md hover:bg-surface-container"
+              onClick={onEdit}
+            >
+              编辑
+            </button>
             <button
               type="button"
               className="rounded-lg border border-outline-variant px-2 py-1 font-label-md text-label-md text-danger hover:bg-surface-container-high"
@@ -486,3 +560,139 @@ const AddFormsPanel = forwardRef<HTMLDivElement, AddPanelProps>(function AddForm
     </div>
   );
 });
+
+function EditSourceModal({
+  source,
+  headingId,
+  name,
+  setName,
+  url,
+  setUrl,
+  direct,
+  setDirect,
+  saving,
+  error,
+  onSubmit,
+  onClose,
+}: {
+  source: Source | null;
+  headingId: string;
+  name: string;
+  setName: (v: string) => void;
+  url: string;
+  setUrl: (v: string) => void;
+  direct: boolean;
+  setDirect: (v: boolean) => void;
+  saving: boolean;
+  error: string;
+  onSubmit: (e: FormEvent) => void;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    if (!source) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [source, onClose]);
+
+  if (!source) return null;
+  const canEditURL = source.kind === "url";
+  const willFetch =
+    canEditURL && (url.trim() !== "" || direct !== (source.fetch_via === "direct"));
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/25 p-4 backdrop-blur-[2px]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={headingId}
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[88vh] w-full max-w-xl flex-col rounded-xl border border-outline-variant bg-surface-container-lowest shadow-lg"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-outline-variant px-5 py-4">
+          <div>
+            <h3 id={headingId} className="font-title-lg text-title-lg text-on-surface">
+              编辑来源 · {source.name}
+            </h3>
+            <p className="mt-0.5 font-label-sm text-label-sm text-on-surface-variant">
+              {canEditURL
+                ? "可改名称、订阅链接和抓取方式。原链接不显示；留空则保留。填写新链接或更改抓取方式后会重新抓取，失败时保留上次节点和原链接。"
+                : "本地文件或粘贴导入的来源可改名称。更换代理链接请删除后重新导入。"}
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="关闭弹窗"
+            onClick={onClose}
+            className="rounded-lg p-1 text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-on-surface"
+          >
+            <span className="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+        <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            {error && (
+              <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 font-body-sm text-body-sm text-danger">
+                {error}
+              </p>
+            )}
+            <label className="font-label-md text-label-md text-on-surface-variant">
+              名称
+              <input
+                className="mt-1 w-full rounded-lg border border-outline-variant bg-background px-2.5 py-1.5 font-body-md text-body-md outline-none focus:border-secondary"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
+            </label>
+            {canEditURL ? (
+              <>
+                <SecretLinkField
+                  label="订阅 URL"
+                  value={url}
+                  onChange={setUrl}
+                  placeholder="留空则保留原链接"
+                />
+                <label className="mt-1 flex items-center gap-2 font-body-md text-body-md">
+                  <input
+                    type="checkbox"
+                    checked={direct}
+                    onChange={(e) => setDirect(e.target.checked)}
+                  />
+                  直连抓取（不经当前链路）
+                </label>
+                {direct ? (
+                  <p className="font-body-sm text-body-sm text-on-surface-variant">
+                    直连会把你的真实 IP 暴露给订阅服务器。抓取失败不会自动改用直连。
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+          <div className="flex justify-end gap-2 border-t border-outline-variant px-5 py-3">
+            <button
+              type="button"
+              className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+              onClick={onClose}
+              disabled={saving}
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-primary-container px-3.5 py-1.5 font-label-md text-label-md text-on-primary hover:bg-primary disabled:opacity-40"
+            >
+              {saving ? "保存中…" : willFetch ? "保存并抓取" : "保存"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

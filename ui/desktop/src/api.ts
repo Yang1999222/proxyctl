@@ -212,6 +212,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  editSource: (
+    id: string,
+    body: { name?: string; url?: string; direct?: boolean; insecure_http?: boolean },
+  ) =>
+    req<ImportResult>(`/api/sources/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   removeSource: (id: string) =>
     req(`/api/sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
   nodes: (source?: string) =>

@@ -109,7 +109,7 @@
 |---|---|---|
 | 节点用户名在 API 响应中脱敏 | ✅ | `store.RedactNode` 掩码节点 `config.username`；`GET /api/status`、`/api/sources`、`/api/nodes` 经既有 redact 路径不再泄漏；显式 `POST /api/proxy-url` / `POST /api/profiles/{id}/proxy-url` 仍为唯一返回明文凭据的路径 |
 | 本机/环境代理用户名不在 API 与界面展示 | ✅ | `GET /api/status`、`POST /api/init`、环境公开视图与 `GET /api/connections` 不返回代理用户名或密码；连接页/环境页/审计抽屉不再渲染用户名；反向测试覆盖 status/profile/connections 载荷与 UI 源码；显式复制代理地址行为不变 |
-| 添加订阅/代理链接时默认隐藏 | ✅ | 来源页订阅 URL、代理链接与住宅槽 URI 输入默认按密码框隐藏，可点「显示」核对；`GET /api/sources` 与导入响应不再返回订阅 URL；抓取失败信息不回显完整链接 |
+| 添加订阅/代理链接时默认隐藏 | ✅ | 来源页订阅 URL、代理链接、编辑订阅链接与住宅槽 URI 输入默认按密码框隐藏，可点「显示」核对；编辑时不回填原链接，留空则保留；`GET /api/sources` 与导入响应不再返回订阅 URL；抓取失败信息不回显完整链接 |
 
 ## 暂缓（Deferred，不进主线）
 
@@ -129,6 +129,12 @@
 - 外部对照矩阵：[REFERENCE-EXTERNAL-APPS.md](./REFERENCE-EXTERNAL-APPS.md)
 - P8 全栈验证报告：[P8-VERIFICATION-REPORT.md](./P8-VERIFICATION-REPORT.md)
 - 桌面 UI：[UI-STITCH.md](./UI-STITCH.md)、[UI-DARK-CAGE.md](./UI-DARK-CAGE.md)、[UI-CHANGELOG.md](./UI-CHANGELOG.md)
+
+## 来源编辑（2026-12-20 用户确认）
+
+| 事项 | 状态 | 范围 |
+|---|---|---|
+| 已导入来源可编辑 | ✅ 已实现，待合并 | 来源页可改已导入订阅的名称、URL 与抓取方式；文件/粘贴来源可改名称。改 URL 或抓取方式后重新抓取；失败保留上次节点与原链接，且不回退直连。`PUT /api/sources/{id}` |
 
 ## 可选后续（未列入矩阵）
 
