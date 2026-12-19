@@ -10,9 +10,14 @@
   sandbox build. The user's real %APPDATA%\proxyctl and %LOCALAPPDATA%\proxyctl are
   never read or written, and the default pipe \\.\pipe\proxyctl-mihomo is never used.
 
-  Node URIs come from parameters, environment variables or -PromptNodes. They are
+  Nodes are share-link URIs or a single Clash proxy mapping starting with '{' (JSON or YAML
+  flow style, imported through POST /api/import/yaml). They come from parameters, environment variables or -PromptNodes. They are
   never written to disk outside the sandbox and are masked in every line of output.
   All IP literals in output are masked to /24 (IPv4) or /48 (IPv6).
+
+  Browser checks (S1/S3 exit country, S2 page load after the break) run inside the launched
+  isolated browser over CDP: serve gets PROXYCTL_ACCEPTANCE_BROWSER_CDP=1, so that browser
+  opens a random 127.0.0.1 debug port. -NoBrowserCdp falls back to manual (-Interactive) checks.
 
   See docs/P8-REAL-NODE-ACCEPTANCE.md.
 
@@ -40,6 +45,7 @@ param(
     [ValidateRange(3, 30)][int]$ProbeTimeoutSec = 10,
     [switch]$SkipBrowserLaunch,
     [switch]$Interactive,
+    [switch]$NoBrowserCdp,
     [switch]$NoInjectFallback,
     [switch]$SkipSupervisorWait,
     [switch]$SkipNegativeProbes,
@@ -142,8 +148,24 @@ function Protect-Text([string]$Text) {
     return $t
 }
 
+function Test-NodeIsMapping([string]$Node) {
+    return (-not [string]::IsNullOrWhiteSpace($Node)) -and $Node.TrimStart().StartsWith('{')
+}
+
+function Register-NodeMappingSecrets([string]$Node) {
+    # Clash proxy mapping in JSON or YAML flow style: {name: x, type: vless, server: ...}
+    Add-Secret $Node
+    $re = '(?i)["'']?\b(name|server|servername|sni|host|uuid|password|username|public-key|short-id|path|peer|obfs-host)\b["'']?\s*:\s*(?:"([^"]*)"|''([^'']*)''|([^,}\s]+))'
+    foreach ($m in [regex]::Matches($Node, $re)) {
+        $v = $m.Groups[2].Value + $m.Groups[3].Value + $m.Groups[4].Value
+        Add-Secret $v
+        if ($m.Groups[1].Value -ieq 'server') { Add-SensitiveIP $v }
+    }
+}
+
 function Register-NodeUriSecrets([string]$Uri) {
     if ([string]::IsNullOrWhiteSpace($Uri)) { return }
+    if (Test-NodeIsMapping $Uri) { Register-NodeMappingSecrets $Uri; return }
     Add-Secret $Uri
     $m = [regex]::Match($Uri, '^(?i)[a-z0-9+.-]+://(.*)$')
     if (-not $m.Success) { return }
@@ -517,6 +539,167 @@ function Invoke-RawConnect([string]$HostPort, [string]$AuthHeader, [int]$Timeout
     }
 }
 
+# ---------------------------------------------------------------- in-browser checks (CDP)
+
+# serve runs with PROXYCTL_ACCEPTANCE_BROWSER_CDP=1, so the isolated browser it launches adds
+# --remote-debugging-port=0: Chromium picks a random 127.0.0.1 port and writes it to
+# <user-data-dir>\DevToolsActivePort. Every page load below goes through the browser's own
+# proxy path (bridge -> profile listener -> chain), exactly like a user's tab.
+
+function Get-DevToolsPortFile([string]$ProfileId) {
+    return (Join-Path $script:StateDir ('profiles\' + $ProfileId + '\browser\DevToolsActivePort'))
+}
+
+function Clear-DevToolsPortFile([string]$ProfileId) {
+    $f = Get-DevToolsPortFile $ProfileId
+    if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+}
+
+function Get-BrowserCdpEndpoint([string]$ProfileId, [int]$WaitSec = 30) {
+    $f = Get-DevToolsPortFile $ProfileId
+    $deadline = (Get-Date).AddSeconds($WaitSec)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path -LiteralPath $f) {
+            try {
+                $lines = @([IO.File]::ReadAllLines($f) | Where-Object { $_.Trim() -ne '' })
+                $port = 0
+                if ($lines.Count -ge 2 -and [int]::TryParse($lines[0].Trim(), [ref]$port) -and $port -gt 0 -and $lines[1].StartsWith('/devtools/browser/')) {
+                    return [pscustomobject]@{ Port = $port; Url = ('ws://127.0.0.1:{0}{1}' -f $port, $lines[1].Trim()) }
+                }
+            } catch { }
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    return $null
+}
+
+function Test-CdpEndpoint([string]$Id, [string]$ProfileId) {
+    # Returns the endpoint only when the debug port listens on 127.0.0.1 and nowhere else.
+    $ep = Get-BrowserCdpEndpoint $ProfileId
+    if ($null -eq $ep) {
+        Add-Result ($Id + '.cdp_endpoint') 'FAIL' 'DevToolsActivePort not written by the launched browser within 30s'
+        return $null
+    }
+    $tbl = Get-TcpListeners
+    if ($null -eq $tbl.Rows) {
+        Add-Result ($Id + '.cdp_endpoint') 'FAIL' ('UNVERIFIED (fail-closed): no TCP listener table, method=' + $tbl.Method)
+        return $null
+    }
+    $rows = @($tbl.Rows | Where-Object { [int]$_.Port -eq $ep.Port })
+    $bad = @($rows | Where-Object { $_.Address -ne '127.0.0.1' } | ForEach-Object { '{0}:{1}' -f $_.Address, $_.Port })
+    $ok = $rows.Count -gt 0 -and $bad.Count -eq 0
+    [void](Assert-That ($Id + '.cdp_endpoint') $ok ('browser debug port listening=' + (($rows | ForEach-Object { $_.Address }) -join ',') + ' non-loopback=' + ($bad -join ',') + ' method=' + $tbl.Method))
+    if ($ok) { return $ep }
+    return $null
+}
+
+function Receive-CdpMessage($Ws, [DateTime]$Deadline) {
+    $buf = New-Object byte[] 65536
+    $seg = [ArraySegment[byte]]::new($buf)
+    $ms = New-Object IO.MemoryStream
+    do {
+        $left = [int]($Deadline - (Get-Date)).TotalMilliseconds
+        if ($left -le 0) { throw 'cdp receive timeout' }
+        $t = $Ws.ReceiveAsync($seg, [Threading.CancellationToken]::None)
+        if (-not $t.Wait($left)) { throw 'cdp receive timeout' }
+        $r = $t.Result
+        if ($r.MessageType -eq [Net.WebSockets.WebSocketMessageType]::Close) { throw 'cdp socket closed' }
+        $ms.Write($buf, 0, $r.Count)
+    } until ($r.EndOfMessage)
+    return [Text.Encoding]::UTF8.GetString($ms.ToArray())
+}
+
+function Invoke-CdpCommand($Cdp, [string]$Method, $Params, [string]$SessionId = '', [int]$TimeoutSec = 30) {
+    $Cdp.NextId++
+    $id = $Cdp.NextId
+    $msg = [ordered]@{ id = $id; method = $Method; params = $Params }
+    if ($SessionId) { $msg.sessionId = $SessionId }
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($msg | ConvertTo-Json -Depth 8 -Compress))
+    $send = $Cdp.Ws.SendAsync([ArraySegment[byte]]::new($bytes), [Net.WebSockets.WebSocketMessageType]::Text, $true, [Threading.CancellationToken]::None)
+    if (-not $send.Wait(10000)) { throw 'cdp send timeout' }
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ($true) {
+        $obj = (Receive-CdpMessage $Cdp.Ws $deadline) | ConvertFrom-Json
+        if ($obj.id -eq $id) {
+            if ($obj.error) { throw ('cdp ' + $Method + ' error: ' + $obj.error.message) }
+            return $obj.result
+        }
+    }
+}
+
+function Invoke-BrowserTrace($Endpoint, [int]$TimeoutSec = 30) {
+    # Opens a new tab in the isolated browser, navigates it to the Cloudflare trace page and
+    # reads loc= from the rendered body. Only the country code leaves this function.
+    $ws = New-Object Net.WebSockets.ClientWebSocket
+    $cdp = @{ Ws = $ws; NextId = 0 }
+    $targetId = $null
+    $navigated = $false
+    try {
+        try { $ws.Options.Proxy = $null } catch { }
+        $c = $ws.ConnectAsync([Uri]$Endpoint.Url, [Threading.CancellationToken]::None)
+        if (-not $c.Wait(10000)) { throw 'cdp connect timeout' }
+        $targetId = (Invoke-CdpCommand $cdp 'Target.createTarget' @{ url = 'about:blank' }).targetId
+        $session = (Invoke-CdpCommand $cdp 'Target.attachToTarget' @{ targetId = $targetId; flatten = $true }).sessionId
+        $url = 'https://www.cloudflare.com/cdn-cgi/trace?acc=' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+        $nav = Invoke-CdpCommand $cdp 'Page.navigate' @{ url = $url } $session $TimeoutSec
+        $navigated = $true
+        if ($nav.errorText) { return [pscustomobject]@{ OK = $false; Navigated = $true; Loc = ''; Error = ('navigation failed: ' + ($nav.errorText -replace '^net::', '')) } }
+        $expr = "(function(){ if (document.readyState !== 'complete') { return null; } return document.body ? document.body.innerText : ''; })()"
+        $deadline = (Get-Date).AddSeconds($TimeoutSec)
+        $body = $null
+        while ((Get-Date) -lt $deadline) {
+            $ev = Invoke-CdpCommand $cdp 'Runtime.evaluate' @{ expression = $expr; returnByValue = $true } $session 10
+            if ($null -ne $ev.result.value) { $body = [string]$ev.result.value; break }
+            Start-Sleep -Milliseconds 500
+        }
+        if ($null -eq $body) { return [pscustomobject]@{ OK = $false; Navigated = $true; Loc = ''; Error = 'page did not finish loading' } }
+        $loc = ''; $ip = ''
+        foreach ($line in ($body -split "`n")) {
+            if ($line -match '^ip=(.+)$') { $ip = $Matches[1].Trim() }
+            if ($line -match '^loc=(.+)$') { $loc = $Matches[1].Trim().ToUpperInvariant() }
+        }
+        Add-SensitiveIP $ip
+        if (-not $loc) { return [pscustomobject]@{ OK = $false; Navigated = $true; Loc = ''; Error = 'page loaded without a trace body (error page)' } }
+        return [pscustomobject]@{ OK = $true; Navigated = $true; Loc = $loc; Error = '' }
+    } catch {
+        return [pscustomobject]@{ OK = $false; Navigated = $navigated; Loc = ''; Error = ('cdp: ' + $_.Exception.Message) }
+    } finally {
+        if ($targetId -and $ws.State -eq [Net.WebSockets.WebSocketState]::Open) {
+            try { [void](Invoke-CdpCommand $cdp 'Target.closeTarget' @{ targetId = $targetId } '' 5) } catch { }
+        }
+        try { $ws.Abort() } catch { }
+        $ws.Dispose()
+    }
+}
+
+function Test-BrowserExit([string]$Id, [string]$ProfileId, [string]$Expected, [string]$ListenerLoc) {
+    if ($NoBrowserCdp) {
+        Confirm-Manual ($Id + '.browser_exit') ('In the launched browser, does https://www.cloudflare.com/cdn-cgi/trace show loc=' + $Expected + '?')
+        return
+    }
+    $ep = Test-CdpEndpoint $Id $ProfileId
+    if ($null -eq $ep) {
+        Add-Result ($Id + '.browser_exit') 'FAIL' 'no loopback CDP endpoint; cannot verify the exit from inside the browser'
+        return
+    }
+    $t = Invoke-BrowserTrace $ep
+    $okLoc = $t.OK -and ($t.Loc -eq $Expected -or ($ListenerLoc -and $t.Loc -eq $ListenerLoc))
+    $note = ''
+    if ($t.OK -and $t.Loc -ne $Expected -and $okLoc) { $note = ' (matches cloudflare loc of the listener trace; gate geo database says ' + $Expected + ')' }
+    [void](Assert-That ($Id + '.browser_exit') $okLoc ('in-browser trace ok=' + $t.OK + ' loc=' + $t.Loc + ' expected=' + $Expected + $note + ' ' + $t.Error))
+}
+
+function Test-BrowserBlocked([string]$Id, [string]$ProfileId) {
+    $ep = Get-BrowserCdpEndpoint $ProfileId 5
+    if ($null -eq $ep) {
+        Add-Result $Id 'FAIL' 'no CDP endpoint for the running browser; cannot verify the break from inside it'
+        return
+    }
+    $t = Invoke-BrowserTrace $ep 25
+    # A CDP failure before the navigation ran proves nothing about the break.
+    [void](Assert-That $Id ($t.Navigated -and -not $t.OK) ('in-browser trace after break navigated=' + $t.Navigated + ' ok=' + $t.OK + ' loc=' + $t.Loc + ' ' + $t.Error))
+}
+
 # ---------------------------------------------------------------- proxyctl helpers
 
 function Get-ProfileView([string]$Id) {
@@ -581,9 +764,15 @@ function New-ExitPolicy([string]$AnchorMode, [string]$AnchorCC, [int]$Interval) 
 }
 
 function Import-Node([string]$Label, [string]$Uri) {
-    $r = Invoke-Api 'POST' '/api/import/uri' @{ name = $Label; uri = $Uri }
+    if (Test-NodeIsMapping $Uri) {
+        $r = Invoke-Api 'POST' '/api/import/yaml' @{ name = $Label; content = ("proxies:`n  - " + $Uri.Trim() + "`n") }
+    } else {
+        $r = Invoke-Api 'POST' '/api/import/uri' @{ name = $Label; uri = $Uri }
+    }
     if ($r.Status -ne 200) { throw ('import ' + $Label + ' failed: HTTP ' + $r.Status + ' ' + $r.Error) }
-    $node = @($r.Json.source.nodes)[0]
+    $nodes = @($r.Json.source.nodes)
+    if ($nodes.Count -ne 1) { throw ('import ' + $Label + ' produced ' + $nodes.Count + ' nodes, expected 1') }
+    $node = $nodes[0]
     Register-NodeConfigSecrets $node
     return $node.id
 }
@@ -894,6 +1083,8 @@ try {
     Set-SandboxEnv 'PROXYCTL_CORE' $core.Path
     Set-SandboxEnv 'PROXYCTL_CORE_LOCK' $core.Lock
     Set-SandboxEnv 'PROXYCTL_SERVE_TOKEN' $script:ServeToken
+    if ($NoBrowserCdp) { Set-SandboxEnv 'PROXYCTL_ACCEPTANCE_BROWSER_CDP' $null }
+    else { Set-SandboxEnv 'PROXYCTL_ACCEPTANCE_BROWSER_CDP' '1' }
     Set-SandboxEnv 'HTTP_PROXY' $null
     Set-SandboxEnv 'HTTPS_PROXY' $null
     Set-SandboxEnv 'ALL_PROXY' $null
@@ -984,6 +1175,7 @@ try {
     Write-Section 'S1 launch with country anchor on node A'
     $ccA = $CountryA
     $ccB = $CountryB
+    $listenerLocA = ''
     $pfB = Invoke-Preflight $probeB
     $pfA = Invoke-Preflight $anchored
     Add-Result 'S1.preflight_b' 'INFO' ('node B ' + (Format-Gate $pfB.Gate))
@@ -1000,6 +1192,7 @@ try {
         $trace = Invoke-ProxiedTrace $credsA.Port $credsA.User $credsA.Pass
         [void](Assert-That 'S1.listener_traffic' $trace.OK ('independent trace via listener: ok=' + $trace.OK + ' loc=' + $trace.Loc + ' ip=' + $trace.Ip + ' ' + $trace.Error))
         if ($trace.OK -and $trace.Loc -ne $ccA) { Add-Result 'S1.geo_sources_differ' 'INFO' ('cloudflare loc=' + $trace.Loc + ' vs gate country=' + $ccA + ' (different geo databases)') }
+        $listenerLocA = $trace.Loc
     }
     $put = Update-Profile $anchored 'acc-anchored' $chainA (New-ExitPolicy 'country' $ccA $MonitorIntervalSec)
     $v = Get-ProfileView $anchored
@@ -1009,13 +1202,14 @@ try {
     if ($SkipBrowserLaunch) {
         Add-Result 'S1.launch' 'SKIP' '-SkipBrowserLaunch'
     } else {
+        Clear-DevToolsPortFile $anchored
         $l = Invoke-Api 'POST' ('/api/profiles/' + $anchored + '/launch') @{} (($ProbeTimeoutSec * 3) + 30)
         if ($SelfTest) {
             [void](Assert-That 'S1.launch_refused_unknown' ($l.Status -eq 403) ('launch HTTP ' + $l.Status + ' ' + $l.Error))
         } else {
             $browserUp = ($l.Status -eq 200 -and $l.Json.runtime.running)
             [void](Assert-That 'S1.launch' $browserUp ('launch HTTP ' + $l.Status + ' gate.allowed=' + $l.Json.gate.allowed + ' ' + $l.Error))
-            if ($browserUp) { Confirm-Manual 'S1.browser_exit' ('In the launched browser, does https://www.cloudflare.com/cdn-cgi/trace show loc=' + $ccA + '?') }
+            if ($browserUp) { Test-BrowserExit 'S1' $anchored $ccA $listenerLocA }
         }
     }
     Invoke-NegativeAndAudit 'S1' $anchored $false
@@ -1068,8 +1262,11 @@ try {
             Add-Result 'S2.bridge_probe' 'INFO' ('external CONNECT to bridge -> ' + $bridgeResp + ' (bridge only serves the browser process tree; outside callers are dropped)')
             if ($injected) {
                 Add-Result 'S2.bridge_lock' 'SKIP' 'injected break does not call Bridge.Lock; only a supervisor trip locks the bridge'
-            } else {
+                if (-not $NoBrowserCdp) { Test-BrowserBlocked 'S2.browser_blocked' $anchored }
+            } elseif ($NoBrowserCdp) {
                 Confirm-Manual 'S2.bridge_lock' 'Reload any HTTPS page in the launched browser: does it now fail to load (bridge 503 / tunnel failed)?'
+            } else {
+                Test-BrowserBlocked 'S2.bridge_lock' $anchored
             }
             $stop = Invoke-Api 'POST' ('/api/profiles/' + $anchored + '/stop') @{}
             $browserUp = $false
@@ -1098,10 +1295,11 @@ try {
             $trace = Invoke-ProxiedTrace $credsA.Port $credsA.User $credsA.Pass
             [void](Assert-That 'S3.listener_traffic' $trace.OK ('trace ok=' + $trace.OK + ' loc=' + $trace.Loc + ' ip=' + $trace.Ip))
             if (-not $SkipBrowserLaunch) {
+                Clear-DevToolsPortFile $anchored
                 $l = Invoke-Api 'POST' ('/api/profiles/' + $anchored + '/launch') @{} (($ProbeTimeoutSec * 3) + 30)
                 $browserUp = ($l.Status -eq 200)
                 [void](Assert-That 'S3.relaunch' $browserUp ('launch HTTP ' + $l.Status + ' ' + $l.Error))
-                if ($browserUp) { Confirm-Manual 'S3.browser_exit' ('In the relaunched browser, does https://www.cloudflare.com/cdn-cgi/trace load and show loc=' + $ccB + '?') }
+                if ($browserUp) { Test-BrowserExit 'S3' $anchored $ccB $trace.Loc }
             }
         }
         Invoke-NegativeAndAudit 'S3' $anchored $false

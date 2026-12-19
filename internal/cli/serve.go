@@ -26,6 +26,12 @@ func cmdServe(args []string) error {
 		return err
 	}
 	srv.EnableServeAuth(token)
+	if api.AcceptanceBrowserCDPRequested() {
+		if err := srv.EnableAcceptanceBrowserCDP(); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "warning: %s=1: isolated browsers expose a loopback CDP port (acceptance testing only)\n", api.AcceptanceBrowserCDPEnv)
+	}
 	srv.StartSubscriptionRefresh(context.Background())
 	srv.StartExitSupervisor(context.Background())
 	if !*apiOnly {
