@@ -93,6 +93,7 @@ func printUsage() {
   proxyctl source list | source rm <name>
   proxyctl node list [--source s] | node rank [--source s] [--limit N]
   proxyctl node unlock get|set|clear <node_id> [service=status[:region] …]
+  proxyctl node unlock probe [--id n] [--targets netflix,youtube] [--no-persist]
   proxyctl select <node_id|name>
   proxyctl route [--transit <node>] <exit>
   proxyctl route --hops <n1>,<n2>,…

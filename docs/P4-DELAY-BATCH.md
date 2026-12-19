@@ -1,6 +1,6 @@
 # P4.1：批量节点 delay
 
-P4 索引：[P4-OVERVIEW.md](./P4-OVERVIEW.md)。对标 REFERENCE「扩展 `/api/check`、批量 delay」的 **节点侧** 能力；解锁见 [P4-UNLOCK-PROBE.md](./P4-UNLOCK-PROBE.md)（未实现）。
+P4 索引：[P4-OVERVIEW.md](./P4-OVERVIEW.md)。对标 REFERENCE「扩展 `/api/check`、批量 delay」的 **节点侧** 能力；解锁见 [P4-UNLOCK-PROBE.md](./P4-UNLOCK-PROBE.md)。
 
 ## API
 

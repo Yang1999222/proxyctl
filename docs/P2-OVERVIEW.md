@@ -38,5 +38,5 @@ P2 各子项与 `importx` URI 用例映射见 [TEST-PLAN.md](./TEST-PLAN.md) §P
 ## 明确不做（仍属 P3 / 可选）
 
 - 远程 2000+ 规则集、GeoIP 全集自动下发
-- 解锁检测 / SNI 检测流水线（subs-check 全量）→ P4.2 设计见 [P4-UNLOCK-PROBE.md](./P4-UNLOCK-PROBE.md)
+- 解锁检测 / SNI 检测流水线（subs-check 全量）→ P4.2 见 [P4-UNLOCK-PROBE.md](./P4-UNLOCK-PROBE.md)
 - 分享链接全协议已覆盖 P0 YAML 白名单（P2.6–P2.10）

@@ -11,7 +11,7 @@
 | P2（P2.1–P2.10） | ✅ | 见 [P2-OVERVIEW.md](./P2-OVERVIEW.md)（URI 白名单已满） |
 | P3.1–P3.4 | ✅ | 含 [P3-WINDOWS-MANUAL.md](./P3-WINDOWS-MANUAL.md) |
 | P4.1 | ✅ | 批量 delay — [P4-OVERVIEW.md](./P4-OVERVIEW.md) |
-| P4.2 | ✅/📋 | 解锁 **手动标注** ✅；自动探测仍仅设计 — [P4-UNLOCK-PROBE.md](./P4-UNLOCK-PROBE.md) |
+| P4.2 | ✅ | 解锁手动标注 + A1 自动探测（默认关闭，仅当前选中出口，经本机认证代理）— [P4-UNLOCK-PROBE.md](./P4-UNLOCK-PROBE.md)；A2 任意节点临时路由未做 |
 | P7（P7.1–P7.4） | 🚧 | 多账号隔离浏览器配置与出口 Fail-Closed 门禁（`feat/p7-isolated-browsers` 已实现，待 Go CI 与真机验收） |
 | P7.5（P7.5.0a–P7.5.6） | ✅（已合入 `feat/p7-isolated-browsers` 并 push） | 基线修绿、Windows DACL、安全收口、浏览器启动加固（8 PR + 0b/3b） |
 | P8（P8.0–P8.3） | ✅/🚧（已合入 `feat/p7-isolated-browsers`，PR #74–#87；待真机验收与合入 main） | 持续出口守卫、漂移熔断、休眠唤醒联动、主动负向探测与审计报告；设计见 `docs/P8-DESIGN.md`（已拍板）；全栈验证见 [P8-VERIFICATION-REPORT.md](./P8-VERIFICATION-REPORT.md)；P8.3e（HTTP 接口 + UI 入口）已完成（#3） |
@@ -120,4 +120,5 @@
 - Windows TUN / pipe 真机验收手册 — ✅ [P3-WINDOWS-MANUAL.md](./P3-WINDOWS-MANUAL.md)
 - 应用正式名称 — 📋 [PRODUCT-IDENTITY.md](./PRODUCT-IDENTITY.md)（CLI 暂用 proxyctl）
 - mihomo 版本策略（`core.lock`）— ✅ [CORE-LOCK.md](./CORE-LOCK.md)、`proxyctl core lock`、`scripts/pin-mihomo-core-lock.sh`
-- 批量 delay — ✅ API + 节点页「测速」走 `delay-batch`（解锁探测仍不做）
+- 批量 delay — ✅ API + 节点页「测速」走 `delay-batch`
+- P4.2 自动解锁探测 A1 — ✅ 默认关闭；`POST /api/nodes/unlock-probe` 仅当前选中出口，经 `127.0.0.1` 认证 socks5h；A2 未做

@@ -38,7 +38,7 @@ bash scripts/check-stitch-tokens.sh
 | **P2.3** | 跨订阅排行 | `api/nodes_rank_test.go` | — | 节点页排行 |
 | **P4.1** | 批量 delay | `api/delay_batch_test.go`（含 UI 常量对齐） | — | API + 节点页「测速」→ `delay-batch` |
 | **P4.2** | 解锁手动标注 | `store/node_meta_test.go`、`api/node_unlock_test.go` | — | `PUT /api/nodes/{id}/unlock`、节点页 NF± |
-| **P4.2** | 自动解锁探测（📋 未实现） | 见 [P4-UNLOCK-PROBE.md](./P4-UNLOCK-PROBE.md) §CI | 默认跳过 `test/e2e/unlock_probe*` | 门控默认关；禁真流媒体域名入 CI |
+| **P4.2** | 自动解锁探测 A1 | `unlockprobe/*_test.go`、`api/unlock_probe_test.go`、`api/unlock_probe_security_test.go`、`store/unlock_probe_test.go` | 默认跳过 `test/e2e/unlock_probe*` | 门控默认关；禁真流媒体域名入 CI；探测只经认证代理 |
 | **P2.4** | 链跳筛选 | `store/hop_filter_test.go` | — | 命名链 + 区域/类型 |
 | **P2.5** | `<source>:<name>` | `compiler/names_test.go` | — | 多订阅同名节点 |
 | **P2.6–P2.10** | 分享链接 URI（P0 全协议） | `importx/uri_*_test.go`、`compiler/import_uri_compile_test.go` | 无全链路 mihomo（见下） | `POST /api/import/uri`、UI 粘贴 |

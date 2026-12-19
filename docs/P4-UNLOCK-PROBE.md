@@ -1,11 +1,12 @@
-# P4.2：流媒体解锁（手动标注 + 自动探测设计）
+# P4.2：流媒体解锁（手动标注 + 自动探测）
 
-> **状态（2026-12-19）**
+> **状态（2026-12-20）**
 >
 > | 能力 | 状态 |
 > |------|------|
 > | **方案 C** — `Node.meta.unlock` 手动/导入标注 | ✅ 已交付 |
-> | **方案 A** — 经运行中 mihomo 出口的自动探测 | 📋 **仅设计**（本文）；**不得在本阶段实现探测代码** |
+> | **方案 A1** — 仅当前选中出口、经运行中 mihomo 自动探测 | ✅ 已交付（默认关闭） |
+> | **方案 A2** — 任意节点临时路由探测 | 📋 未做 |
 >
 > P4.1 已交付 TCP/mihomo **delay**（[P4-DELAY-BATCH.md](./P4-DELAY-BATCH.md)）。自动解锁借鉴 [subs-check](https://github.com/beck-8/subs-check) **流程思路**，不拷贝 GPL 源码或第三方检测二进制。
 
@@ -13,7 +14,7 @@ P4 索引：[P4-OVERVIEW.md](./P4-OVERVIEW.md)。
 
 ---
 
-## 目标（自动探测 · 将来）
+## 目标（自动探测 · A1）
 
 - 对指定节点（或 **当前选中出口**）探测可配置流媒体 **target** 的解锁状态、地区与失败原因。
 - 结果写入 `Node.meta.unlock`（`source: probe`），供节点表筛选、链跳条件扩展（[P2-CHAIN-FILTER.md](./P2-CHAIN-FILTER.md)）、可选排行权重。
@@ -68,11 +69,11 @@ P4 索引：[P4-OVERVIEW.md](./P4-OVERVIEW.md)。
 
 ---
 
-## API 草图（未来 · 未实现）
+## API（A1 已实现）
 
 ### `POST /api/nodes/unlock-probe`
 
-触发自动探测（功能门控关闭时返回 **501** 或 **403**，消息明确「未启用」）。
+触发自动探测（功能门控关闭时返回 **403**，消息明确「未启用」）。
 
 **请求**
 
@@ -148,16 +149,13 @@ Content-Type: application/json
 
 **不新增**「探测专用明文凭据」字段；需要 mixed 地址时客户端已有 `POST /api/proxy-url` 模式。
 
-### 配置与功能门控（建议 store 字段 · 设计）
+### 配置与功能门控
 
-实现时二选一（ADR）：
+已落地：`diagnostics.unlock_probe_enabled`（bool，默认 `false`）。诊断页显式开关；节点页仅在开启后显示「解锁探测」。
 
-- `diagnostics.unlock_probe_enabled`（bool，默认 `false`），或
-- `advanced.unlock_probe` 与桌面「高级」开关联动（与 TUN/直连白名单同级，默认关）。
+可选：`diagnostics.unlock_probe_targets[]` 覆盖 HTTPS probe URL（仍经代理），内置 catalog 仅作默认。
 
-可选：`diagnostics.unlock_probe_targets[]` 允许用户增删 **HTTPS probe URL**（仍经代理），内置 catalog 仅作默认。
-
-### Target catalog（内置 · 示意）
+### Target catalog（内置 · A1）
 
 | key | 探测方式（方案 A） | 解析 |
 |-----|-------------------|------|
@@ -165,9 +163,17 @@ Content-Type: application/json
 | `youtube` | GET Premium 区域探测端点（待选型） | 同上 |
 | `disney` | 待定 | 待定 |
 
-具体 URL **不得**写死为侵犯 ToS 的爬虫；优先选用公开、可替换的轻量端点；全部可配置。实现前须法务/运维审核清单。
+内置 HTTPS 端点（均可被 `unlock_probe_targets` 覆盖；CI 不访问这些域名）：
 
-### CLI（未来，与 API 对齐）
+| key | 默认 URL |
+|-----|----------|
+| `netflix` | `https://www.netflix.com/title/80018499` |
+| `youtube` | `https://www.youtube.com/premium` |
+| `disney` | `https://www.disneyplus.com/` |
+
+`custom:<id>` 必须在 store 中配置 HTTPS url。解析不确定时记 `unknown`，不记 `blocked`。
+
+### CLI
 
 ```bash
 # 未启用时 exit 非 0 + 清晰 stderr
@@ -219,11 +225,11 @@ UI：自动探测入口放在节点页 **高级/显式按钮**（非默认工具
 
 **实现 PR 检查清单：**
 
-- [ ] `unlock_probe_enabled` 默认 false
-- [ ] 新增 `TestUnlockProbe*NeverBypassProxy`（或等价）
-- [ ] API 响应无 `password` / `subscription` 明文
-- [ ] `overwrite_manual` 默认 false 有单测
-- [ ] 更新 [TEST-PLAN.md](./TEST-PLAN.md) 与本文状态表
+- [x] `unlock_probe_enabled` 默认 false
+- [x] 新增 `TestUnlockProbe*NeverBypassProxy`（或等价）
+- [x] API 响应无 `password` / `subscription` 明文
+- [x] `overwrite_manual` 默认 false 有单测
+- [x] 更新 [TEST-PLAN.md](./TEST-PLAN.md) 与本文状态表
 
 **不建议：** 在 CI 中访问真实流媒体域名（不稳定 + ToS）。
 

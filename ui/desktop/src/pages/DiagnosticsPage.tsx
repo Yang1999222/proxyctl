@@ -118,6 +118,12 @@ export function DiagnosticsPage() {
   const [tunStack, setTunStack] = useState("system");
   const [tunNoAutoRoute, setTunNoAutoRoute] = useState(false);
   const [systemProxyHint, setSystemProxyHint] = useState(false);
+  const [unlockProbeEnabled, setUnlockProbeEnabled] = useState(false);
+  const [diagExtras, setDiagExtras] = useState<{
+    routeDomains?: string[];
+    rulePresets?: DiagnosticsPrefs["rule_presets"];
+    unlockProbeTargets?: DiagnosticsPrefs["unlock_probe_targets"];
+  }>({});
   const [tunCap, setTunCap] = useState("");
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState("");
@@ -157,6 +163,12 @@ export function DiagnosticsPage() {
         setTunStack(d.tun_stack ?? "system");
         setTunNoAutoRoute(!!d.tun_disable_auto_route);
         setSystemProxyHint(!!d.system_proxy_hint);
+        setUnlockProbeEnabled(!!d.unlock_probe_enabled);
+        setDiagExtras({
+          routeDomains: d.route_domains,
+          rulePresets: d.rule_presets,
+          unlockProbeTargets: d.unlock_probe_targets,
+        });
         setSyncHint("已与 store 同步");
       } catch {
         const s = loadSaved();
@@ -169,6 +181,7 @@ export function DiagnosticsPage() {
         setTunStack(s.tunStack);
         setTunNoAutoRoute(s.tunNoAutoRoute);
         setSystemProxyHint(s.systemProxyHint);
+        setUnlockProbeEnabled(false);
         setSyncHint("使用本地缓存（store 未就绪）");
       } finally {
         ready.current = true;
@@ -198,6 +211,10 @@ export function DiagnosticsPage() {
             stack: tunStack,
             disableAutoRoute: tunNoAutoRoute,
             systemProxyHint,
+            unlockProbeEnabled,
+            unlockProbeTargets: diagExtras.unlockProbeTargets,
+            routeDomains: diagExtras.routeDomains,
+            rulePresets: diagExtras.rulePresets,
           }),
         )
         .catch(() => {
@@ -205,7 +222,19 @@ export function DiagnosticsPage() {
         });
     }, 400);
     return () => clearTimeout(t);
-  }, [staticIp, boundIp, dns, flushAfterReload, directDomains, tunEnabled, tunStack, tunNoAutoRoute, systemProxyHint]);
+  }, [
+    staticIp,
+    boundIp,
+    dns,
+    flushAfterReload,
+    directDomains,
+    tunEnabled,
+    tunStack,
+    tunNoAutoRoute,
+    systemProxyHint,
+    unlockProbeEnabled,
+    diagExtras,
+  ]);
 
   async function fillFromEgress() {
     setBusy(true);
@@ -703,6 +732,34 @@ export function DiagnosticsPage() {
               className={[
                 "absolute top-1 h-5 w-5 rounded-full bg-primary-container transition-transform",
                 flushAfterReload ? "left-6" : "left-1",
+              ].join(" ")}
+            />
+          </button>
+        </label>
+      </section>
+
+      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
+        <label className="flex cursor-pointer items-center justify-between gap-4">
+          <div>
+            <p className="font-body-md text-body-md font-medium">流媒体解锁探测</p>
+            <p className="font-body-sm text-body-sm text-on-surface-variant">
+              默认关闭。开启后可在节点页对当前选中出口显式探测；请求只经本机认证代理，失败不会回退直连，也不会改路由。
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={unlockProbeEnabled}
+            className={[
+              "relative h-7 w-12 shrink-0 rounded-full transition-colors",
+              unlockProbeEnabled ? "bg-secondary" : "bg-surface-container-highest",
+            ].join(" ")}
+            onClick={() => setUnlockProbeEnabled((v) => !v)}
+          >
+            <span
+              className={[
+                "absolute top-1 h-5 w-5 rounded-full bg-primary-container transition-transform",
+                unlockProbeEnabled ? "left-6" : "left-1",
               ].join(" ")}
             />
           </button>

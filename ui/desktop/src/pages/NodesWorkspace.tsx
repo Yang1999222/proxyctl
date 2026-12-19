@@ -109,6 +109,7 @@ export function NodesWorkspace() {
 
   const selectedId = status?.selected ?? "";
   const selectedName = status?.selected_node?.name ?? "未选择";
+  const unlockProbeEnabled = !!status?.diagnostics?.unlock_probe_enabled;
   const transitId =
     status?.transit_node?.id ?? status?.route_hops?.[0]?.node_id ?? "";
   const transitName = status?.transit_node?.name ?? (transitId ? "已选" : "未选择");
@@ -511,6 +512,29 @@ export function NodesWorkspace() {
           >
             测速
           </OutlineBtn>
+          {unlockProbeEnabled && (
+            <OutlineBtn
+              disabled={!!busy || !selectedId}
+              onClick={() =>
+                void run("解锁探测", async () => {
+                  const r = await api.nodesUnlockProbe({
+                    node_ids: [selectedId],
+                    targets: ["netflix"],
+                    persist: true,
+                  });
+                  const row = r.results[0];
+                  if (!row?.ok) throw new Error(row?.error || "探测失败");
+                  const nf = row.targets?.netflix;
+                  return nf
+                    ? `Netflix ${nf.status}${nf.region ? " · " + nf.region : ""}`
+                    : "探测完成";
+                })
+              }
+              icon="lock_open"
+            >
+              解锁探测
+            </OutlineBtn>
+          )}
         </div>
 
         {rankRows && rankRows.length > 0 && (

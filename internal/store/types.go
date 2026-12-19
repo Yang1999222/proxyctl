@@ -110,21 +110,31 @@ type Diagnostics struct {
 	TunStack                    string      `json:"tun_stack,omitempty"` // system, gvisor
 	TunDisableAutoRoute         bool        `json:"tun_disable_auto_route,omitempty"`
 	SystemProxyHint             bool        `json:"system_proxy_hint,omitempty"` // UI: remind mixed-port manual OS proxy
+	// UnlockProbeEnabled gates P4.2 automatic unlock probes. Default false.
+	UnlockProbeEnabled bool `json:"unlock_probe_enabled,omitempty"`
+	// UnlockProbeTargets optionally overrides built-in HTTPS probe URLs. Empty uses the catalog.
+	UnlockProbeTargets []UnlockProbeTarget `json:"unlock_probe_targets,omitempty"`
+}
+
+// UnlockProbeTarget is an optional HTTPS URL override for a known or custom probe key.
+type UnlockProbeTarget struct {
+	Key string `json:"key"`
+	URL string `json:"url"`
 }
 
 // Store is the on-disk catalog at proxy/sources.json.
 type Store struct {
-	Version      int           `json:"version"`
-	Revision     int           `json:"revision"`
-	Port         int           `json:"port"`
-	AutoPort     bool          `json:"auto_port"`
-	Auth         Auth          `json:"auth"`
-	Selected     string        `json:"selected"`
-	RouteHops     []RouteHop    `json:"route_hops"`
+	Version       int              `json:"version"`
+	Revision      int              `json:"revision"`
+	Port          int              `json:"port"`
+	AutoPort      bool             `json:"auto_port"`
+	Auth          Auth             `json:"auth"`
+	Selected      string           `json:"selected"`
+	RouteHops     []RouteHop       `json:"route_hops"`
 	ActiveChainID string           `json:"active_chain_id,omitempty"`
 	Chains        []NamedChain     `json:"chains,omitempty"`
 	Profiles      []BrowserProfile `json:"profiles,omitempty"`
 	Diagnostics   Diagnostics      `json:"diagnostics,omitempty"`
 	Residential   ResidentialSlots `json:"residential,omitempty"`
-	Sources       []Source      `json:"sources"`
+	Sources       []Source         `json:"sources"`
 }

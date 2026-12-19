@@ -82,6 +82,8 @@ export type DiagnosticsPrefs = {
   tun_stack?: string;
   tun_disable_auto_route?: boolean;
   system_proxy_hint?: boolean;
+  unlock_probe_enabled?: boolean;
+  unlock_probe_targets?: { key: string; url: string }[];
 };
 
 export type TunCapabilities = {
@@ -278,6 +280,26 @@ export const api = {
       `/api/nodes/${encodeURIComponent(node_id)}/unlock`,
       { method: "PUT", body: JSON.stringify({ unlock }) },
     ),
+  nodesUnlockProbe: (body: {
+    node_ids: string[];
+    targets?: string[];
+    persist?: boolean;
+    overwrite_manual?: boolean;
+    timeout_ms?: number;
+  }) =>
+    req<{
+      enabled: boolean;
+      count: number;
+      results: {
+        node_id: string;
+        name?: string;
+        ok: boolean;
+        error?: string;
+        route_mode?: string;
+        persisted?: boolean;
+        targets?: Record<string, { status: string; region?: string; latency_ms?: number; detail?: string }>;
+      }[];
+    }>("/api/nodes/unlock-probe", { method: "POST", body: JSON.stringify(body) }),
   nodesRank: (opts?: { source_id?: string; limit?: number }) => {
     const q = new URLSearchParams();
     if (opts?.source_id) q.set("source", opts.source_id);
@@ -759,6 +781,10 @@ export function diagnosticsFromUI(
     stack: string;
     disableAutoRoute: boolean;
     systemProxyHint: boolean;
+    unlockProbeEnabled?: boolean;
+    unlockProbeTargets?: { key: string; url: string }[];
+    routeDomains?: string[];
+    rulePresets?: RulePresetsPrefs;
   },
 ): DiagnosticsPrefs {
   return {
@@ -771,6 +797,10 @@ export function diagnosticsFromUI(
     tun_stack: tun?.stack || "system",
     tun_disable_auto_route: tun?.disableAutoRoute,
     system_proxy_hint: tun?.systemProxyHint,
+    unlock_probe_enabled: tun?.unlockProbeEnabled,
+    unlock_probe_targets: tun?.unlockProbeTargets,
+    route_domains: tun?.routeDomains,
+    rule_presets: tun?.rulePresets,
   };
 }
 
