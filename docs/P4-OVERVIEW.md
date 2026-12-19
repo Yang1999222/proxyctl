@@ -5,7 +5,7 @@ P4 对标 REFERENCE 中「专业测速 + 检测中心」的 **本机侧** 能力
 | 子项 | 状态 | 文档 |
 |------|------|------|
 | **P4.1** 批量节点 delay | ✅ | [P4-DELAY-BATCH.md](./P4-DELAY-BATCH.md) |
-| **P4.2** 流媒体解锁 | ✅ 手动标注 / 📋 自动探测 | [P4-UNLOCK-PROBE.md](./P4-UNLOCK-PROBE.md) |
+| **P4.2** 流媒体解锁 | ✅ 手动标注 / 📋 自动探测（设计稿 2026-12-19） | [P4-UNLOCK-PROBE.md](./P4-UNLOCK-PROBE.md) |
 
 ## 关系
 
