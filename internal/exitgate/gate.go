@@ -22,6 +22,12 @@ import (
 
 const maxProbeBodyBytes = 64 << 10 // 64 KiB
 
+// Gate reason codes (prefix of GateResult.Reason) for supported-area enforcement.
+const (
+	ReasonUnsupportedRegion    = "unsupported_region"
+	ReasonSupportedAreaUnknown = "probe_unknown"
+)
+
 // ProbeEndpoint defines an egress IP/country probe endpoint.
 type ProbeEndpoint struct {
 	URL  string
@@ -30,7 +36,8 @@ type ProbeEndpoint struct {
 
 // DefaultProbeEndpoints are the built-in HTTPS egress probe endpoints (P8-DESIGN §1.1).
 // Every non-ipinfo endpoint is queried and all must agree on egress IP and country;
-// the first one is the primary. The ipinfo endpoint is queried only for region/city anchors.
+// the first one is the primary. The ipinfo endpoint is queried only for region/city anchors
+// and for supported-area profiles whose exit country has excluded regions (UA).
 var DefaultProbeEndpoints = []ProbeEndpoint{
 	{URL: "https://www.cloudflare.com/cdn-cgi/trace", Kind: KindCloudflareTrace},
 	{URL: "https://api.country.is/", Kind: KindCountryIs},
@@ -55,9 +62,12 @@ type ProbeResult struct {
 
 // GateResult is the fail-closed evaluation verdict for a profile launch or preflight.
 type GateResult struct {
-	Allowed   bool        `json:"allowed"`
-	Reason    string      `json:"reason,omitempty"`
-	Enforced  bool        `json:"enforced"`
+	Allowed  bool   `json:"allowed"`
+	Reason   string `json:"reason,omitempty"`
+	Enforced bool   `json:"enforced"`
+	// Unknown marks a denial caused by an unconfirmable exit (probe failure or a
+	// missing field the policy requires); the Supervisor counts it as unknown, not drift.
+	Unknown   bool        `json:"unknown,omitempty"`
 	Probe     ProbeResult `json:"probe"`
 	CheckedAt time.Time   `json:"checked_at"`
 }
@@ -67,8 +77,11 @@ type ProbeOptions struct {
 	Endpoints        []ProbeEndpoint
 	Timeout          time.Duration
 	AllowHTTPForTest bool
-	// AnchorMode selects the endpoint set; only region/city also query ipinfo.
+	// AnchorMode selects the endpoint set; region/city always query ipinfo.
 	AnchorMode string
+	// RequireSupportedArea also queries ipinfo when the exit country has excluded
+	// regions (UA), whatever the anchor mode.
+	RequireSupportedArea bool
 }
 
 // ValidateProxyURL verifies that raw is an authenticated loopback proxy URL using
@@ -199,7 +212,11 @@ func ProbeProxy(ctx context.Context, proxyURL string, opts ProbeOptions) ProbeRe
 		}
 	}
 
-	if needGeo {
+	needSubdivision := opts.RequireSupportedArea && countryHasUnsupportedSubdivisions(primary.Country)
+	if needSubdivision && geo == nil {
+		return failedProbe("supported-area check requires an ipinfo probe endpoint for this country")
+	}
+	if needGeo || needSubdivision {
 		res, err := probeEndpoint(overallCtx, client, *geo, opts.AllowHTTPForTest, u)
 		if err != nil {
 			return failedProbe(err.Error())
@@ -209,6 +226,9 @@ func ProbeProxy(ctx context.Context, proxyURL string, opts ProbeOptions) ProbeRe
 		}
 		if err := requireGeoFields(opts.AnchorMode, res); err != nil {
 			return failedProbe(err.Error())
+		}
+		if needSubdivision && res.Region == "" {
+			return failedProbe("geo probe returned no region")
 		}
 		primary.Region = res.Region
 		primary.City = res.City
@@ -249,6 +269,7 @@ func ProbeProfileExit(ctx context.Context, p store.BrowserProfile, opts ProbeOpt
 		opts.Timeout = time.Duration(sec) * time.Second
 	}
 	opts.AnchorMode = p.ExitPolicy.AnchorMode
+	opts.RequireSupportedArea = store.RequireSupportedAreaEnabled(p.ExitPolicy)
 	return ProbeProxy(ctx, p.HTTPProxyURL(), opts)
 }
 
@@ -273,6 +294,7 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 			Allowed:   false,
 			Reason:    reason,
 			Enforced:  true,
+			Unknown:   true,
 			Probe:     probe,
 			CheckedAt: now,
 		}
@@ -285,6 +307,7 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 			Allowed:   false,
 			Reason:    "exit probe returned empty or invalid egress IP",
 			Enforced:  true,
+			Unknown:   true,
 			Probe:     probe,
 			CheckedAt: now,
 		}
@@ -296,6 +319,7 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 			Allowed:   false,
 			Reason:    "exit probe returned an invalid secondary egress IP",
 			Enforced:  true,
+			Unknown:   true,
 			Probe:     probe,
 			CheckedAt: now,
 		}
@@ -308,6 +332,50 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 				Enforced:  true,
 				Probe:     probe,
 				CheckedAt: now,
+			}
+		}
+	}
+
+	if store.RequireSupportedAreaEnabled(policy) {
+		cc := normalizeCC(probe.Country)
+		if cc == "" {
+			return GateResult{
+				Allowed:   false,
+				Reason:    ReasonSupportedAreaUnknown + ": exit country unknown; supported-area check requires a valid 2-letter country code",
+				Enforced:  true,
+				Unknown:   true,
+				Probe:     probe,
+				CheckedAt: now,
+			}
+		}
+		if !IsSupportedRegion(cc) {
+			return GateResult{
+				Allowed:   false,
+				Reason:    fmt.Sprintf("%s: egress country %s is not in the supported-area table", ReasonUnsupportedRegion, cc),
+				Enforced:  true,
+				Probe:     probe,
+				CheckedAt: now,
+			}
+		}
+		if countryHasUnsupportedSubdivisions(cc) {
+			if strings.TrimSpace(probe.Region) == "" {
+				return GateResult{
+					Allowed:   false,
+					Reason:    fmt.Sprintf("%s: exit region unknown; supported-area check requires the region for %s", ReasonSupportedAreaUnknown, cc),
+					Enforced:  true,
+					Unknown:   true,
+					Probe:     probe,
+					CheckedAt: now,
+				}
+			}
+			if IsUnsupportedSubdivision(cc, probe.Region) {
+				return GateResult{
+					Allowed:   false,
+					Reason:    ReasonUnsupportedRegion + ": egress region is excluded by the supported-area policy",
+					Enforced:  true,
+					Probe:     probe,
+					CheckedAt: now,
+				}
 			}
 		}
 	}
@@ -329,6 +397,7 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 				Allowed:   false,
 				Reason:    ReasonNoIPv4ForBound,
 				Enforced:  true,
+				Unknown:   true,
 				Probe:     probe,
 				CheckedAt: now,
 			}

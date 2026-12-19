@@ -17,14 +17,14 @@ const (
 
 // Observation is one Supervisor probe result (injected; tests never hit the network).
 type Observation struct {
-	OK       bool
-	Unknown  bool // multi-source conflict / missing required geo fields
-	EgressIP string
-	Country  string
-	Region   string
-	City     string
+	OK        bool
+	Unknown   bool // multi-source conflict / missing required geo fields
+	EgressIP  string
+	Country   string
+	Region    string
+	City      string
 	LatencyMS int
-	Error    string
+	Error     string
 
 	// SecondaryIPs is the other-family address of a dual-stack exit (§1.2).
 	SecondaryIPs []string
@@ -111,6 +111,8 @@ func EvaluateSupervisorTick(policy store.ExitPolicy, anchor *store.ExitAnchor, c
 		OK:           true,
 		EgressIP:     ipStr,
 		Country:      obs.Country,
+		Region:       obs.Region,
+		City:         obs.City,
 		SecondaryIPs: obs.SecondaryIPs,
 		LatencyMS:    obs.LatencyMS,
 		CheckedAt:    now,
@@ -136,6 +138,15 @@ func EvaluateSupervisorTick(policy store.ExitPolicy, anchor *store.ExitAnchor, c
 
 	// Reuse launch gate constraints (bound IP / allowed countries / latency).
 	gate := Evaluate(policy, probe)
+	if !gate.Allowed && gate.Unknown {
+		out.State.ConsecutiveUnknown = st.ConsecutiveUnknown + 1
+		if out.State.ConsecutiveUnknown >= MaxConsecutiveUnknown {
+			out.Trip = true
+			out.Violation = "probe_unknown"
+			out.Reason = gate.Reason
+		}
+		return out
+	}
 	if !gate.Allowed {
 		out.Trip = true
 		out.Violation = violationFromGateReason(gate.Reason)
@@ -335,6 +346,8 @@ func violationFromGateReason(reason string) string {
 	switch {
 	case strings.Contains(r, "mainland_cn"):
 		return "mainland_cn"
+	case strings.HasPrefix(r, ReasonUnsupportedRegion):
+		return ReasonUnsupportedRegion
 	case strings.Contains(r, "bound ipv4"), strings.Contains(r, "bound_ipv4"):
 		return "bound_ipv4_mismatch"
 	case strings.Contains(r, "latency"):

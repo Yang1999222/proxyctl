@@ -27,7 +27,7 @@
 - **默认端点（有序）**：
   1. **主探针**：`https://www.cloudflare.com/cdn-cgi/trace`（`cloudflare_trace`：纯文本 `ip=`、`loc=` 等国家代码）— 流量常见、无需账号。
   2. **交叉核对**：`https://api.country.is/`（`country_is`：JSON `ip` + `country`）。
-  3. **仅当 `AnchorMode` 为 `region` 或 `city`**：额外调用 `https://ipinfo.io/json`（`ipinfo`：`region`、`city` 等细字段）。**不**在国家级/默认路径默认访问 ipinfo（避免专用 IP 情报厂商的周期性特征）。
+  3. **仅当 `AnchorMode` 为 `region` 或 `city`，或 `require_supported_area` 开启且主探针国家为 `UA`**（任何锚定模式，含 `any`/`country`/`static`）：额外调用 `https://ipinfo.io/json`（`ipinfo`：`region`、`city` 等细字段），同样只经该配置的认证代理，IP/国家须与主探针一致（§1.2 地址族规则适用）。UA 且需判定被占地区时缺 `region` → **unknown**（fail-closed）。其他情况**不**访问 ipinfo（避免专用 IP 情报厂商的周期性特征）。
 - **移除**：`ifconfig.co` 不再作为默认端点。
 
 ### 1.2 多源一致性与 CN 否决
@@ -78,10 +78,11 @@
 - **用途**：仅当 `RequireSupportedArea == true`（绑定 AI 规则预设或显式开启）时校验 **ISO-3166-1 alpha-2** 是否在内置表内。
 - **数据**：`internal/exitgate/regions.go` 静态表（蓝图 **ClaudeSupportedRegions**，176+ 代码）；**无** MaxMind/第三方 API。
 - **许可证**：自建常量表，无外部数据库依赖。
+- **来源**：Anthropic「Supported Regions Policy」<https://www.anthropic.com/supported-countries>（政策生效 2026-11-12，抓取 2026-12-19），页面 185 个名称逐一映射为 `ClaudeSupportedRegions`；「所列国家的属地/依附领土亦支持」条款落为独立表 `ClaudeSupportedTerritories`（仅宗主国明确者，不含 CK/NU 等自由联系国及 HK/MO）；乌克兰除克里米亚、顿涅茨克、赫尔松、卢甘斯克、扎波罗热外支持（开启 `require_supported_area` 且出口为 UA 时，探针按 §1.1 取 `region`，Preflight / Launch / Supervisor 均经共享 `Evaluate` 判定：被占地区 → `unsupported_region`，缺 `region` → unknown）。**更新流程**：人工对照官方页面重新映射，单独 PR 提交，运行时不联网拉取。
 
 ### 2.3 城市/区域级锚定
 
-- **不引入**离线城市 GeoIP 库；`region` / `city` 来自 §1 探针文本（含 ipinfo，仅 region/city 模式）。
+- **不引入**离线城市 GeoIP 库；`region` / `city` 来自 §1 探针文本（含 ipinfo，仅 region/city 模式或 §1.1 所述支持地区 UA 情形）。
 - 地名写法可能变化（`Tokyo` vs `Tōkyō`）：见 §3 **连续两次**不一致才计漂移。
 
 ### 2.4 运行时约束
@@ -262,6 +263,7 @@
 | §5 休眠锁 | 唤醒验证通过 → **自动**解锁；失败 → 漂移熔断 |
 | §6 碰撞 | 默认 **警告** + 可选 strict；reset **不清**历史；IP **盐化哈希** |
 | §1.2 双栈（2026-12-19） | 探针源报告不同地址族时只比国家，一致即通过（`EgressIP` 取主探针）；同族 IP 不一致仍 unknown；`static` 锚不放宽；`bound_ipv4` 无 IPv4 → unknown；CN 否决对每个报告的 IP 生效 |
+| §1.1 / §2.2 乌克兰（2026-12-19） | `require_supported_area` 开启且国家为 UA 时，任何锚定模式都经该配置代理调用 ipinfo 取 `region`（交叉核对同 §1.2）；克里米亚/塞瓦斯托波尔/顿涅茨克/赫尔松/卢甘斯克/扎波罗热 → `unsupported_region`；缺 `region` → unknown；Preflight、Launch、Supervisor 共用同一探针/判定路径 |
 
 ---
 
@@ -286,3 +288,4 @@
 | 2026-12-18 | 自 `ARCHITECTURE-BLUEPRINT.md` 提取 P8 设计；待拍板 |
 | 2026-12-18 | 产品拍板 §1（CF trace + country.is、ipinfo 仅 region/city）、§2（CN IPv6 + 180d 过期提示、region/city 二次漂移）、§4–§8 |
 | 2026-12-19 | 产品拍板 §1.2 双栈地址族规则 |
+| 2026-12-19 | 产品拍板 §1.1 / §2.2：支持地区开启且出口为 UA 时取 `region` 判定被占地区 |

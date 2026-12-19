@@ -36,7 +36,7 @@ type probeFields struct {
 	City    string
 }
 
-// anchorNeedsGeo reports whether mode needs region/city, the only case where ipinfo is queried.
+// anchorNeedsGeo reports whether mode needs region/city (ipinfo is then always queried).
 func anchorNeedsGeo(mode string) bool {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case store.AnchorModeRegion, store.AnchorModeCity:
