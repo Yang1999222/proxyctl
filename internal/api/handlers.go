@@ -777,14 +777,14 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer os.Remove(tmpCfg)
-	if bin, err := core.ResolveBinary("", paths.DefaultCore(e.dataRoot)); err == nil {
+	if r, err := core.ResolveCore("", paths.DefaultCore(e.dataRoot)); err == nil {
 		if runtime.GOOS == "windows" {
-			if err := checkSetupDigest(bin); err != nil {
+			if err := checkSetupDigest(r); err != nil {
 				writeErr(w, http.StatusBadRequest, err)
 				return
 			}
 		}
-		if err := core.TestConfig(bin, e.runtimeDir, tmpCfg); err != nil {
+		if err := core.TestConfig(r.Path, e.runtimeDir, tmpCfg); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}

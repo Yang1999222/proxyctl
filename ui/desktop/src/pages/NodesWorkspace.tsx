@@ -604,7 +604,7 @@ function MotionErrBanner({
         err ? "border-danger/40 text-danger" : "border-accent/40 text-accent",
       ].join(" ")}
     >
-      <span>{err || msg}</span>
+      <span className="whitespace-pre-line break-words">{err || msg}</span>
       {needInit && (
         <button
           type="button"

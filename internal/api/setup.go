@@ -10,7 +10,7 @@ import (
 	"github.com/Yang1999222/proxyctl/internal/paths"
 )
 
-func checkSetupDigest(bin string) error {
+func checkSetupDigest(r core.ResolvedCore) error {
 	path, err := core.FindLockPath()
 	if err != nil {
 		return err
@@ -19,7 +19,7 @@ func checkSetupDigest(bin string) error {
 	if err != nil {
 		return err
 	}
-	return core.VerifyDigest(bin, lock)
+	return core.VerifyResolvedDigest(r, lock)
 }
 
 // Return only booleans and a bounded status. No local paths, credentials,
@@ -41,9 +41,9 @@ func (s *Server) handleDesktopSetup(w http.ResponseWriter, _ *http.Request) {
 	}
 	missing := os.IsNotExist(err)
 	state := "missing"
-	if bin, err := core.ResolveBinary("", paths.DefaultCore(e.dataRoot)); err == nil {
+	if r, err := core.ResolveCore("", paths.DefaultCore(e.dataRoot)); err == nil {
 		state = "invalid"
-		if checkSetupDigest(bin) == nil {
+		if checkSetupDigest(r) == nil {
 			state = "verified"
 		}
 	}

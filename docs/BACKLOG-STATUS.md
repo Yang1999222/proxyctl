@@ -81,7 +81,8 @@
 - 非受管浏览器进程检测（进程扫描侵入性强且易误报；未来若做仅提示不阻断）
 - 单文件 PNG/JPEG/PDF 元数据按需清洗（偏离代理与隔离核心定位，需对照 [PRODUCT-IDENTITY.md](./PRODUCT-IDENTITY.md) 评估后再定）
 - ~~**P8 候选**：`browserlaunch.Bridge` 在转发前拒绝目标为 localhost / 回环 IP（含 IPv6）的请求~~ — ✅ 已在 P8.2b（#81）完成
-- **P7.5 收尾 / P8.0 前**：`ResolveBinary` 回退到 PATH 且 sha256 与 `core.lock` 不符时，错误信息应提示正确安装路径（Windows：`%LocalAppData%\proxyctl\data\bin\mihomo.exe` 或安装目录 `{proxyctl.exe}\core\mihomo.exe`）及锁定版本；**Windows 是否取消 PATH 回退** — 待产品决定
+- ~~**P7.5 收尾 / P8.0 前**：`ResolveBinary` 回退到 PATH 且 sha256 与 `core.lock` 不符时，错误信息应提示正确安装路径（Windows：`%LocalAppData%\proxyctl\data\bin\mihomo.exe` 或安装目录 `{proxyctl.exe}\core\mihomo.exe`）及锁定版本~~ — ✅ 已完成：不符时报告来源、锁定版本、各平台正确安装位置与修复命令（[CORE-LOCK.md](./CORE-LOCK.md#排障核心与-corelock-不符)）
+- **Windows 是否取消 PATH 回退** — 待产品决定（查找顺序与回退行为未改）
 
 ## 文档索引
 

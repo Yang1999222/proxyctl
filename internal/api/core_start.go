@@ -29,10 +29,11 @@ func startCoreEnv(e env) error {
 			return err
 		}
 	}
-	bin, err := core.ResolveBinary("", paths.DefaultCore(e.dataRoot))
+	resolved, err := core.ResolveCore("", paths.DefaultCore(e.dataRoot))
 	if err != nil {
 		return err
 	}
+	bin := resolved.Path
 	lockPath, err := core.FindLockPath()
 	if err != nil {
 		return err
@@ -41,7 +42,7 @@ func startCoreEnv(e env) error {
 	if err != nil {
 		return err
 	}
-	if err := core.VerifyBinary(bin, lock); err != nil {
+	if err := core.VerifyResolved(resolved, lock); err != nil {
 		return err
 	}
 	if err := core.TestConfig(bin, e.runtimeDir, e.configYAML); err != nil {
