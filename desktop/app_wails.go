@@ -31,7 +31,7 @@ func (a *WailsApp) Startup(ctx context.Context) {
 	if a != nil && a.Saver != nil {
 		a.Saver.setContext(ctx)
 	}
-	api.RestoreCoreOnDesktopLaunch()
+	api.DesktopLaunchHooks()
 }
 
 func (a *WailsApp) Shutdown(_ context.Context) {

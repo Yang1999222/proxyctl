@@ -82,7 +82,7 @@ export function HomePage() {
             <div className="rounded-lg bg-surface-container-low p-4">
               <h3 className="font-medium">01　{needsInit ? "创建本地配置" : "已检测到本地配置"}</h3>
               <p className="mt-2 text-sm leading-6 text-on-surface-variant">
-                {needsInit ? "自动分配本地端口并生成随机凭据。不会导入订阅或启动代理。" : "保留现有配置，升级无需再次初始化。"}
+                {needsInit ? "首次启动通常会自动完成；若尚未创建，可手动触发。自动分配本地端口并生成随机凭据，不会导入订阅或启动代理。" : "保留现有配置，升级无需再次初始化。"}
               </p>
               {needsInit && (
                 <button className="mt-4 rounded-md bg-primary px-4 py-2 text-sm text-on-primary disabled:opacity-50"

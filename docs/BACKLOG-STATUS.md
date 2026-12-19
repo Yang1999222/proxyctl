@@ -23,6 +23,9 @@
 | P6 / P6.1 | 已合并 | Windows EXE 构建、核心身份核验与进程回归测试（#67、#68） |
 | P6.2 | 已实现，待交互验收 | 关闭到托盘、恢复窗口、完整退出、可选登录自启、沿用会话恢复、异常退出提醒 |
 | P6.3 | 开发中 | Windows 当前用户安装向导、快捷方式、首次初始化、可选安装已校验的核心、卸载与数据保留 |
+| P6.3a（Inno 安装包） | ✅ | `desktop/windows/setup.iss` 当前用户安装（`PrivilegesRequired=lowest`）、开始菜单与可选桌面快捷方式、可选 SHA-256 校验核心下载、`scripts/test-installer.ps1` + CI |
+| P6.3b（首次 store） | ✅（本 PR） | Wails 启动时自动 `init`（`DesktopLaunchHooks` / `EnsureStoreOnDesktopLaunch`）；概览仍保留手动「创建配置」兜底；`TestEnsureStoreOnDesktopLaunch` |
+| P6.3c（剩余） | 📋 | 免安装 zip 开始菜单快捷方式 API/UI；安装向导与 UI 文案统一；卸载/数据保留真机手册；PATH 核心回退产品决策（见 Deferred） |
 
 ## 多账号隔离浏览器（P7）
 
