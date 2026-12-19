@@ -85,7 +85,7 @@
 
 | 事项 | 状态 | 范围 |
 |---|---|---|
-| vite 6 → 8 升级 | 📋 待确认，未开始 | `ui/desktop` 将 `vite` 从 6 升级到 8；这是 `@vitejs/plugin-react` 6 的前置条件，Dependabot #14（`@vitejs/plugin-react` 4.7.0 → 6.3.1）在此之前保持搁置 |
+| vite 6 → 8 升级 | ✅ | `ui/desktop`：`vite` ^8、`@vitejs/plugin-react` ^6（`npm ci` / `npm run typecheck` / `vite build`）；Dependabot #14 可关闭或由其 PR 仅作对齐 |
 | 补充 `@types/node` | ✅ | `ui/desktop` 添加 `@types/node`（^20，对齐 CI 的 Node 20）开发依赖，`tsconfig.node.json`（`vite.config.ts`）已能通过类型检查；`npm run typecheck` 同时检查应用与 vite 配置，已接入 CI |
 
 ## API 凭据脱敏（待办）
