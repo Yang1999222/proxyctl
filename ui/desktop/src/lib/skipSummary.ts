@@ -7,6 +7,30 @@ function issueKind(issue: NodeIssue): NonNullable<NodeIssue["kind"]> {
   return "invalid";
 }
 
+export type SkipDetailGroup = {
+  key: "duplicate" | "invalid" | "reason";
+  title: string;
+  items: NodeIssue[];
+};
+
+/** Expand skipped nodes into 重复 / 参数 / 原因 groups for the sources page. */
+export function groupSkipDetails(issues?: NodeIssue[] | null): SkipDetailGroup[] {
+  const duplicates: NodeIssue[] = [];
+  const invalid: NodeIssue[] = [];
+  const reasons: NodeIssue[] = [];
+  for (const issue of issues ?? []) {
+    const kind = issueKind(issue);
+    if (kind === "duplicate") duplicates.push(issue);
+    else if (kind === "invalid") invalid.push(issue);
+    else reasons.push(issue);
+  }
+  const groups: SkipDetailGroup[] = [];
+  if (duplicates.length) groups.push({ key: "duplicate", title: "重复", items: duplicates });
+  if (invalid.length) groups.push({ key: "invalid", title: "参数", items: invalid });
+  if (reasons.length) groups.push({ key: "reason", title: "原因", items: reasons });
+  return groups;
+}
+
 export function summarizeIssues(issues?: NodeIssue[] | null): SkipSummary | null {
   if (!issues?.length) return null;
   const out: SkipSummary = { duplicate: 0, unsupported: 0, invalid: 0 };

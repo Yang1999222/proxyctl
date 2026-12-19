@@ -212,6 +212,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  refreshAllSources: () =>
+    req<{ count: number; refreshed: { id: string; name: string; ok: boolean; error?: string }[] }>(
+      "/api/sources/refresh-all",
+      { method: "POST", body: "{}" },
+    ),
   editSource: (
     id: string,
     body: { name?: string; url?: string; direct?: boolean; insecure_http?: boolean },

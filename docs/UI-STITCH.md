@@ -43,6 +43,7 @@ cd ui/desktop && npm install && npm run dev
 | GET | `/api/status` | 核心与 revision |
 | GET/POST/DELETE | `/api/sources` | 订阅列表、添加、删除 |
 | PUT | `/api/sources/{id}` | 编辑已导入来源（名称；订阅还可改 URL 与抓取方式） |
+| POST | `/api/sources/refresh-all` | 刷新全部订阅；沿用已保存抓取方式，失败不改直连 |
 | GET | `/api/nodes` | 节点列表（已脱敏） |
 | POST | `/api/select` | 选出口 |
 | POST | `/api/apply` `/api/start` `/api/stop` | 编译与核心 |

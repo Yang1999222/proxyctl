@@ -3,7 +3,7 @@ import { PageHeader, StitchLayout } from "../components/StitchLayout";
 import { SecretLinkField } from "../components/SecretLinkField";
 import { StatusBadge, type StatusTone } from "../components/StatusBadge";
 import { api, type Source } from "../api";
-import { formatSkipSummary, summarizeIssues } from "../lib/skipSummary";
+import { formatSkipSummary, groupSkipDetails, summarizeIssues } from "../lib/skipSummary";
 
 function formatFetchVia(v?: string): string {
   if (!v || v === "route") return "经链路";
@@ -71,13 +71,13 @@ export function SourcesPage() {
   const [editDirect, setEditDirect] = useState(false);
   const [editErr, setEditErr] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
+  const [refreshingAll, setRefreshingAll] = useState(false);
 
   const addPanelRef = useRef<HTMLDivElement>(null);
   const addHeadingId = useId();
   const editHeadingId = useId();
 
   async function load() {
-    setErr("");
     try {
       setSources(await api.sources());
     } catch (e) {
@@ -88,6 +88,36 @@ export function SourcesPage() {
   useEffect(() => {
     void load();
   }, []);
+
+  async function refreshSource(id: string) {
+    setUpdating((p) => ({ ...p, [id]: true }));
+    setErr("");
+    try {
+      await api.updateSource(id, {});
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setUpdating((p) => ({ ...p, [id]: false }));
+      await load();
+    }
+  }
+
+  async function refreshAll() {
+    setRefreshingAll(true);
+    setErr("");
+    try {
+      const result = await api.refreshAllSources();
+      const failed = (result.refreshed ?? []).filter((item) => !item.ok);
+      if (failed.length > 0) {
+        setErr(`有 ${failed.length} 个来源刷新失败，已保留上次节点，未改用直连。`);
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRefreshingAll(false);
+      await load();
+    }
+  }
 
   function openAddPanel() {
     setShowAdd(true);
@@ -158,16 +188,27 @@ export function SourcesPage() {
       <StitchLayout
         icon="dns"
         title="来源"
-        subtitle="订阅、本地文件与代理链接。刷新失败时保留上次节点。"
+        subtitle="订阅、本地文件与代理链接。刷新失败时保留上次节点，不会改用直连。订阅地址默认隐藏。"
         actions={
-          <button
-            type="button"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-primary-container px-3 py-1.5 font-label-md text-label-md text-on-primary hover:bg-primary"
-            onClick={openAddPanel}
-          >
-            <span className="material-symbols-outlined text-[16px]">add</span>
-            添加订阅
-          </button>
+          <>
+            <button
+              type="button"
+              disabled={refreshingAll || sources.every((s) => s.kind !== "url")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container disabled:opacity-40"
+              onClick={() => void refreshAll()}
+            >
+              <span className="material-symbols-outlined text-[16px]">refresh</span>
+              {refreshingAll ? "刷新中…" : "全部刷新"}
+            </button>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary-container px-3 py-1.5 font-label-md text-label-md text-on-primary hover:bg-primary"
+              onClick={openAddPanel}
+            >
+              <span className="material-symbols-outlined text-[16px]">add</span>
+              添加订阅
+            </button>
+          </>
         }
       >
         {err && (
@@ -217,14 +258,7 @@ export function SourcesPage() {
                           .then(load)
                           .catch((x) => setErr(String(x)))
                       }
-                      onUpdate={() => {
-                        setUpdating((p) => ({ ...p, [s.id]: true }));
-                        void api
-                          .updateSource(s.id, {})
-                          .then(load)
-                          .catch((e) => setErr(String(e)))
-                          .finally(() => setUpdating((p) => ({ ...p, [s.id]: false })));
-                      }}
+                      onUpdate={() => void refreshSource(s.id)}
                       onEdit={() => openEdit(s)}
                       onRemove={() =>
                         void api.removeSource(s.id).then(load).catch((e) => setErr(String(e)))
@@ -236,6 +270,10 @@ export function SourcesPage() {
             </table>
           </div>
         )}
+
+        <p className="mt-4 rounded-xl border border-outline-variant bg-surface-container-low px-3 py-2 font-body-sm text-body-sm text-on-surface-variant">
+          订阅链接默认隐藏。全部刷新和失败重试沿用各来源已保存的抓取方式；经链路抓取失败时保留上次节点，不会自动改用直连。
+        </p>
 
         <AddFormsPanel
           ref={addPanelRef}
@@ -334,6 +372,9 @@ function SourceTableRows({
             ) : null}
             {s.name}
           </button>
+          {s.kind === "url" ? (
+            <p className="mt-0.5 font-mono-sm text-mono-sm text-on-surface-variant">订阅链接已隐藏</p>
+          ) : null}
         </td>
         <td className="px-3 py-2">{formatKind(s.kind)}</td>
         <td className="px-3 py-2">{s.nodes.length}</td>
@@ -366,7 +407,7 @@ function SourceTableRows({
                   className="rounded-lg border border-outline-variant px-2 py-1 font-label-md text-label-md hover:bg-surface-container disabled:opacity-40"
                   onClick={onUpdate}
                 >
-                  更新
+                  {s.error ? "重试" : "更新"}
                 </button>
               </>
             )}
@@ -389,18 +430,25 @@ function SourceTableRows({
       </tr>
       {open && skipCount > 0 && (
         <tr>
-          <td colSpan={7} className="bg-surface-container-low px-6 py-2">
-            <ul className="flex flex-col gap-1.5">
-              {s.skipped!.map((issue, i) => (
-                <li
-                  key={`${s.id}-${issue.index ?? i}`}
-                  className="font-mono-sm text-mono-sm text-on-surface-variant"
-                >
-                  {issue.name || `#${issue.index ?? i}`}
-                  {issue.type ? ` — ${issue.type}` : ""} — {issue.reason}
-                </li>
+          <td colSpan={7} className="bg-surface-container-low px-6 py-3">
+            <div className="flex flex-col gap-3">
+              {groupSkipDetails(s.skipped).map((group) => (
+                <section key={`${s.id}-${group.key}`}>
+                  <h3 className="mb-1 font-label-md text-label-md text-on-surface">{group.title}</h3>
+                  <ul className="flex flex-col gap-1.5">
+                    {group.items.map((issue, i) => (
+                      <li
+                        key={`${s.id}-${group.key}-${issue.index ?? i}`}
+                        className="font-mono-sm text-mono-sm text-on-surface-variant"
+                      >
+                        {issue.name || `#${issue.index ?? i}`}
+                        {issue.type ? ` — ${issue.type}` : ""} — {issue.reason}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               ))}
-            </ul>
+            </div>
           </td>
         </tr>
       )}

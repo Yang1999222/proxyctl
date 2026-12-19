@@ -22,6 +22,7 @@
 | PUT | `/api/sources/{id}` | 编辑名称；订阅可改 `url` / `direct`。改链接或抓取方式后重新抓取，失败保留原链接与节点 |
 | POST | `/api/sources/{id}/interval` | `{ "interval": 3600 }` |
 | POST | `/api/sources/refresh-due` | 立即刷新所有到期项 |
+| POST | `/api/sources/refresh-all` | 立即刷新全部订阅来源；沿用各来源已保存的抓取方式，失败不改直连 |
 
 ## 验收
 
