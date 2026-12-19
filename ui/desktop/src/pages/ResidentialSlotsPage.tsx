@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { StitchLayout } from "../components/StitchLayout";
+import { StatusBadge, type StatusTone } from "../components/StatusBadge";
 import {
   api,
   type ResidentialSlotPublic,
@@ -8,6 +9,9 @@ import {
 import { loadResidentialSlots, maskUri } from "../lib/residentialSlots";
 
 type SlotDraft = ResidentialSlotPublic & { uri?: string };
+
+const FAIL_CLOSED =
+  "保存或轮换失败。流量保持拒绝，不会回退 DIRECT。";
 
 function toPut(slots: SlotDraft[]): ResidentialSlotPut[] {
   return slots.map((s) => ({
@@ -20,30 +24,47 @@ function toPut(slots: SlotDraft[]): ResidentialSlotPut[] {
   }));
 }
 
+function slotStatus(
+  slot: SlotDraft,
+  active: boolean,
+  failed: boolean,
+): { tone: StatusTone; label: string } {
+  if (failed) return { tone: "fail", label: "Fail-Closed" };
+  if (active) return { tone: "current", label: "当前使用" };
+  if (slot.uri_configured) return { tone: "ok", label: "已配置" };
+  return { tone: "idle", label: "未配置" };
+}
+
 export function ResidentialSlotsPage() {
   const [activeSlot, setActiveSlot] = useState<1 | 2 | 3>(1);
   const [slots, setSlots] = useState<SlotDraft[]>([]);
   const [editUri, setEditUri] = useState<Record<number, string>>({});
   const [err, setErr] = useState("");
+  const [failedIndex, setFailedIndex] = useState<1 | 2 | 3 | null>(null);
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
-  const persist = useCallback(async (nextActive: 1 | 2 | 3, nextSlots: SlotDraft[]) => {
-    setBusy(true);
-    setErr("");
-    try {
-      const out = await api.saveResidentialSlots({
-        active_slot: nextActive,
-        slots: toPut(nextSlots),
-      });
-      setActiveSlot(out.active_slot);
-      setSlots(out.slots);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+  const persist = useCallback(
+    async (nextActive: 1 | 2 | 3, nextSlots: SlotDraft[], failIndex: 1 | 2 | 3 = nextActive) => {
+      setBusy(true);
+      setErr("");
+      try {
+        const out = await api.saveResidentialSlots({
+          active_slot: nextActive,
+          slots: toPut(nextSlots),
+        });
+        setActiveSlot(out.active_slot);
+        setSlots(out.slots);
+        setFailedIndex(null);
+      } catch (e) {
+        setFailedIndex(failIndex);
+        setErr(`${FAIL_CLOSED} ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -91,17 +112,17 @@ export function ResidentialSlotsPage() {
   function patchSlot(index: 1 | 2 | 3, patch: Partial<SlotDraft>) {
     const next = slots.map((sl) => (sl.index === index ? { ...sl, ...patch } : sl));
     setSlots(next);
-    void persist(activeSlot, next);
+    void persist(activeSlot, next, index);
   }
 
   async function saveUri(index: 1 | 2 | 3) {
     const uri = (editUri[index] ?? "").trim();
     const next = slots.map((sl) =>
-      sl.index === index ? { ...sl, uri, endpoint_summary: maskUri(uri) } : sl,
+      sl.index === index ? { ...sl, uri, endpoint_summary: maskUri(uri), uri_configured: !!uri } : sl,
     );
     setSlots(next);
     setEditUri((e) => ({ ...e, [index]: "" }));
-    await persist(activeSlot, next);
+    await persist(activeSlot, next, index);
   }
 
   async function rotate(index: 1 | 2 | 3) {
@@ -111,8 +132,10 @@ export function ResidentialSlotsPage() {
       const out = await api.rotateResidentialSlot(index);
       setSlots(out.slots);
       setActiveSlot(out.active_slot);
+      setFailedIndex(null);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setFailedIndex(index);
+      setErr(`${FAIL_CLOSED} ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy(false);
     }
@@ -122,13 +145,28 @@ export function ResidentialSlotsPage() {
     <div>
       <StitchLayout
         icon="cottage"
-        title="住宅三槽"
-        subtitle="凭证写入 sources.json（0600）；dialer-proxy 编译跟随链路跳板（compiler 集成进行中）。"
+        title="住宅槽"
+        subtitle="三槽住宅出口。页面只显示脱敏 endpoint_summary。打开「高级」后才出现本页。"
       />
 
       {err && (
         <p className="mb-4 rounded-xl border border-danger/40 px-3 py-2 font-body-sm text-danger">{err}</p>
       )}
+
+      <ul className="mb-4 flex flex-wrap gap-2 font-label-sm text-label-sm text-on-surface-variant">
+        <li>
+          <StatusBadge tone="current" label="当前使用" />
+        </li>
+        <li>
+          <StatusBadge tone="ok" label="已配置" />
+        </li>
+        <li>
+          <StatusBadge tone="idle" label="未配置" />
+        </li>
+        <li>
+          <StatusBadge tone="fail" label="Fail-Closed" />
+        </li>
+      </ul>
 
       {!loaded ? (
         <p className="font-body-sm text-on-surface-variant">加载槽位…</p>
@@ -139,6 +177,7 @@ export function ResidentialSlotsPage() {
               key={slot.index}
               slot={slot}
               active={activeSlot === slot.index}
+              failed={failedIndex === slot.index}
               draftUri={editUri[slot.index] ?? ""}
               disabled={busy}
               onDraftUri={(v) => setEditUri((e) => ({ ...e, [slot.index]: v }))}
@@ -157,6 +196,7 @@ export function ResidentialSlotsPage() {
 function SlotCard({
   slot,
   active,
+  failed,
   draftUri,
   disabled,
   onDraftUri,
@@ -167,6 +207,7 @@ function SlotCard({
 }: {
   slot: SlotDraft;
   active: boolean;
+  failed: boolean;
   draftUri: string;
   disabled: boolean;
   onDraftUri: (v: string) => void;
@@ -175,20 +216,23 @@ function SlotCard({
   onPatch: (p: Partial<SlotDraft>) => void;
   onRotate: () => void;
 }) {
+  const status = slotStatus(slot, active, failed);
   return (
     <article
       className={[
         "flex flex-col rounded-xl border p-4",
-        active
-          ? "border-secondary bg-surface-container-low shadow-sm"
-          : "border-outline-variant bg-surface-container-lowest",
+        failed
+          ? "border-danger/40 bg-danger/5"
+          : active
+            ? "border-secondary bg-surface-container-low shadow-sm"
+            : "border-outline-variant bg-surface-container-lowest",
       ].join(" ")}
     >
       <div className="mb-3 flex items-start justify-between gap-2">
         <div>
           <p className="font-body-md text-body-md font-medium">{slot.label}</p>
           <p className="mt-1 font-mono-sm text-mono-sm text-on-surface-variant">
-            {slot.endpoint_summary}
+            {slot.endpoint_summary || "未配置"}
           </p>
           {slot.rotated_session_id && (
             <p className="mt-1 font-label-sm text-label-sm text-outline">
@@ -196,21 +240,23 @@ function SlotCard({
             </p>
           )}
         </div>
-        {active ? (
-          <span className="shrink-0 rounded-full bg-secondary-container px-2 py-0.5 font-label-sm text-label-sm text-secondary">
-            活跃
-          </span>
-        ) : (
-          <button
-            type="button"
-            disabled={disabled}
-            className="shrink-0 rounded-lg border border-outline-variant px-2.5 py-1 font-label-md text-label-md hover:bg-surface-container-high disabled:opacity-50"
-            onClick={onActivate}
-          >
-            激活
-          </button>
-        )}
+        <StatusBadge tone={status.tone} label={status.label} />
       </div>
+
+      {!active && (
+        <button
+          type="button"
+          disabled={disabled}
+          className="mb-3 self-start rounded-lg border border-outline-variant px-2.5 py-1 font-label-md text-label-md hover:bg-surface-container-high disabled:opacity-50"
+          onClick={onActivate}
+        >
+          激活
+        </button>
+      )}
+
+      {failed && (
+        <p className="mb-3 font-body-sm text-body-sm text-danger">{FAIL_CLOSED}</p>
+      )}
 
       {slot.is_dynamic ? (
         <div className="mt-auto space-y-2 border-t border-outline-variant/60 pt-3">

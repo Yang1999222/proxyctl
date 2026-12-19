@@ -1,6 +1,7 @@
 ﻿import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { StitchLayout } from "../components/StitchLayout";
+import { StatusBadge, type StatusTone } from "../components/StatusBadge";
 import {
   ConfirmDialog,
   ProfileAuditDrawer,
@@ -37,6 +38,16 @@ function isExitGateResult(v: unknown): v is ExitGateResult {
   );
 }
 
+function preflightBadge(
+  gate: ExitGateResult | undefined,
+  broken: boolean,
+): { tone: StatusTone; label: string } {
+  if (broken) return { tone: "fail", label: "熔断" };
+  if (!gate) return { tone: "idle", label: "未预检" };
+  if (gate.allowed) return { tone: "ok", label: "通过" };
+  return { tone: "fail", label: "拦截" };
+}
+
 export function ProfilesPage() {
   const [profiles, setProfiles] = useState<BrowserProfileView[]>([]);
   const [browsers, setBrowsers] = useState<BrowserBinaryInfo[]>([]);
@@ -62,6 +73,8 @@ export function ProfilesPage() {
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [auditProfile, setAuditProfile] = useState<BrowserProfileView | null>(null);
+  const [preflightAllBusy, setPreflightAllBusy] = useState(false);
+  const [selectedId, setSelectedId] = useState("");
 
   const fetchAll = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) {
@@ -334,6 +347,38 @@ export function ProfilesPage() {
     }
   }
 
+  async function handlePreflightAll() {
+    setPreflightAllBusy(true);
+    setErr("");
+    setNotice("");
+    let ok = 0;
+    let fail = 0;
+    try {
+      for (const profile of profiles) {
+        setCardBusy(profile.id, "preflight");
+        try {
+          const res = await api.preflightProfile(profile.id);
+          if (res.gate) {
+            setLocalGates((prev) => ({ ...prev, [profile.id]: res.gate }));
+            if (res.gate.allowed) ok += 1;
+            else fail += 1;
+          }
+        } catch (ex) {
+          fail += 1;
+          if (ex instanceof ApiError && isExitGateResult(ex.data.gate)) {
+            setLocalGates((prev) => ({ ...prev, [profile.id]: ex.data.gate as ExitGateResult }));
+          }
+        } finally {
+          setCardBusy(profile.id, "");
+        }
+      }
+      setNotice(`全部预检完成：通过 ${ok}，拦截 ${fail}`);
+      await fetchAll({ silent: true });
+    } finally {
+      setPreflightAllBusy(false);
+    }
+  }
+
   async function handleLaunch(profile: BrowserProfileView) {
     setErr("");
     setNotice("");
@@ -459,7 +504,7 @@ export function ProfilesPage() {
     <div>
       <StitchLayout
         icon="workspaces"
-        title="隔离浏览器环境"
+        title="环境"
         subtitle="每个环境绑定独立链路与 127.0.0.1 认证端口，配独立用户数据目录、WebRTC/DNS 防泄露与 Fail-Closed 出口门禁。"
         actions={
           <>
@@ -478,6 +523,14 @@ export function ProfilesPage() {
                 refresh
               </span>
               <span>刷新</span>
+            </button>
+            <button
+              type="button"
+              disabled={preflightAllBusy || profiles.length === 0}
+              onClick={() => void handlePreflightAll()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-label-md text-label-md text-on-surface transition-colors hover:bg-surface-container disabled:opacity-50"
+            >
+              {preflightAllBusy ? "预检中…" : "全部预检"}
             </button>
             <button
               type="button"
@@ -580,7 +633,7 @@ export function ProfilesPage() {
           )}
         </section>
 
-        {/* Profile Cards */}
+        {/* Profile table + cards */}
         {!loaded ? (
           <p className="py-6 font-body-sm text-body-sm text-on-surface-variant">加载环境列表…</p>
         ) : profiles.length === 0 ? (
@@ -613,10 +666,63 @@ export function ProfilesPage() {
             </div>
           </section>
         ) : (
+          <>
+          <div className="mb-4 overflow-x-auto rounded-xl border border-outline-variant">
+            <table className="w-full min-w-[40rem] text-left font-body-sm text-body-sm">
+              <thead className="border-b border-outline-variant bg-surface-container-low font-label-md text-label-md text-on-surface-variant">
+                <tr>
+                  <th className="px-3 py-2">环境</th>
+                  <th className="px-3 py-2">绑定链路</th>
+                  <th className="px-3 py-2">预检</th>
+                  <th className="px-3 py-2">运行</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-outline-variant">
+                {profiles.map((profile) => {
+                  const gate = localGates[profile.id] ?? profile.last_gate;
+                  const running = !!profile.runtime?.running;
+                  const broken = !!profile.circuit_break?.active;
+                  return (
+                    <tr
+                      key={profile.id}
+                      className={[
+                        "cursor-pointer hover:bg-surface-container-low/80",
+                        selectedId === profile.id ? "bg-surface-container-low" : "",
+                      ].join(" ")}
+                      onClick={() => {
+                        setSelectedId(profile.id);
+                        document.getElementById(`profile-card-${profile.id}`)?.scrollIntoView({
+                          behavior: "smooth",
+                          block: "nearest",
+                        });
+                      }}
+                    >
+                      <td className="px-3 py-2 font-medium">{profile.name}</td>
+                      <td className="px-3 py-2">{profile.chain_name || profile.chain_id || "—"}</td>
+                      <td className="px-3 py-2">
+                        <StatusBadge {...preflightBadge(gate, broken)} />
+                      </td>
+                      <td className="px-3 py-2">
+                        <StatusBadge
+                          tone={broken ? "fail" : running ? "ok" : "idle"}
+                          label={broken ? "熔断" : running ? "运行中" : "已停止"}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {selectedId ? (
+            <p className="mb-3 font-body-sm text-body-sm text-on-surface-variant">
+              出口变化会熔断；重置会清空浏览器数据；删除会移除环境。详情见下方卡片。
+            </p>
+          ) : null}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {profiles.map((profile) => (
+              <div key={profile.id} id={`profile-card-${profile.id}`}>
               <ProfileCard
-                key={profile.id}
                 profile={profile}
                 gate={localGates[profile.id] ?? profile.last_gate}
                 busyAction={busyById[profile.id] ?? ""}
@@ -633,8 +739,10 @@ export function ProfilesPage() {
                   setConfirmAction({ kind: "confirmAnchor", profile })
                 }
               />
+              </div>
             ))}
           </div>
+          </>
         )}
       </StitchLayout>
 

@@ -38,11 +38,17 @@ export async function fetchLatencyLabelsForNodeIds(
   nodeIds: string[],
   batch: (ids: string[], concurrency?: number) => Promise<{ results: NodeDelayResult[] }>,
   concurrency = DEFAULT_DELAY_BATCH_CONCURRENCY,
+  onProgress?: (done: number, total: number) => void,
 ): Promise<Record<string, string>> {
   const merged: Record<string, string> = {};
+  const total = nodeIds.length;
+  let done = 0;
+  onProgress?.(0, total);
   for (const chunk of chunkNodeIds(nodeIds)) {
     const r = await batch(chunk, concurrency);
     Object.assign(merged, latencyLabelsFromDelayResults(r.results));
+    done += chunk.length;
+    onProgress?.(Math.min(done, total), total);
   }
   return merged;
 }

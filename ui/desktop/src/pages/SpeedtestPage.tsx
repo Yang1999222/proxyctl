@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { StitchLayout } from "../components/StitchLayout";
+import { ProgressBar, StatusBadge, delayTone } from "../components/StatusBadge";
 import { api } from "../api";
 import { formatDelayLabel } from "../lib/format";
 import { useAdvanced } from "../lib/advanced";
@@ -12,8 +13,10 @@ type ResultRow = {
   name: string;
   source_name: string;
   direct_delay_ms?: number;
+  direct_ok?: boolean;
   res_ok: "—" | "OK" | "Fail";
   speed_mb_s: string;
+  error?: string;
 };
 
 export function SpeedtestPage() {
@@ -27,6 +30,7 @@ export function SpeedtestPage() {
   const [topBandwidthN, setTopBandwidthN] = useState(3);
   const [sources, setSources] = useState<{ id: string; name: string }[]>([]);
   const [activeSource, setActiveSource] = useState("");
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [resSlots, setResSlots] = useState<Awaited<ReturnType<typeof api.residentialSlots>> | null>(
     null,
   );
@@ -76,6 +80,7 @@ export function SpeedtestPage() {
     setErr("");
     setBenchMeta("");
     setRows([]);
+    setProgress({ done: 0, total: 1 });
     try {
       const bench = await api.benchmarkRelays({
         scope,
@@ -90,10 +95,13 @@ export function SpeedtestPage() {
         name: r.name,
         source_name: r.source_name ?? "",
         direct_delay_ms: r.direct_delay_ms,
+        direct_ok: r.direct_ok,
         res_ok: r.res_ok ? "OK" : "—",
         speed_mb_s: r.speed_mb_s != null ? String(r.speed_mb_s) : "—",
+        error: r.error,
       }));
       setRows(mapped);
+      setProgress({ done: 1, total: 1 });
       const parts: string[] = [];
       if (bench.top_bandwidth_n) {
         parts.push(`Top 带宽 N=${bench.top_bandwidth_n}`);
@@ -115,6 +123,7 @@ export function SpeedtestPage() {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   }
 
@@ -122,11 +131,11 @@ export function SpeedtestPage() {
     <div>
       <StitchLayout
         icon="speed"
-        title="测速选跳板"
-        subtitle="POST /api/benchmark/relays：TCP 排行 + 住宅探活；可选 Top-N 跳板带宽（需 core + 已选出口，会临时改路由）。"
+        title="测速"
+        subtitle="先看延迟，再按需采样带宽。设为跳板会临时改当前路由。"
       />
 
-      <div className="mb-6 flex flex-wrap items-center gap-2">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
         {(
           [
             ["all", "全部订阅"],
@@ -167,9 +176,15 @@ export function SpeedtestPage() {
         </label>
       )}
 
+      {topBandwidthN > 0 && (
+        <p className="mb-4 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 font-body-sm text-body-sm text-amber-700 dark:text-amber-300">
+          带宽采样会临时改路由并多次热重载。测完后请确认当前链路仍是你要的出口。
+        </p>
+      )}
+
       <div className="mb-6 flex flex-wrap items-end gap-4">
         <label className="font-label-md text-label-md text-on-surface-variant">
-          Top 带宽 N（0=仅当前出口）
+          Top 带宽 N（0=仅延迟）
           <select
             className="mt-1 block rounded-lg border border-outline-variant bg-surface px-2 py-1.5 font-body-sm"
             value={topBandwidthN}
@@ -208,9 +223,14 @@ export function SpeedtestPage() {
         </button>
       </div>
 
+      {progress ? <ProgressBar value={progress.done} max={progress.total} label="测速进度" /> : null}
+
       {err && (
         <p className="mb-4 rounded-xl border border-outline-variant bg-surface-container px-3 py-2 font-body-sm text-body-sm">
-          {err}
+          {err}{" "}
+          <Link className="text-secondary underline" to="/nodes">
+            前往节点
+          </Link>
         </p>
       )}
       {benchMeta && !err && (
@@ -222,7 +242,8 @@ export function SpeedtestPage() {
           <thead className="border-b border-outline-variant bg-surface-container-low font-label-md text-label-md text-on-surface-variant">
             <tr>
               <th className="px-3 py-2">节点</th>
-              <th className="px-3 py-2">直连 delay</th>
+              <th className="px-3 py-2">状态</th>
+              <th className="px-3 py-2">延迟</th>
               {advanced && <th className="px-3 py-2">住宅</th>}
               <th className="px-3 py-2">带宽 MB/s</th>
               <th className="px-3 py-2">操作</th>
@@ -231,44 +252,58 @@ export function SpeedtestPage() {
           <tbody className="divide-y divide-outline-variant/60">
             {rows.length === 0 && !busy && (
               <tr>
-                <td colSpan={advanced ? 5 : 4} className="px-3 py-8 text-center text-outline">
+                <td colSpan={advanced ? 6 : 5} className="px-3 py-8 text-center text-outline">
                   点击「开始测速」加载排行
                 </td>
               </tr>
             )}
-            {rows.map((r) => (
-              <tr key={r.node_id} className="hover:bg-surface-container-low/80">
-                <td className="px-3 py-2">
-                  <p className="font-medium">{r.name}</p>
-                  <p className="font-mono-sm text-mono-sm text-outline">{r.source_name}</p>
-                </td>
-                <td className="px-3 py-2 font-mono-md">
-                  {formatDelayLabel({ delay_ms: r.direct_delay_ms })}
-                </td>
-                {advanced && <td className="px-3 py-2">{r.res_ok}</td>}
-                <td className="px-3 py-2 text-outline">{r.speed_mb_s}</td>
-                <td className="px-3 py-2">
-                  <button
-                    type="button"
-                    className="rounded-lg border border-outline-variant px-2 py-0.5 font-label-md text-label-md hover:bg-surface-container-high"
-                    title="POST /api/benchmark/switch-relay：跳板=本行节点，出口=当前 selected"
-                    onClick={() => void setRelay(r.node_id, r.source_name)}
-                  >
-                    设为跳板
-                  </button>
+            {busy && rows.length === 0 && (
+              <tr>
+                <td colSpan={advanced ? 6 : 5} className="px-3 py-8 text-center">
+                  <StatusBadge tone="busy" label="测试中" />
                 </td>
               </tr>
-            ))}
+            )}
+            {rows.map((r) => {
+              const delayLabel = formatDelayLabel({ delay_ms: r.direct_delay_ms });
+              const st =
+                r.direct_ok === false || r.error
+                  ? { tone: "fail" as const, label: "超时" }
+                  : delayTone(r.direct_delay_ms ? delayLabel : undefined, false);
+              return (
+                <tr key={r.node_id} className="hover:bg-surface-container-low/80">
+                  <td className="px-3 py-2">
+                    <p className="font-medium">{r.name}</p>
+                    <p className="font-mono-sm text-mono-sm text-outline">{r.source_name}</p>
+                  </td>
+                  <td className="px-3 py-2">
+                    <StatusBadge tone={st.tone} label={st.label} />
+                  </td>
+                  <td className="px-3 py-2 font-mono-md">{delayLabel}</td>
+                  {advanced && <td className="px-3 py-2">{r.res_ok}</td>}
+                  <td className="px-3 py-2 text-outline">{r.speed_mb_s}</td>
+                  <td className="px-3 py-2">
+                    <button
+                      type="button"
+                      className="rounded-lg border border-outline-variant px-2 py-0.5 font-label-md text-label-md hover:bg-surface-container-high"
+                      onClick={() => void setRelay(r.node_id, r.source_name)}
+                    >
+                      设为跳板
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
 
       <p className="mt-4 font-body-sm text-body-sm text-on-surface-variant">
-        完整带宽与住宅双检见{" "}
+        按节点逐条测延迟见{" "}
         <Link className="text-secondary underline" to="/nodes">
           节点页
-        </Link>{" "}
-        TCP 排行。
+        </Link>
+        。
       </p>
     </div>
   );
