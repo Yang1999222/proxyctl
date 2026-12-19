@@ -162,3 +162,55 @@ func TestSupervisorStopAllCancelsPendingWake(t *testing.T) {
 		t.Fatalf("cancelled wake must not probe/trip: probes=%d trips=%d", prober.count(), len(enf.trips))
 	}
 }
+
+type blockingProber struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (p *blockingProber) Probe(context.Context, store.BrowserProfile) Observation {
+	p.once.Do(func() { close(p.started) })
+	<-p.release
+	return Observation{OK: false, Unknown: true}
+}
+
+func TestSupervisorStopAllWaitsForRunningWakeFlush(t *testing.T) {
+	prober := &blockingProber{started: make(chan struct{}), release: make(chan struct{})}
+	enf := &recordingEnforcer{}
+	sup := NewSupervisor(prober, enf)
+	sup.WakeDebounce = time.Millisecond
+	p := store.BrowserProfile{
+		ID:         "prof_0123456789ab",
+		Port:       19001,
+		Auth:       store.Auth{Username: "u", Password: "p"},
+		ExitPolicy: store.ExitPolicy{Enabled: true, AnchorMode: store.AnchorModeAny},
+	}
+	sup.OnPowerWake(context.Background(), []store.BrowserProfile{p})
+	select {
+	case <-prober.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("wake flush never probed")
+	}
+
+	if sup.StopAll(50 * time.Millisecond) {
+		t.Fatal("StopAll must not report success while a wake flush is still running")
+	}
+
+	stopped := make(chan bool, 1)
+	go func() { stopped <- sup.StopAll(5 * time.Second) }()
+	select {
+	case <-stopped:
+		t.Fatal("StopAll returned before the running wake flush finished")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(prober.release)
+	if !<-stopped {
+		t.Fatal("StopAll timed out after wake flush finished")
+	}
+	enf.mu.Lock()
+	defer enf.mu.Unlock()
+	if len(enf.trips) != 1 {
+		t.Fatalf("wake flush must finish persisting its break before StopAll returns, trips=%d", len(enf.trips))
+	}
+}

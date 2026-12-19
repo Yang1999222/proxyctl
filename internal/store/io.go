@@ -40,7 +40,7 @@ func NewAuth() Auth {
 
 // Load reads sources.json. A missing file is an error; call init first.
 func Load(path string) (Store, error) {
-	f, err := os.Open(path)
+	f, err := openRetry(path)
 	if err != nil {
 		return Store{}, err
 	}
@@ -194,7 +194,7 @@ func atomicWrite(path string, data []byte, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := renameRetry(tmpName, path); err != nil {
 		return err
 	}
 	// Best-effort directory fsync for durability after rename.

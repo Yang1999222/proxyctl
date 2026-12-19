@@ -106,7 +106,7 @@ func EnsureExitIPSalt(stateRoot string) ([]byte, error) {
 		return nil, err
 	}
 	path := exitIPSaltPath(stateRoot)
-	b, err := os.ReadFile(path)
+	b, err := readFileRetry(path)
 	if err == nil {
 		if len(b) < 16 {
 			return nil, errors.New("exit-ip.salt 过短或已损坏")
@@ -155,7 +155,7 @@ func quarantineCorrupt(path string) {
 }
 
 func loadExitHistoryFile(path string) (exitHistoryFile, error) {
-	b, err := os.ReadFile(path)
+	b, err := readFileRetry(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return exitHistoryFile{}, nil
@@ -266,7 +266,7 @@ func SnapshotPreResetExits(stateRoot, profileID string, now time.Time) error {
 
 func loadPreResetExits(stateRoot, profileID string) (preResetExitsFile, error) {
 	path := preResetExitsPath(stateRoot, profileID)
-	b, err := os.ReadFile(path)
+	b, err := readFileRetry(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return preResetExitsFile{}, nil
