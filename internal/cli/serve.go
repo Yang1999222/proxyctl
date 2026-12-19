@@ -27,6 +27,7 @@ func cmdServe(args []string) error {
 	}
 	srv.EnableServeAuth(token)
 	srv.StartSubscriptionRefresh(context.Background())
+	srv.StartExitSupervisor(context.Background())
 	if !*apiOnly {
 		srv.MountUI()
 	}

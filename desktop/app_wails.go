@@ -8,9 +8,11 @@ import (
 	"github.com/Yang1999222/proxyctl/internal/api"
 )
 
-// WailsApp handles desktop lifecycle hooks.
+// WailsApp handles desktop lifecycle hooks. It must not be passed to options.App.Bind;
+// bind Saver instead.
 type WailsApp struct {
 	srv          *api.Server
+	Saver        *FileSaver
 	shutdownSrv  func()
 	snapshotCore func()
 	stopCore     func()
@@ -19,12 +21,16 @@ type WailsApp struct {
 func NewWailsApp(srv *api.Server) *WailsApp {
 	return &WailsApp{
 		srv:          srv,
+		Saver:        NewFileSaver(),
 		snapshotCore: api.SnapshotDesktopCoreBeforeQuit,
 		stopCore:     api.StopCoreBestEffort,
 	}
 }
 
-func (a *WailsApp) Startup(_ context.Context) {
+func (a *WailsApp) Startup(ctx context.Context) {
+	if a != nil && a.Saver != nil {
+		a.Saver.setContext(ctx)
+	}
 	api.RestoreCoreOnDesktopLaunch()
 }
 

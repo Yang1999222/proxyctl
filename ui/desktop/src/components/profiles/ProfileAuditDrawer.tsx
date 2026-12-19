@@ -7,6 +7,7 @@ import {
   type NegativeProbeStatus,
   type ProfileAuditReportResponse,
 } from "../../api";
+import { saveMarkdownFile } from "../../lib/saveFile";
 import { formatBrowserKind, formatShortTime } from "./types";
 
 const NEGATIVE_PROBE_LABELS: Record<string, string> = {
@@ -61,12 +62,14 @@ export function ProfileAuditDrawer({
   const [busy, setBusy] = useState<"probes" | "report" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [savedPath, setSavedPath] = useState<string | null>(null);
 
   useEffect(() => {
     setProbes(null);
     setReport(null);
     setError(null);
     setCopied(false);
+    setSavedPath(null);
   }, [profileId]);
 
   async function runProbes() {
@@ -89,6 +92,7 @@ export function ProfileAuditDrawer({
     setBusy("report");
     setError(null);
     setCopied(false);
+    setSavedPath(null);
     try {
       setReport(await api.profileAuditReport(profileId));
     } catch (e) {
@@ -109,17 +113,16 @@ export function ProfileAuditDrawer({
     }
   }
 
-  function downloadReport() {
+  async function downloadReport() {
     if (!report) return;
-    const blob = new Blob([report.markdown], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = report.filename || "proxyctl-audit.md";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    setError(null);
+    setSavedPath(null);
+    try {
+      const res = await saveMarkdownFile(report.filename, report.markdown);
+      if (res.kind === "saved") setSavedPath(res.path);
+    } catch (e) {
+      setError(`保存报告失败：${errorText(e)}`);
+    }
   }
 
   if (!open || !profile) return null;
@@ -310,19 +313,22 @@ export function ProfileAuditDrawer({
                       </span>
                       <span>{copied ? "已复制" : "复制"}</span>
                     </button>
-                    <button type="button" onClick={downloadReport} className={actionButtonClass}>
+                    <button type="button" onClick={() => void downloadReport()} className={actionButtonClass}>
                       <span className="material-symbols-outlined text-[15px]">download</span>
                       <span>下载 .md</span>
                     </button>
                   </div>
                 </div>
+                {savedPath && (
+                  <p className="break-all font-label-sm text-label-sm text-secondary">已保存到 {savedPath}</p>
+                )}
                 <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border border-outline-variant bg-surface-container-low px-2.5 py-2 font-mono-sm text-mono-sm text-on-surface">
                   {report.markdown}
                 </pre>
               </div>
             ) : (
               <p className="font-label-sm text-label-sm text-outline">
-                报告包含最近一次负向探测结果；生成报告本身不会触发探测
+                报告包含最近一次负向探测结果与本次浏览器运行的时区/语言自检；生成报告本身不会触发探测
               </p>
             )}
           </section>

@@ -28,6 +28,7 @@ func main() {
 		OnStartup:   app.Startup,
 		OnShutdown:  app.Shutdown,
 		AssetServer: desk.AssetServerOptionsFor(srv, ui),
+		Bind:        []interface{}{app.Saver},
 	}
 	configureDesktop(opts)
 	err = wails.Run(opts)

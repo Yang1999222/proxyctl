@@ -12,7 +12,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -23,17 +22,26 @@ import (
 
 const maxProbeBodyBytes = 64 << 10 // 64 KiB
 
+// Gate reason codes (prefix of GateResult.Reason) for supported-area enforcement.
+const (
+	ReasonUnsupportedRegion    = "unsupported_region"
+	ReasonSupportedAreaUnknown = "probe_unknown"
+)
+
 // ProbeEndpoint defines an egress IP/country probe endpoint.
 type ProbeEndpoint struct {
 	URL  string
 	Kind string // "country_is" | "ipinfo" | "ifconfig_co" | "generic"
 }
 
-// DefaultProbeEndpoints is the ordered fallback list of HTTPS egress probe endpoints.
+// DefaultProbeEndpoints are the built-in HTTPS egress probe endpoints (P8-DESIGN §1.1).
+// Every non-ipinfo endpoint is queried and all must agree on egress IP and country;
+// the first one is the primary. The ipinfo endpoint is queried only for region/city anchors
+// and for supported-area profiles whose exit country has excluded regions (UA).
 var DefaultProbeEndpoints = []ProbeEndpoint{
-	{URL: "https://api.country.is/", Kind: "country_is"},
-	{URL: "https://ipinfo.io/json", Kind: "ipinfo"},
-	{URL: "https://ifconfig.co/json", Kind: "ifconfig_co"},
+	{URL: "https://www.cloudflare.com/cdn-cgi/trace", Kind: KindCloudflareTrace},
+	{URL: "https://api.country.is/", Kind: KindCountryIs},
+	{URL: "https://ipinfo.io/json", Kind: KindIPInfo},
 }
 
 // ProbeResult captures the outcome of probing egress identity through a proxy.
@@ -41,17 +49,25 @@ type ProbeResult struct {
 	OK        bool      `json:"ok"`
 	EgressIP  string    `json:"egress_ip,omitempty"`
 	Country   string    `json:"country,omitempty"`
+	Region    string    `json:"region,omitempty"`
+	City      string    `json:"city,omitempty"`
 	LatencyMS int       `json:"latency_ms,omitempty"`
 	Endpoint  string    `json:"endpoint,omitempty"`
 	Error     string    `json:"error,omitempty"`
 	CheckedAt time.Time `json:"checked_at"`
+
+	// SecondaryIPs holds the other-family egress address of a dual-stack exit (§1.2).
+	SecondaryIPs []string `json:"-"`
 }
 
 // GateResult is the fail-closed evaluation verdict for a profile launch or preflight.
 type GateResult struct {
-	Allowed   bool        `json:"allowed"`
-	Reason    string      `json:"reason,omitempty"`
-	Enforced  bool        `json:"enforced"`
+	Allowed  bool   `json:"allowed"`
+	Reason   string `json:"reason,omitempty"`
+	Enforced bool   `json:"enforced"`
+	// Unknown marks a denial caused by an unconfirmable exit (probe failure or a
+	// missing field the policy requires); the Supervisor counts it as unknown, not drift.
+	Unknown   bool        `json:"unknown,omitempty"`
 	Probe     ProbeResult `json:"probe"`
 	CheckedAt time.Time   `json:"checked_at"`
 }
@@ -61,6 +77,11 @@ type ProbeOptions struct {
 	Endpoints        []ProbeEndpoint
 	Timeout          time.Duration
 	AllowHTTPForTest bool
+	// AnchorMode selects the endpoint set; region/city always query ipinfo.
+	AnchorMode string
+	// RequireSupportedArea also queries ipinfo when the exit country has excluded
+	// regions (UA), whatever the anchor mode.
+	RequireSupportedArea bool
 }
 
 // ValidateProxyURL verifies that raw is an authenticated loopback proxy URL using
@@ -162,51 +183,78 @@ func ProbeProxy(ctx context.Context, proxyURL string, opts ProbeOptions) ProbeRe
 		},
 	}
 
-	var lastErr string
-	for i, ep := range endpoints {
-		if overallCtx.Err() != nil {
-			if lastErr == "" {
-				lastErr = overallCtx.Err().Error()
-			}
-			break
-		}
-
-		epURL, parseErr := url.Parse(strings.TrimSpace(ep.URL))
-		if parseErr != nil || epURL.Host == "" {
-			lastErr = fmt.Sprintf("invalid probe endpoint %q", ep.URL)
-			continue
-		}
-		if !isAllowedEndpointScheme(epURL.Scheme, opts.AllowHTTPForTest) {
-			lastErr = fmt.Sprintf("probe endpoint %q requires https scheme", ep.URL)
-			continue
-		}
-
-		attemptCtx := overallCtx
-		var attemptCancel context.CancelFunc
-		if len(endpoints) > 1 && i < len(endpoints)-1 {
-			perAttempt := timeout / 2
-			if perAttempt <= 0 {
-				perAttempt = timeout
-			}
-			attemptCtx, attemptCancel = context.WithTimeout(overallCtx, perAttempt)
-		}
-
-		res, probeErr := probeOnce(attemptCtx, client, epURL, ep, u)
-		if attemptCancel != nil {
-			attemptCancel()
-		}
-		if probeErr == nil {
-			return res
-		}
-		lastErr = probeErr.Error()
+	identity, geo := splitProbeEndpoints(endpoints)
+	needGeo := anchorNeedsGeo(opts.AnchorMode)
+	if len(identity) == 0 {
+		return failedProbe("no egress identity probe endpoint configured")
+	}
+	if needGeo && geo == nil {
+		return failedProbe(fmt.Sprintf("anchor mode %q requires an ipinfo probe endpoint", opts.AnchorMode))
 	}
 
-	if lastErr == "" {
-		lastErr = "all probe endpoints failed"
+	// Multi-source consensus: any failure or disagreement is unknown, never a fallback.
+	var primary ProbeResult
+	var consensus *egressConsensus
+	for i, ep := range identity {
+		res, err := probeEndpoint(overallCtx, client, ep, opts.AllowHTTPForTest, u)
+		if err != nil {
+			return failedProbe(err.Error())
+		}
+		if i == 0 {
+			primary = res
+			if consensus, err = newEgressConsensus(res); err != nil {
+				return failedProbe(err.Error())
+			}
+			continue
+		}
+		if err := consensus.add(res); err != nil {
+			return failedProbe(err.Error())
+		}
 	}
+
+	needSubdivision := opts.RequireSupportedArea && countryHasUnsupportedSubdivisions(primary.Country)
+	if needSubdivision && geo == nil {
+		return failedProbe("supported-area check requires an ipinfo probe endpoint for this country")
+	}
+	if needGeo || needSubdivision {
+		res, err := probeEndpoint(overallCtx, client, *geo, opts.AllowHTTPForTest, u)
+		if err != nil {
+			return failedProbe(err.Error())
+		}
+		if err := consensus.add(res); err != nil {
+			return failedProbe(err.Error())
+		}
+		if err := requireGeoFields(opts.AnchorMode, res); err != nil {
+			return failedProbe(err.Error())
+		}
+		if needSubdivision && res.Region == "" {
+			return failedProbe("geo probe returned no region")
+		}
+		primary.Region = res.Region
+		primary.City = res.City
+	}
+	primary.SecondaryIPs = consensus.secondaryIPs()
+	return primary
+}
+
+func probeEndpoint(ctx context.Context, client *http.Client, ep ProbeEndpoint, allowHTTP bool, proxyU *url.URL) (ProbeResult, error) {
+	if ctx.Err() != nil {
+		return ProbeResult{}, ctx.Err()
+	}
+	epURL, parseErr := url.Parse(strings.TrimSpace(ep.URL))
+	if parseErr != nil || epURL.Host == "" {
+		return ProbeResult{}, fmt.Errorf("invalid probe endpoint %q", ep.URL)
+	}
+	if !isAllowedEndpointScheme(epURL.Scheme, allowHTTP) {
+		return ProbeResult{}, fmt.Errorf("probe endpoint %q requires https scheme", ep.URL)
+	}
+	return probeOnce(ctx, client, epURL, ep, proxyU)
+}
+
+func failedProbe(msg string) ProbeResult {
 	return ProbeResult{
 		OK:        false,
-		Error:     lastErr,
+		Error:     msg,
 		CheckedAt: time.Now().UTC(),
 	}
 }
@@ -220,6 +268,8 @@ func ProbeProfileExit(ctx context.Context, p store.BrowserProfile, opts ProbeOpt
 		}
 		opts.Timeout = time.Duration(sec) * time.Second
 	}
+	opts.AnchorMode = p.ExitPolicy.AnchorMode
+	opts.RequireSupportedArea = store.RequireSupportedAreaEnabled(p.ExitPolicy)
 	return ProbeProxy(ctx, p.HTTPProxyURL(), opts)
 }
 
@@ -244,6 +294,7 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 			Allowed:   false,
 			Reason:    reason,
 			Enforced:  true,
+			Unknown:   true,
 			Probe:     probe,
 			CheckedAt: now,
 		}
@@ -256,18 +307,76 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 			Allowed:   false,
 			Reason:    "exit probe returned empty or invalid egress IP",
 			Enforced:  true,
+			Unknown:   true,
 			Probe:     probe,
 			CheckedAt: now,
 		}
 	}
 
-	if addr, err := netip.ParseAddr(parsedIP.String()); err == nil && CNAddrVeto(addr) {
+	egressAddrs, ok := reportedEgressAddrs(probe)
+	if !ok {
 		return GateResult{
 			Allowed:   false,
-			Reason:    "mainland_cn: egress IP matches offline CN CIDR veto",
+			Reason:    "exit probe returned an invalid secondary egress IP",
 			Enforced:  true,
+			Unknown:   true,
 			Probe:     probe,
 			CheckedAt: now,
+		}
+	}
+	for _, addr := range egressAddrs {
+		if CNAddrVeto(addr) {
+			return GateResult{
+				Allowed:   false,
+				Reason:    "mainland_cn: egress IP matches offline CN CIDR veto",
+				Enforced:  true,
+				Probe:     probe,
+				CheckedAt: now,
+			}
+		}
+	}
+
+	if store.RequireSupportedAreaEnabled(policy) {
+		cc := normalizeCC(probe.Country)
+		if cc == "" {
+			return GateResult{
+				Allowed:   false,
+				Reason:    ReasonSupportedAreaUnknown + ": exit country unknown; supported-area check requires a valid 2-letter country code",
+				Enforced:  true,
+				Unknown:   true,
+				Probe:     probe,
+				CheckedAt: now,
+			}
+		}
+		if !IsSupportedRegion(cc) {
+			return GateResult{
+				Allowed:   false,
+				Reason:    fmt.Sprintf("%s: egress country %s is not in the supported-area table", ReasonUnsupportedRegion, cc),
+				Enforced:  true,
+				Probe:     probe,
+				CheckedAt: now,
+			}
+		}
+		if countryHasUnsupportedSubdivisions(cc) {
+			if strings.TrimSpace(probe.Region) == "" {
+				return GateResult{
+					Allowed:   false,
+					Reason:    fmt.Sprintf("%s: exit region unknown; supported-area check requires the region for %s", ReasonSupportedAreaUnknown, cc),
+					Enforced:  true,
+					Unknown:   true,
+					Probe:     probe,
+					CheckedAt: now,
+				}
+			}
+			if IsUnsupportedSubdivision(cc, probe.Region) {
+				return GateResult{
+					Allowed:   false,
+					Reason:    ReasonUnsupportedRegion + ": egress region is excluded by the supported-area policy",
+					Enforced:  true,
+					Probe:     probe,
+					CheckedAt: now,
+				}
+			}
 		}
 	}
 
@@ -282,10 +391,21 @@ func Evaluate(policy store.ExitPolicy, probe ProbeResult) GateResult {
 				CheckedAt: now,
 			}
 		}
-		if parsedIP.To4() == nil || parsedIP.To4().String() != parsedBound.To4().String() {
+		v4, found := firstIPv4(egressAddrs)
+		if !found {
 			return GateResult{
 				Allowed:   false,
-				Reason:    fmt.Sprintf("egress IP %s does not match bound IPv4 %s", parsedIP.String(), parsedBound.To4().String()),
+				Reason:    ReasonNoIPv4ForBound,
+				Enforced:  true,
+				Unknown:   true,
+				Probe:     probe,
+				CheckedAt: now,
+			}
+		}
+		if v4.String() != parsedBound.To4().String() {
+			return GateResult{
+				Allowed:   false,
+				Reason:    fmt.Sprintf("egress IP %s does not match bound IPv4 %s", v4.String(), parsedBound.To4().String()),
 				Enforced:  true,
 				Probe:     probe,
 				CheckedAt: now,
@@ -357,8 +477,8 @@ func probeOnce(ctx context.Context, client *http.Client, epURL *url.URL, ep Prob
 	if err != nil {
 		return ProbeResult{}, fmt.Errorf("build probe request: %s", sanitizeErr(err, proxyU))
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "proxyctl-exitgate/1")
+	req.Header.Set("Accept", "application/json, text/plain")
+	req.Header.Set("User-Agent", ProbeUserAgent())
 
 	start := time.Now()
 	resp, err := client.Do(req)
@@ -379,7 +499,7 @@ func probeOnce(ctx context.Context, client *http.Client, epURL *url.URL, ep Prob
 		return ProbeResult{}, errors.New("probe response exceeded 64 KiB limit")
 	}
 
-	egressIP, country, parseErr := parseProbeBody(body, ep.Kind)
+	fields, parseErr := parseProbeResponse(body, ep.Kind)
 	if parseErr != nil {
 		return ProbeResult{}, parseErr
 	}
@@ -391,8 +511,10 @@ func probeOnce(ctx context.Context, client *http.Client, epURL *url.URL, ep Prob
 
 	return ProbeResult{
 		OK:        true,
-		EgressIP:  egressIP,
-		Country:   country,
+		EgressIP:  fields.IP,
+		Country:   fields.Country,
+		Region:    fields.Region,
+		City:      fields.City,
 		LatencyMS: latencyMS,
 		Endpoint:  ep.URL,
 		CheckedAt: time.Now().UTC(),

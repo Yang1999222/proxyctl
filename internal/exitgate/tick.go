@@ -17,14 +17,17 @@ const (
 
 // Observation is one Supervisor probe result (injected; tests never hit the network).
 type Observation struct {
-	OK       bool
-	Unknown  bool // multi-source conflict / missing required geo fields
-	EgressIP string
-	Country  string
-	Region   string
-	City     string
+	OK        bool
+	Unknown   bool // multi-source conflict / missing required geo fields
+	EgressIP  string
+	Country   string
+	Region    string
+	City      string
 	LatencyMS int
-	Error    string
+	Error     string
+
+	// SecondaryIPs is the other-family address of a dual-stack exit (§1.2).
+	SecondaryIPs []string
 }
 
 // TickState is per-profile streak counters carried across Supervisor ticks.
@@ -104,22 +107,46 @@ func EvaluateSupervisorTick(policy store.ExitPolicy, anchor *store.ExitAnchor, c
 	addr = addr.Unmap()
 	ipStr := addr.String()
 
-	if CNAddrVeto(addr) {
-		out.Trip = true
-		out.Violation = "mainland_cn"
-		out.Reason = "egress IP matches offline CN CIDR veto"
-		out.State.ConsecutiveUnknown = 0
-		return out
+	probe := ProbeResult{
+		OK:           true,
+		EgressIP:     ipStr,
+		Country:      obs.Country,
+		Region:       obs.Region,
+		City:         obs.City,
+		SecondaryIPs: obs.SecondaryIPs,
+		LatencyMS:    obs.LatencyMS,
+		CheckedAt:    now,
+	}
+	egressAddrs, ok := reportedEgressAddrs(probe)
+	if !ok {
+		return unknownTick(out, st, "invalid secondary egress IP")
+	}
+	for _, a := range egressAddrs {
+		if CNAddrVeto(a) {
+			out.Trip = true
+			out.Violation = "mainland_cn"
+			out.Reason = "egress IP matches offline CN CIDR veto"
+			out.State.ConsecutiveUnknown = 0
+			return out
+		}
+	}
+	if policy.BoundIPv4 != "" {
+		if _, found := firstIPv4(egressAddrs); !found {
+			return unknownTick(out, st, ReasonNoIPv4ForBound)
+		}
 	}
 
 	// Reuse launch gate constraints (bound IP / allowed countries / latency).
-	gate := Evaluate(policy, ProbeResult{
-		OK:        true,
-		EgressIP:  ipStr,
-		Country:   obs.Country,
-		LatencyMS: obs.LatencyMS,
-		CheckedAt: now,
-	})
+	gate := Evaluate(policy, probe)
+	if !gate.Allowed && gate.Unknown {
+		out.State.ConsecutiveUnknown = st.ConsecutiveUnknown + 1
+		if out.State.ConsecutiveUnknown >= MaxConsecutiveUnknown {
+			out.Trip = true
+			out.Violation = "probe_unknown"
+			out.Reason = gate.Reason
+		}
+		return out
+	}
 	if !gate.Allowed {
 		out.Trip = true
 		out.Violation = violationFromGateReason(gate.Reason)
@@ -280,6 +307,16 @@ func EvaluateSupervisorTick(policy store.ExitPolicy, anchor *store.ExitAnchor, c
 	return out
 }
 
+func unknownTick(out TickResult, st TickState, reason string) TickResult {
+	out.State.ConsecutiveUnknown = st.ConsecutiveUnknown + 1
+	if out.State.ConsecutiveUnknown >= MaxConsecutiveUnknown {
+		out.Trip = true
+		out.Violation = "probe_unknown"
+		out.Reason = reason
+	}
+	return out
+}
+
 func anchoredIPsEqual(observed, anchored string) bool {
 	a, err := netip.ParseAddr(strings.TrimSpace(observed))
 	if err != nil || !a.IsValid() {
@@ -309,6 +346,8 @@ func violationFromGateReason(reason string) string {
 	switch {
 	case strings.Contains(r, "mainland_cn"):
 		return "mainland_cn"
+	case strings.HasPrefix(r, ReasonUnsupportedRegion):
+		return ReasonUnsupportedRegion
 	case strings.Contains(r, "bound ipv4"), strings.Contains(r, "bound_ipv4"):
 		return "bound_ipv4_mismatch"
 	case strings.Contains(r, "latency"):

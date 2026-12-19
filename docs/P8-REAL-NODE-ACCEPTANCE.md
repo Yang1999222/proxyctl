@@ -1,0 +1,204 @@
+# P8 真实节点验收套件（出口漂移 → 熔断 → 确认锚点解锁）
+
+> **状态**：套件已就绪，等待真实节点。`-SelfTest` 已在无节点条件下跑通全部管线（见 §6）。  
+> **脚本**：[`scripts/p8-real-node-acceptance.ps1`](../scripts/p8-real-node-acceptance.ps1)（Windows PowerShell 5.1 兼容，纯 ASCII）。  
+> **对照**：[P8-DESIGN.md](./P8-DESIGN.md) §3–§5、§9；[P8-VERIFICATION-REPORT.md](./P8-VERIFICATION-REPORT.md) §5「本次未覆盖的场景」；[CORE-LOCK.md](./CORE-LOCK.md)；[P3-WINDOWS-MANUAL.md](./P3-WINDOWS-MANUAL.md)。
+
+真实 mihomo 核心下的监听/认证/REJECT/pipe/出口门/启动已在真机验收通过。本套件补齐剩下的一块：**两个不同国家/地区的真实上游**下，出口漂移、熔断、桥接锁与 `confirm-anchor` 解锁的闭环。
+
+---
+
+## 1. 隔离边界
+
+脚本每次运行都会新建一个沙箱，结束时（含失败、Ctrl+C）在 `finally` 中清理：
+
+| 项 | 取值 |
+|----|------|
+| 沙箱根 | `%TEMP%\proxyctl-p8acc-<随机>`，下设 `home` / `state` / `data` |
+| 环境变量 | `PROXYCTL_HOME` / `PROXYCTL_STATE` / `PROXYCTL_DATA` 指向沙箱；`PROXYCTL_CONTROLLER_PIPE=\\.\pipe\proxyctl-p8acc-<随机>`；`PROXYCTL_CORE` / `PROXYCTL_CORE_LOCK` 指向沙箱内核心与 Windows `core.lock` 副本；`PROXYCTL_SERVE_TOKEN` 为一次性随机值 |
+| 服务 | 沙箱内构建的 `proxyctl.exe serve --api-only`，仅 `127.0.0.1:<随机端口>`，Bearer 鉴权 |
+| 核心 | 按 `desktop/windows/mihomo.json` 下载官方 ZIP 到沙箱，校验 ZIP 与 EXE 的 SHA-256（`desktop/windows/core.lock`），并核对与根 `core.lock` 同版本；或用 `-CorePath` 指定已有 `mihomo.exe`（同样校验，复制进沙箱） |
+| 不触碰 | `%APPDATA%\proxyctl`、`%LOCALAPPDATA%\proxyctl`、默认管道 `\\.\pipe\proxyctl-mihomo`；脚本在开始/结束时对前两者做指纹比对（`C.real_data_untouched`） |
+
+清理顺序：逐个 `POST /api/profiles/{id}/stop` → `POST /api/stop` → 结束 serve → 结束任何可执行路径或命令行含本次随机标记的残留进程（含受管浏览器）→ 恢复环境变量 → 确认管道消失 → 删除沙箱。
+
+---
+
+## 2. 前置条件
+
+- Windows 10/11 amd64，Windows PowerShell 5.1（或 PowerShell 7）。
+- Go（`go` 在 PATH，或位于 `%ProgramFiles%\Go\bin\go.exe`），或用 `-ProxyctlExe` 提供已构建的 `proxyctl.exe`。
+- 能访问 GitHub Releases 下载固定版本核心；否则用 `-CorePath` 指向与 `desktop/windows/core.lock` 摘要一致的 `mihomo.exe`。
+- 已安装 Chrome 或 Edge（S1/S3 真实启动隔离浏览器）；没有则加 `-SkipBrowserLaunch`。
+- **两个真实上游节点**，出口在**不同国家/地区**（节点 A = 国家 X，节点 B = 国家 Y）。支持 `proxyctl import uri` 能解析的分享链接（`socks5` / `ss` / `trojan` / `vless` / `vmess` / `hysteria2` / `tuic` 等）。
+- 可选：一个出口在中国大陆 CIDR 内的节点（S4 CN 一票否决）；一个出口在「支持清单」之外的节点（S4 不支持地区）。
+
+---
+
+## 3. 运行方式
+
+在仓库根目录执行。**推荐用环境变量或 `-PromptNodes` 传节点**，避免节点链接进入 PowerShell 历史记录（PSReadLine 会把命令行写入历史文件）。
+
+```powershell
+# 方式一：环境变量（仅当前会话）
+$env:PROXYCTL_ACCEPT_NODE_A = '<节点A分享链接，出口国家 X>'
+$env:PROXYCTL_ACCEPT_NODE_B = '<节点B分享链接，出口国家 Y>'
+# 可选
+# $env:PROXYCTL_ACCEPT_NODE_CN = '<出口在中国大陆的节点>'
+# $env:PROXYCTL_ACCEPT_NODE_UNSUPPORTED = '<出口在不支持地区的节点>'
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-acceptance.ps1 -CountryA XX -CountryB YY -Interactive
+Remove-Item Env:PROXYCTL_ACCEPT_NODE_A, Env:PROXYCTL_ACCEPT_NODE_B
+
+# 方式二：交互式粘贴（不回显）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-acceptance.ps1 -PromptNodes -Interactive
+
+# 无节点自检（只验证管线）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-acceptance.ps1 -SelfTest
+```
+
+| 参数 | 说明 |
+|------|------|
+| `-NodeA` / `-NodeB` | 节点链接；默认取 `PROXYCTL_ACCEPT_NODE_A` / `_B` |
+| `-NodeCN` / `-NodeUnsupported` | 可选；默认取 `PROXYCTL_ACCEPT_NODE_CN` / `_UNSUPPORTED` |
+| `-CountryA` / `-CountryB` | 期望出口国家（ISO-3166 alpha-2）；给出则校验，省略则采用探针观测值 |
+| `-PromptNodes` | 以 `Read-Host -AsSecureString` 输入节点 A/B |
+| `-SelfTest` | 不用真实节点：A/B 改为 RFC 5737 文档地址（不可路由），验证沙箱、核心校验、API、熔断执行面、清理 |
+| `-CorePath` | 使用已有 `mihomo.exe`（校验摘要后复制进沙箱）；默认按锁文件下载 |
+| `-ProxyctlExe` | 使用已构建的 `proxyctl.exe`；默认 `go build ./cmd/proxyctl` 到沙箱 |
+| `-MonitorIntervalSec` | 锚定环境的 `monitor_interval_sec`（30–600，默认 30），决定 S2/S5 的等待窗口 |
+| `-ProbeTimeoutSec` | 出口探针超时（3–30，默认 10） |
+| `-Interactive` | 在需要人工观察浏览器的步骤提问 y/N，并记为 PASS/FAIL；否则记 `MANUAL` |
+| `-SkipBrowserLaunch` | 不启动隔离浏览器（S1/S3 只做预检与监听器流量校验） |
+| `-NoInjectFallback` | S2 监督器未合闸时**不**注入熔断，直接跳过 S2 执行面与 S3 |
+| `-SkipSupervisorWait` | 跳过 S5 的监督器等待（快速回归用） |
+| `-SkipNegativeProbes` | 不跑五项负向探测（审计报告照常生成） |
+| `-OutDir` | 脱敏报告目录；默认 `%TEMP%\proxyctl-p8-accept-report-<时间>` |
+
+退出码：`0` 无 FAIL；`1` 有 FAIL；`2` 参数缺失（未提供节点 A/B）。
+
+---
+
+## 4. 场景与预期
+
+每一步输出 `[PASS] / [FAIL] / [MANUAL] / [SKIP] / [INFO] <id> :: <证据>`。证据中的 IP 一律掩码为 `/24`（IPv4）或 `/48`（IPv6），节点地址、凭据、令牌替换为 `***`。
+
+### P：沙箱、隔离与核心
+
+| ID | 预期 |
+|----|------|
+| `P.sandbox.isolated` | 三个根目录都在本次沙箱内，管道名唯一且不是 `proxyctl-mihomo` |
+| `P.build` | `go build ./cmd/proxyctl` 成功 |
+| `P.core.lock_versions` / `archive_sha256` / `exe_sha256` / `version` | 锁文件版本一致，ZIP 与 EXE 摘要匹配，`mihomo -v` 含锁定版本 |
+| `P.core.proxyctl_verify` / `tampered_rejected` | `proxyctl core verify` 通过；追加 1 字节的副本被拒（L2 反向用例） |
+| `P.serve.up` / `auth_required` | serve 健康；无令牌访问 `/api/status` 返回 401 |
+| `P.core.start` | `POST /api/start` 成功 |
+| `P.redline.config` | `external-controller-pipe` 为沙箱管道；`external-controller`、`external-ui` 为空；`allow-lan` 非 true |
+| `P.redline.loopback_only` / `no_tcp_controller` | 全局与各环境端口只监听 `127.0.0.1`；核心进程无其他 TCP 监听 |
+| `P.redline.auth_required` | 无认证 CONNECT → 407；错误凭据 → 407/403 |
+
+### S1：节点 A + 国家锚点，启动放行
+
+1. 环境 `acc-anchored` 绑定链路 A，`exit_policy = {enabled, anchor_mode: country, monitor_interval_sec, timeout_sec}`；辅助环境 `acc-probe-b` 绑定链路 B，仅用于获知 B 的出口国家。
+2. 预检 A：`gate.allowed = true`；A、B 观测国家不同（否则判前置条件失败并中止）。
+3. 经 A 的环境监听器独立访问 `https://www.cloudflare.com/cdn-cgi/trace`：成功（证明链路真实承载流量）。
+4. 通过 `PUT /api/profiles/{id}` 写入 `anchor.country_code = X`（脚本显式绑定，不依赖监督器首次绑定）。
+5. `POST /api/profiles/{id}/launch` → 200，浏览器启动；`-Interactive` 下人工确认浏览器出口为 X。
+6. 负向探测 + 审计报告（见下文「每个场景附带」）。
+
+### S2：把锚定环境的链路换成 B → 漂移 → 熔断
+
+1. `PUT` 将 `chain_id` 换为链路 B（不带 `exit_policy`，锚点保持 X）。
+2. 在 `ceil(1.1 × interval) + timeout + 20s` 内轮询 `GET /api/profiles`：期望 `circuit_break.active = true`、`violation = country_drift`（`S2.supervisor_drift`）。
+3. 若监督器未合闸：记 FAIL；默认随后在**沙箱**写入 `circuit-break.json`（`country_drift`）并 `POST /api/apply`（`S2.injected_break`，INFO），以便继续验证执行面。加 `-NoInjectFallback` 则不注入。
+4. 熔断执行面：
+   - `S2.api_break_active`：API 投影 `circuit_break.active = true`。
+   - `S2.listener_reject`：沙箱 `config.yaml` 中该环境 listener 的 `proxy` 为 `REJECT`。
+   - `S2.listener_traffic_blocked`：经环境监听器访问 trace 失败。
+   - `S2.preflight_refused`：预检 403。
+   - `S2.bridge_lock`：桥接只接受受管浏览器进程树的连接，外部进程无法直接观察 503；真实合闸时为人工项（刷新页面应失败），注入熔断时记 SKIP（注入不会调用 `Bridge.Lock`）。
+   - 停止浏览器后 `S2.launch_refused`：启动 403，且响应不含 `gate`（在探测前即拒绝）。
+   - `S2.put_keeps_break`：不带确认的 `PUT` 不得清除熔断。
+
+### S3：`confirm-anchor` 清除熔断并解锁
+
+1. `POST /api/profiles/{id}/confirm-anchor`，`{"anchor":{"country_code":"Y"}}` → 200，熔断消失，锚点变为 Y。
+2. `S3.listener_restored`：listener `proxy` 恢复为 `PROF_<id>`。
+3. 预检放行且国家为 Y；经监听器 trace 成功；重新启动浏览器 → 200（`-Interactive` 下人工确认出口为 Y）。
+
+### S4：CN 一票否决 / 不支持地区（可选）
+
+- 提供 `-NodeCN`：新环境预检应 `allowed = false` 且 `reason` 含 `mainland_cn`，启动 403。节点出口若不在 CN CIDR 内则记 SKIP（节点不适用）。
+- 提供 `-NodeUnsupported`：新环境 `require_supported_area = true`，预检应拒绝。
+
+### S5：链路内探针不可达 → 连续 3 次 unknown → 熔断
+
+1. 将锚定环境的链路换成一个 RFC 5737 文档地址（`192.0.2.1`，不可路由）的单跳链路——无需真实节点，因此自检模式也会跑。
+2. `S5.no_direct_fallback`：经监听器访问 trace **必须失败**（成功即说明回退了 DIRECT，违反红线）。
+3. `S5.single_unknown_refuses`：单次 unknown 预检即拒绝（P7 fail-closed）。
+4. 在 `3 × ceil(1.1 × interval) + 3 × timeout + 30s` 内期望 `violation = probe_unknown` 的熔断，且 listener 变为 `REJECT`。真实节点运行中未熔断记 FAIL；`-SelfTest` 下此项记 SKIP（监督器只巡检运行中的隔离浏览器，而自检无真实出口，启动被 fail-closed 拒绝，无环境可监督），由真实节点运行验证。
+
+### 每个场景附带：负向探测 + 审计报告
+
+- `POST /api/profiles/{id}/negative-probes`：`proxy_auth_fail_closed` 必须为 `blocked`；`non_loopback_exposure` 不得为 `exposed`；其余三项（IPv6 直连、UDP/53、STUN）取决于本机防火墙，记 INFO。
+- `POST /api/profiles/{id}/audit-report`：报告中不得出现节点链接、节点地址、上游凭据或完整出口 IP（`*.audit.redacted`）；熔断状态与预期一致（`*.audit.break_state`）。报告经脚本再次脱敏后保存为 `audit-<场景>.md`。
+
+### C：清理
+
+`C.no_processes`、`C.pipe_gone`、`C.sandbox_removed`、`C.real_data_untouched` 全部 PASS。
+
+---
+
+## 5. 失败解读
+
+| 失败项 | 常见原因 | 处理 |
+|--------|----------|------|
+| `P.core.archive_sha256` / `exe_sha256` | 下载被篡改/截断；`-CorePath` 版本不对 | 对照 [CORE-LOCK.md](./CORE-LOCK.md)，换网络或换正确版本的 `mihomo.exe` |
+| `P.core.start` | 节点配置被 `mihomo -t` 拒绝；端口被占 | 看证据中的错误（已脱敏），换节点或重跑（端口每次随机） |
+| `S1.gate_a_allowed` | 节点 A 不通、出口命中 CN 否决、探针端点被墙 | 先用 `-SelfTest` 排除环境问题，再换节点；探针超时可调 `-ProbeTimeoutSec` |
+| `S1.countries_differ` | A、B 出口同国 | 换一个不同国家的节点 B；这是 S2 的前提 |
+| `S2.supervisor_drift` / `S5.unknown_streak_break` | 周期监督器未运行或间隔过长 | 监督器只巡检运行中的隔离浏览器：确认浏览器已启动且 `monitor_interval_sec` 未设为 -1；`-SelfTest` 下 S5 该项记 SKIP（见 §6.2） |
+| `S2.listener_reject` | 熔断未触发编译 `REJECT` | P8.1c 回归，阻断合并 |
+| `S2.listener_traffic_blocked` / `S5.no_direct_fallback` | 熔断/断链后仍有流量出去 | **安全红线失败**，立即停止发布 |
+| `S2.launch_refused` / `S2.preflight_refused` | 熔断状态下仍放行 | 安全回归，阻断合并 |
+| `S3.confirm_anchor` / `S3.listener_restored` | 确认锚点未清侧车或未重载 | 查 `confirm-anchor` 处理链路 |
+| `S4.cn_veto` | CN 出口未被否决 | 检查 CN CIDR 数据与 `Evaluate` |
+| `S4.unsupported_region` | 支持清单未在预检/启动生效 | 检查 `internal/exitgate/regions.go` 与 `Evaluate`（#7） |
+| `*.audit.redacted` | 报告含节点地址/凭据/完整 IP | 安全回归，阻断合并 |
+| `C.*` | 残留进程/管道/目录 | 手动结束含 `proxyctl-p8acc-` 的进程并删除 `%TEMP%\proxyctl-p8acc-*` |
+
+---
+
+## 6. 自检结果与已知差距（`main@33cd4b6`）
+
+`-SelfTest` 本机结果：**53 PASS / 1 FAIL / 3 SKIP / 11 INFO / 0 MANUAL**，清理四项全部 PASS。
+
+| 项 | 结论 |
+|----|------|
+| 沙箱、核心下载与双重摘要校验、篡改拒绝、serve 鉴权、导入/链路/环境、核心启动、红线配置、回环监听、代理认证 | PASS |
+| 注入熔断后：API 投影、listener `REJECT`、预检 403、启动 403、`PUT` 不清熔断 | PASS |
+| `confirm-anchor`：清熔断、锚点更新、listener 恢复 `PROF_<id>` | PASS |
+| 断链无 DIRECT 回退、单次 unknown 拒绝 | PASS |
+| 负向探测（鉴权 blocked、非回环未暴露）、审计报告脱敏与熔断状态 | PASS |
+| **`S5.unknown_streak_break`** | **FAIL**：`exitgate.Supervisor` 只在桌面电源唤醒钩子里惰性创建，生产路径从未调用 `Supervisor.Start`，周期巡检不运行。因此真实节点下 `S2.supervisor_drift` 也会 FAIL，桥接也不会因漂移被锁 |
+| `S4.unsupported_region` | 预期 FAIL：`require_supported_area` 目前只在存储层，预检/启动未校验（无 `regions.go`） |
+| 审计报告 | INFO：报告对已掩码前缀重复掩码（如 `x.y.z.0/24/24`），无泄漏，仅外观问题 |
+
+### 6.1 修复合入后复跑（`main@241682b`）
+
+上述三项已修复：监督器在 serve/桌面启动（#6）、`require_supported_area` 在 Preflight / Launch / Supervisor 生效（#7）、报告掩码幂等（#7）。`-SelfTest` 复跑：**53 PASS / 1 FAIL / 3 SKIP / 7 INFO / 0 MANUAL**，清理四项与 `C.real_data_untouched` 全部 PASS。
+
+仍 FAIL 的 `S5.unknown_streak_break` 不是接入问题：监督范围只含**运行中的隔离浏览器**，而 SelfTest 无真实出口，启动因 unknown 被 fail-closed 拒绝（`S1.launch_refused_unknown` PASS），没有可监督的环境。S2/S5 的真实闭环（含桥接 503 人工项）需用真实节点验证。
+
+### 6.2 自检期望调整
+
+已确认：`-SelfTest` 下 `S5.unknown_streak_break` 记 **SKIP**（附原因），真实节点运行中未熔断仍记 FAIL；S5 其余检查（无 DIRECT 回退、单次 unknown 拒绝）不变。`-SelfTest` 期望结果：**0 FAIL**。本机复跑：**53 PASS / 0 FAIL / 4 SKIP / 7 INFO / 0 MANUAL**，清理四项与 `C.real_data_untouched` 全部 PASS。
+
+---
+
+## 7. 隐私说明
+
+- **不要提交任何输出**（`%TEMP%\proxyctl-p8-accept-report-*`）。输出已脱敏，但包含国家代码、掩码后的出口前缀与时间线，仍属运维信息。
+- 节点链接只存在于当前进程内存与沙箱（运行结束即删除）；脚本把链接、主机名、用户名、密码、UUID、SNI、公钥等注册为屏蔽词，日志、`results.json`、审计报告副本在写盘前统一替换。
+- 输出中的本机路径替换为 `%TEMP%` / `%LOCALAPPDATA%` / `%APPDATA%` / `%USERPROFILE%`。
+- 环境监听器的明文代理凭据只通过 `POST /api/profiles/{id}/proxy-url`（唯一允许返回明文的接口）取到内存，用于本机连通性校验，不落盘、不打印。
+- 运行结束后建议清掉会话里的 `PROXYCTL_ACCEPT_NODE_*` 变量。
