@@ -24,6 +24,10 @@ const (
 	AIAccountLaunchBrowser       = "browser"
 	AIAccountLaunchClaudeDesktop = "claude_desktop"
 	AIAccountLaunchClaudeCode    = "claude_code"
+
+	// AIAccountLoginStatusClientConfirm is the only login status proxyctl reports.
+	// Official client login is confirmed inside the client; proxyctl never inspects it.
+	AIAccountLoginStatusClientConfirm = "client_confirm"
 )
 
 // AIAccount is a local identifier for an AI subscription bound to an isolated profile.
@@ -50,8 +54,12 @@ type AIAccountPublic struct {
 	ProfileID    string    `json:"profile_id,omitempty"`
 	ProfileName  string    `json:"profile_name,omitempty"`
 	ProfileBound bool      `json:"profile_bound"`
+	ChainID      string    `json:"chain_id,omitempty"`
+	ChainName    string    `json:"chain_name,omitempty"`
+	ChainValid   bool      `json:"chain_valid"`
 	LaunchMethod string    `json:"launch_method"`
 	LaunchReady  bool      `json:"launch_ready"`
+	LoginStatus  string    `json:"login_status"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }
@@ -184,6 +192,7 @@ func (s Store) RedactAIAccount(a AIAccount) AIAccountPublic {
 		ProfileID:    a.ProfileID,
 		LaunchMethod: a.LaunchMethod,
 		LaunchReady:  a.LaunchMethod == AIAccountLaunchBrowser && a.ProfileID != "",
+		LoginStatus:  AIAccountLoginStatusClientConfirm,
 		CreatedAt:    a.CreatedAt,
 		UpdatedAt:    a.UpdatedAt,
 	}
@@ -191,6 +200,12 @@ func (s Store) RedactAIAccount(a AIAccount) AIAccountPublic {
 		if p, _, ok := s.FindProfile(a.ProfileID); ok {
 			out.ProfileBound = true
 			out.ProfileName = p.Name
+			out.ChainID = p.ChainID
+			if strings.TrimSpace(p.ChainID) != "" {
+				_, ch, err := s.ResolveProfileChainHops(p.ChainID)
+				out.ChainName = ch.Name
+				out.ChainValid = err == nil
+			}
 		} else {
 			out.LaunchReady = false
 		}

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -310,6 +311,9 @@ func TestAIAccountLaunchFailClosed(t *testing.T) {
 	if strings.Contains(recDeny.Body.String(), prof.Auth.Password) {
 		t.Fatal("security violation: launch denial leaked password")
 	}
+	if !strings.Contains(recDeny.Body.String(), `"steps"`) {
+		t.Fatal("blocked launch must return stepwise results")
+	}
 	if srv.profiles.mgr.IsRunning(profID) {
 		t.Fatal("browser must not start when precheck fails")
 	}
@@ -394,4 +398,235 @@ func TestAIAccountLaunchProbesWhenExitPolicyDisabled(t *testing.T) {
 	if srv.profiles.mgr.IsRunning(profID) {
 		t.Fatal("must not launch when network precheck fails")
 	}
+}
+
+func assertAIAccountAPINoSecretsOrPaths(t *testing.T, body, cfgRoot, stateRoot, password, username string) {
+	t.Helper()
+	assertAIAccountAPINoSecretsOrPathsMode(t, body, cfgRoot, stateRoot, password, username, true)
+}
+
+func assertAIAccountAPINoSecretsOrPathsMode(t *testing.T, body, cfgRoot, stateRoot, password, username string, scanFieldNames bool) {
+	t.Helper()
+	lower := strings.ToLower(body)
+	for _, leak := range []string{password, username, "global_secret_password", "node_secret_password"} {
+		if leak != "" && strings.Contains(body, leak) {
+			t.Fatalf("security violation: AI account API leaked secret %q in %s", leak, body)
+		}
+	}
+	if scanFieldNames {
+		for _, key := range []string{`"password"`, `"token"`, `"email"`, `"api_key"`, `"proxy_url"`, `"browser_dir"`, `"user_data_dir"`, `"profile_path"`} {
+			if strings.Contains(lower, key) {
+				t.Fatalf("security violation: AI account API exposed forbidden field %s in %s", key, body)
+			}
+		}
+	}
+	browserDir := paths.ProfileBrowserDir(stateRoot, "prof_placeholder")
+	pathNeedles := []string{
+		cfgRoot,
+		stateRoot,
+		filepath.Dir(cfgRoot),
+		filepath.ToSlash(cfgRoot),
+		filepath.ToSlash(stateRoot),
+		filepath.Dir(browserDir),
+		"user-data-dir",
+	}
+	for _, needle := range pathNeedles {
+		if needle != "" && strings.Contains(body, needle) {
+			t.Fatalf("security violation: AI account API leaked local path %q in %s", needle, body)
+		}
+	}
+}
+
+func TestAIAccountAPIOmitsSecretsAndLocalPaths(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PROXYCTL_TEST_FAKE_BROWSER", "1")
+	t.Setenv("PROXYCTL_BROWSER_PATH", exe)
+
+	cfgRoot, stateRoot, chainID := setupProfilesTestEnv(t)
+
+	probeCountry := "US"
+	probeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ip":"198.51.100.77","country":"`+probeCountry+`"}`)
+	}))
+	defer probeSrv.Close()
+
+	var expectedAuth atomic.Value
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		want, _ := expectedAuth.Load().(string)
+		if want == "" || r.Header.Get("Proxy-Authorization") != want {
+			http.Error(w, "auth required", http.StatusProxyAuthRequired)
+			return
+		}
+		resp, err := probeSrv.Client().Get(probeSrv.URL)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer proxySrv.Close()
+
+	proxyURL, err := url.Parse(proxySrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyPort, err := strconv.Atoi(proxyURL.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewInProcessServer()
+	t.Cleanup(srv.Shutdown)
+	profID := createAITestProfile(t, srv, chainID, proxyPort, map[string]any{
+		"enabled": true, "allowed_countries": []string{"US"}, "timeout_sec": 5,
+	})
+	disk, err := store.Load(paths.StorePath(cfgRoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, _, ok := disk.FindProfile(profID)
+	if !ok {
+		t.Fatal("profile missing")
+	}
+	expectedAuth.Store("Basic " + base64.StdEncoding.EncodeToString([]byte(prof.Auth.Username+":"+prof.Auth.Password)))
+	browserDir := paths.ProfileBrowserDir(stateRoot, profID)
+
+	createBody, _ := json.Marshal(map[string]any{
+		"name": "工作主账号", "platform": "claude", "plan": "Max",
+		"profile_id": profID, "launch_method": "browser",
+	})
+	recCreate := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recCreate, httptest.NewRequest(http.MethodPost, "/api/ai-accounts", bytes.NewReader(createBody)))
+	if recCreate.Code != http.StatusOK {
+		t.Fatalf("create: %d %s", recCreate.Code, recCreate.Body.String())
+	}
+	assertAIAccountAPINoSecretsOrPaths(t, recCreate.Body.String(), cfgRoot, stateRoot, prof.Auth.Password, prof.Auth.Username)
+	if strings.Contains(recCreate.Body.String(), browserDir) {
+		t.Fatal("security violation: create leaked profile browser directory")
+	}
+	var created struct {
+		Account struct {
+			ID          string `json:"id"`
+			ChainID     string `json:"chain_id"`
+			ChainName   string `json:"chain_name"`
+			ChainValid  bool   `json:"chain_valid"`
+			LoginStatus string `json:"login_status"`
+		} `json:"account"`
+	}
+	if err := json.Unmarshal(recCreate.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Account.LoginStatus != store.AIAccountLoginStatusClientConfirm {
+		t.Fatalf("login_status=%q", created.Account.LoginStatus)
+	}
+	if created.Account.ChainID != chainID || created.Account.ChainName != "us-chain" || !created.Account.ChainValid {
+		t.Fatalf("expected bound chain on create, got %+v", created.Account)
+	}
+
+	for _, leak := range []map[string]any{
+		{"name": "path-leak", "platform": "claude", "browser_dir": browserDir},
+		{"name": "path-leak2", "platform": "claude", "profile_path": cfgRoot},
+		{"name": "mail", "platform": "claude", "email": "user@example.com"},
+		{"name": "tok", "platform": "claude", "token": "secret-token"},
+	} {
+		raw, _ := json.Marshal(leak)
+		rec := httptest.NewRecorder()
+		srv.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/ai-accounts", bytes.NewReader(raw)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for forbidden field, got %d %s", rec.Code, rec.Body.String())
+		}
+		assertAIAccountAPINoSecretsOrPathsMode(t, rec.Body.String(), cfgRoot, stateRoot, prof.Auth.Password, prof.Auth.Username, false)
+	}
+
+	updateBody, _ := json.Marshal(map[string]any{
+		"name": "工作主账号", "platform": "claude", "plan": "Pro",
+		"profile_id": profID, "launch_method": "browser",
+	})
+	recUpdate := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recUpdate, httptest.NewRequest(http.MethodPut, "/api/ai-accounts/"+created.Account.ID, bytes.NewReader(updateBody)))
+	if recUpdate.Code != http.StatusOK {
+		t.Fatalf("update: %d %s", recUpdate.Code, recUpdate.Body.String())
+	}
+	assertAIAccountAPINoSecretsOrPaths(t, recUpdate.Body.String(), cfgRoot, stateRoot, prof.Auth.Password, prof.Auth.Username)
+
+	srv.profiles.coreAliveCheck = func(env) bool { return true }
+	srv.profiles.probeOpts = exitgate.ProbeOptions{
+		Endpoints:        []exitgate.ProbeEndpoint{{URL: probeSrv.URL, Kind: "country_is"}},
+		Timeout:          5 * time.Second,
+		AllowHTTPForTest: true,
+	}
+
+	recPreflight := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recPreflight, httptest.NewRequest(http.MethodPost, "/api/ai-accounts/"+created.Account.ID+"/preflight", bytes.NewReader([]byte("{}"))))
+	if recPreflight.Code != http.StatusOK {
+		t.Fatalf("preflight: %d %s", recPreflight.Code, recPreflight.Body.String())
+	}
+	assertAIAccountAPINoSecretsOrPaths(t, recPreflight.Body.String(), cfgRoot, stateRoot, prof.Auth.Password, prof.Auth.Username)
+	if strings.Contains(recPreflight.Body.String(), "198.51.100.77") {
+		t.Fatal("AI account preflight must not return a full egress IP")
+	}
+
+	codeBody, _ := json.Marshal(map[string]any{
+		"name": "编程助手", "platform": "claude", "profile_id": profID, "launch_method": "claude_code",
+	})
+	recCode := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recCode, httptest.NewRequest(http.MethodPost, "/api/ai-accounts", bytes.NewReader(codeBody)))
+	if recCode.Code != http.StatusOK {
+		t.Fatalf("create claude code account: %d %s", recCode.Code, recCode.Body.String())
+	}
+	var codeAcct struct {
+		Account struct {
+			ID          string `json:"id"`
+			LaunchReady bool   `json:"launch_ready"`
+		} `json:"account"`
+	}
+	if err := json.Unmarshal(recCode.Body.Bytes(), &codeAcct); err != nil {
+		t.Fatal(err)
+	}
+	if codeAcct.Account.LaunchReady {
+		t.Fatal("claude code must not be launch ready")
+	}
+	recCodeLaunch := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recCodeLaunch, httptest.NewRequest(http.MethodPost, "/api/ai-accounts/"+codeAcct.Account.ID+"/launch", bytes.NewReader([]byte("{}"))))
+	if recCodeLaunch.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for claude code launch, got %d %s", recCodeLaunch.Code, recCodeLaunch.Body.String())
+	}
+	if !strings.Contains(recCodeLaunch.Body.String(), `"steps"`) {
+		t.Fatal("refused claude code launch must return stepwise results")
+	}
+	assertAIAccountAPINoSecretsOrPaths(t, recCodeLaunch.Body.String(), cfgRoot, stateRoot, prof.Auth.Password, prof.Auth.Username)
+
+	recLaunch := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recLaunch, httptest.NewRequest(http.MethodPost, "/api/ai-accounts/"+created.Account.ID+"/launch", bytes.NewReader([]byte("{}"))))
+	if recLaunch.Code != http.StatusOK {
+		t.Fatalf("launch: %d %s", recLaunch.Code, recLaunch.Body.String())
+	}
+	assertAIAccountAPINoSecretsOrPaths(t, recLaunch.Body.String(), cfgRoot, stateRoot, prof.Auth.Password, prof.Auth.Username)
+	if strings.Contains(recLaunch.Body.String(), browserDir) || strings.Contains(recLaunch.Body.String(), "198.51.100.77") {
+		t.Fatal("security violation: launch leaked local path or full egress IP")
+	}
+
+	recList := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recList, httptest.NewRequest(http.MethodGet, "/api/ai-accounts", nil))
+	if recList.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", recList.Code, recList.Body.String())
+	}
+	assertAIAccountAPINoSecretsOrPaths(t, recList.Body.String(), cfgRoot, stateRoot, prof.Auth.Password, prof.Auth.Username)
+	if strings.Contains(recList.Body.String(), browserDir) || strings.Contains(recList.Body.String(), "198.51.100.77") {
+		t.Fatal("security violation: list leaked local path or full egress IP")
+	}
+
+	recStop := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recStop, httptest.NewRequest(http.MethodPost, "/api/ai-accounts/"+created.Account.ID+"/stop", bytes.NewReader([]byte("{}"))))
+	if recStop.Code != http.StatusOK {
+		t.Fatalf("stop: %d %s", recStop.Code, recStop.Body.String())
+	}
+	assertAIAccountAPINoSecretsOrPaths(t, recStop.Body.String(), cfgRoot, stateRoot, prof.Auth.Password, prof.Auth.Username)
 }
