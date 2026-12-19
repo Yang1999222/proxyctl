@@ -45,7 +45,7 @@ const DEFAULT_FILTER: EntryFilterState = {
 };
 
 export function RoutesPage() {
-  const { enabled: advanced } = useAdvanced();
+  const { enabled: advanced, loaded: advancedLoaded } = useAdvanced();
   const [chains, setChains] = useState<ChainView[]>([]);
   const [activeChainId, setActiveChainId] = useState("");
   const [selectedChainId, setSelectedChainId] = useState("");
@@ -86,7 +86,9 @@ export function RoutesPage() {
       api.status(),
       api.nodes(),
       api.diagnostics(),
-      api.residentialSlots(),
+      advanced
+        ? api.residentialSlots()
+        : Promise.resolve(null as ResidentialSlotsResponse | null),
     ]);
 
     const nextChains =
@@ -111,6 +113,7 @@ export function RoutesPage() {
         ? diagRes.value
         : (nextStatus?.diagnostics ?? null);
     const nextRes =
+      advanced &&
       resSlots.status === "fulfilled" &&
       resSlots.value &&
       Array.isArray(resSlots.value.slots)
@@ -145,11 +148,12 @@ export function RoutesPage() {
         setDraft(createEmptyDraft(nextNodes, fallbackSource));
       }
     }
-  }, []);
+  }, [advanced]);
 
   useEffect(() => {
+    if (!advancedLoaded) return;
     void load();
-  }, [load]);
+  }, [load, advancedLoaded]);
 
   const effectiveFilter = useMemo<EntryFilterState>(
     () => ({
