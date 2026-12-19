@@ -193,6 +193,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-accepta
 
 已确认：`-SelfTest` 下 `S5.unknown_streak_break` 记 **SKIP**（附原因），真实节点运行中未熔断仍记 FAIL；S5 其余检查（无 DIRECT 回退、单次 unknown 拒绝）不变。`-SelfTest` 期望结果：**0 FAIL**。本机复跑：**53 PASS / 0 FAIL / 4 SKIP / 7 INFO / 0 MANUAL**，清理四项与 `C.real_data_untouched` 全部 PASS。
 
+### 6.3 不依赖 WMI
+
+WMI 服务卡死时，`Get-CimInstance` / `Get-NetTCPConnection`（同样走 CIM）会无限阻塞，脚本因此挂起。现在脚本不再调用任何 WMI/CIM：
+
+- 监听表：直接调用 `GetExtendedTcpTable`（iphlpapi，与 netstat 同源）；失败时退回解析 `netstat -ano`（20 秒超时）。两者都不可用时，`P.redline.loopback_only` / `no_tcp_controller` 记 **FAIL（UNVERIFIED，fail-closed）**，不会静默放行。
+- 进程枚举：`Process.GetProcesses()` + `QueryFullProcessImageName` + `NtQueryInformationProcess`（命令行）。辅助类型编译失败时只按映像路径匹配，并追加 `C.no_processes_cmdline`（MANUAL）。
+- 核心 PID：`runtime\core.pid` 是 JSON（`{"pid":...}`），此前按整数解析失败，`no_tcp_controller` 被静默跳过；现在按 JSON 解析，取不到 PID 时记 FAIL。
+
+本机（WMI 卡死）复跑 `-SelfTest`：**53 PASS / 0 FAIL / 4 SKIP / 8 INFO / 0 MANUAL**，`P.redline.no_tcp_controller` 实际执行并 PASS。
+
 ---
 
 ## 7. 隐私说明

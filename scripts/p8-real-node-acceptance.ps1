@@ -282,6 +282,129 @@ function Invoke-Native([string]$File, [string[]]$ArgList, [string]$WorkingDirect
     return [pscustomobject]@{ ExitCode = $p.ExitCode; Output = ($so.Result + $se.Result).Trim() }
 }
 
+# WMI/CIM (Get-CimInstance, Get-NetTCPConnection) is not used anywhere: a stuck WMI
+# service blocks those calls with no timeout. iphlpapi/ntdll are queried directly instead.
+$script:NativeOk = $false
+$script:NativeError = ''
+try {
+    if (-not ('P8Acc.Native' -as [type])) {
+        Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Runtime.InteropServices;
+namespace P8Acc {
+public class Listener { public string Address; public int Port; public int Pid; }
+public static class Native {
+    [DllImport("iphlpapi.dll")]
+    static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool sort, int af, int cls, uint reserved);
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(IntPtr h, int cls, IntPtr buf, int len, out int ret);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern bool QueryFullProcessImageName(IntPtr h, int flags, System.Text.StringBuilder name, ref int size);
+    const uint QueryLimited = 0x1000;
+
+    static int Port(uint raw) { return (int)(((raw & 0xFF) << 8) | ((raw >> 8) & 0xFF)); }
+
+    public static List<Listener> TcpListeners() {
+        List<Listener> res = new List<Listener>();
+        foreach (int af in new int[] { 2, 23 }) {
+            int size = 0;
+            GetExtendedTcpTable(IntPtr.Zero, ref size, false, af, 3, 0);
+            IntPtr buf = Marshal.AllocHGlobal(size);
+            try {
+                uint rc = GetExtendedTcpTable(buf, ref size, false, af, 3, 0);
+                if (rc != 0) { throw new InvalidOperationException("GetExtendedTcpTable rc=" + rc); }
+                int n = Marshal.ReadInt32(buf);
+                int rowSize = af == 2 ? 24 : 56;
+                for (int i = 0; i < n; i++) {
+                    IntPtr row = new IntPtr(buf.ToInt64() + 4 + (long)i * rowSize);
+                    Listener l = new Listener();
+                    if (af == 2) {
+                        l.Address = new IPAddress(BitConverter.GetBytes((uint)Marshal.ReadInt32(row, 4))).ToString();
+                        l.Port = Port((uint)Marshal.ReadInt32(row, 8));
+                        l.Pid = Marshal.ReadInt32(row, 20);
+                    } else {
+                        byte[] a = new byte[16];
+                        Marshal.Copy(row, a, 0, 16);
+                        l.Address = new IPAddress(a).ToString();
+                        l.Port = Port((uint)Marshal.ReadInt32(row, 20));
+                        l.Pid = Marshal.ReadInt32(row, 52);
+                    }
+                    res.Add(l);
+                }
+            } finally { Marshal.FreeHGlobal(buf); }
+        }
+        return res;
+    }
+
+    public static string ImagePath(int pid) {
+        IntPtr h = OpenProcess(QueryLimited, false, pid);
+        if (h == IntPtr.Zero) { return null; }
+        try {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder(1024);
+            int size = sb.Capacity;
+            return QueryFullProcessImageName(h, 0, sb, ref size) ? sb.ToString() : null;
+        } finally { CloseHandle(h); }
+    }
+
+    public static string CommandLine(int pid) {
+        IntPtr h = OpenProcess(QueryLimited, false, pid);
+        if (h == IntPtr.Zero) { return null; }
+        try {
+            int len;
+            NtQueryInformationProcess(h, 60, IntPtr.Zero, 0, out len);
+            if (len <= 0) { return null; }
+            IntPtr buf = Marshal.AllocHGlobal(len);
+            try {
+                if (NtQueryInformationProcess(h, 60, buf, len, out len) != 0) { return null; }
+                int chars = (ushort)Marshal.ReadInt16(buf) / 2;
+                IntPtr str = Marshal.ReadIntPtr(buf, IntPtr.Size);
+                return str == IntPtr.Zero ? null : Marshal.PtrToStringUni(str, chars);
+            } finally { Marshal.FreeHGlobal(buf); }
+        } finally { CloseHandle(h); }
+    }
+}
+}
+'@
+    }
+    $script:NativeOk = $true
+} catch {
+    $script:NativeError = $_.Exception.Message
+}
+
+# Returns @{ Method; Rows = @(@{Address;Port;Pid}) } or Rows = $null when no method works.
+function Get-TcpListeners {
+    if ($script:NativeOk) {
+        try {
+            $rows = @([P8Acc.Native]::TcpListeners() | ForEach-Object { [pscustomobject]@{ Address = $_.Address; Port = $_.Port; Pid = $_.Pid } })
+            return [pscustomobject]@{ Method = 'iphlpapi'; Rows = $rows }
+        } catch { $script:NativeError = $_.Exception.Message }
+    }
+    $netstat = Join-Path $env:SystemRoot 'System32\NETSTAT.EXE'
+    $ns = Invoke-Native $netstat @('-ano', '-p', 'TCP') $env:TEMP 20
+    $ns6 = Invoke-Native $netstat @('-ano', '-p', 'TCPv6') $env:TEMP 20
+    if ($ns.ExitCode -ne 0 -or $ns6.ExitCode -ne 0) {
+        return [pscustomobject]@{ Method = 'none (iphlpapi: ' + $script:NativeError + '; netstat exit ' + $ns.ExitCode + '/' + $ns6.ExitCode + ')'; Rows = $null }
+    }
+    $rows = @()
+    foreach ($line in (($ns.Output + "`n" + $ns6.Output) -split "`r?`n")) {
+        $t = @($line.Trim() -split '\s+')
+        if ($t.Count -lt 4 -or $t[0] -notmatch '^TCP') { continue }
+        # State text is localized; a listener is the row whose foreign endpoint is the wildcard.
+        if ($t[2] -notmatch '^(0\.0\.0\.0|\[::\]):0$') { continue }
+        $m = [regex]::Match($t[1], '^\[?(.+?)\]?:(\d+)$')
+        if (-not $m.Success) { continue }
+        $addr = $m.Groups[1].Value -replace '%\d+$', ''
+        $rows += [pscustomobject]@{ Address = $addr; Port = [int]$m.Groups[2].Value; Pid = [int]$t[$t.Count - 1] }
+    }
+    return [pscustomobject]@{ Method = 'netstat'; Rows = $rows }
+}
+
 function Get-InnerWebException($Err) {
     $ex = $Err
     while ($null -ne $ex -and -not ($ex -is [Net.WebException])) { $ex = $ex.InnerException }
@@ -563,20 +686,26 @@ function Invoke-NegativeAndAudit([string]$Scenario, [string]$ProfileId, [bool]$E
 }
 
 function Test-ListenerLoopbackOnly([string]$Id, [int[]]$Ports, [int]$CorePid) {
+    $tbl = Get-TcpListeners
+    if ($null -eq $tbl.Rows) {
+        $why = 'UNVERIFIED (fail-closed): no TCP listener table available, method=' + $tbl.Method
+        Add-Result ($Id + '.loopback_only') 'FAIL' $why
+        if ($CorePid -gt 0) { Add-Result ($Id + '.no_tcp_controller') 'FAIL' $why }
+        return
+    }
     $bad = @()
     $seen = @()
-    foreach ($port in $Ports) {
-        $conns = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
-        foreach ($c in $conns) {
-            $seen += ('{0}:{1}' -f $c.LocalAddress, $c.LocalPort)
-            if ($c.LocalAddress -ne '127.0.0.1') { $bad += ('{0}:{1}' -f $c.LocalAddress, $c.LocalPort) }
-        }
+    foreach ($c in @($tbl.Rows | Where-Object { $Ports -contains [int]$_.Port })) {
+        $seen += ('{0}:{1}' -f $c.Address, $c.Port)
+        if ($c.Address -ne '127.0.0.1') { $bad += ('{0}:{1}' -f $c.Address, $c.Port) }
     }
-    [void](Assert-That ($Id + '.loopback_only') ($seen.Count -gt 0 -and $bad.Count -eq 0) ('listening=' + ($seen -join ',') + ' non-loopback=' + ($bad -join ',')))
+    [void](Assert-That ($Id + '.loopback_only') ($seen.Count -gt 0 -and $bad.Count -eq 0) ('method=' + $tbl.Method + ' listening=' + ($seen -join ',') + ' non-loopback=' + ($bad -join ',')))
     if ($CorePid -gt 0) {
-        $coreListen = @(Get-NetTCPConnection -OwningProcess $CorePid -State Listen -ErrorAction SilentlyContinue)
-        $extra = @($coreListen | Where-Object { $Ports -notcontains [int]$_.LocalPort -or $_.LocalAddress -ne '127.0.0.1' } | ForEach-Object { '{0}:{1}' -f $_.LocalAddress, $_.LocalPort })
-        [void](Assert-That ($Id + '.no_tcp_controller') ($extra.Count -eq 0) ('core listeners=' + (($coreListen | ForEach-Object { $_.LocalPort }) -join ',') + ' unexpected=' + ($extra -join ',')))
+        $coreListen = @($tbl.Rows | Where-Object { [int]$_.Pid -eq $CorePid })
+        $extra = @($coreListen | Where-Object { $Ports -notcontains [int]$_.Port -or $_.Address -ne '127.0.0.1' } | ForEach-Object { '{0}:{1}' -f $_.Address, $_.Port })
+        [void](Assert-That ($Id + '.no_tcp_controller') ($coreListen.Count -gt 0 -and $extra.Count -eq 0) ('method=' + $tbl.Method + ' core listeners=' + (($coreListen | ForEach-Object { $_.Port }) -join ',') + ' unexpected=' + ($extra -join ',')))
+    } else {
+        Add-Result ($Id + '.no_tcp_controller') 'FAIL' 'UNVERIFIED (fail-closed): core pid unknown'
     }
 }
 
@@ -601,11 +730,23 @@ function Get-PipeNames {
 }
 
 function Get-SandboxProcesses {
-    return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-            $_.ProcessId -ne $PID -and (
-                ($_.ExecutablePath -and $_.ExecutablePath.IndexOf($RunToken, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or
-                ($_.CommandLine -and $_.CommandLine.IndexOf($RunToken, [StringComparison]::OrdinalIgnoreCase) -ge 0))
-        })
+    $out = @()
+    foreach ($p in [Diagnostics.Process]::GetProcesses()) {
+        if ($p.Id -eq $PID -or $p.Id -le 4) { continue }
+        $exe = $null
+        $cmd = $null
+        if ($script:NativeOk) {
+            $exe = [P8Acc.Native]::ImagePath($p.Id)
+            $cmd = [P8Acc.Native]::CommandLine($p.Id)
+        } else {
+            try { $exe = $p.Path } catch { }
+        }
+        if (($exe -and $exe.IndexOf($RunToken, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+            ($cmd -and $cmd.IndexOf($RunToken, [StringComparison]::OrdinalIgnoreCase) -ge 0)) {
+            $out += [pscustomobject]@{ ProcessId = $p.Id; ExecutablePath = $exe }
+        }
+    }
+    return $out
 }
 
 function Set-SandboxEnv([string]$Name, [string]$Value) {
@@ -811,7 +952,14 @@ try {
     if (-not (Assert-That 'P.core.start' $script:CoreStarted ('POST /api/start HTTP ' + $start.Status + ' ' + $start.Error))) { throw 'core start failed' }
     $corePid = 0
     $pidFile = Join-Path $script:StateDir 'runtime\core.pid'
-    if (Test-Path -LiteralPath $pidFile) { [void][int]::TryParse((Get-Content -LiteralPath $pidFile -Raw).Trim(), [ref]$corePid) }
+    if (Test-Path -LiteralPath $pidFile) {
+        $pidRaw = (Get-Content -LiteralPath $pidFile -Raw).Trim()
+        try { $corePid = [int](($pidRaw | ConvertFrom-Json).pid) } catch { [void][int]::TryParse($pidRaw, [ref]$corePid) }
+    }
+    if ($corePid -le 0) {
+        $coreProc = @(Get-SandboxProcesses | Where-Object { $_.ExecutablePath -and $_.ExecutablePath -like '*\mihomo.exe' })
+        if ($coreProc.Count -eq 1) { $corePid = [int]$coreProc[0].ProcessId }
+    }
 
     $cfgText = [IO.File]::ReadAllText((Join-Path $script:StateDir 'runtime\config.yaml'))
     $pipeOk = $cfgText.Contains('external-controller-pipe: ' + $PipePath) -or $cfgText.Contains("external-controller-pipe: '" + $PipePath + "'")
@@ -1038,7 +1186,11 @@ try {
     Restore-Env
     $left = Get-SandboxProcesses
     if ($script:LogFile) {
-        [void](Assert-That 'C.no_processes' ($left.Count -eq 0) ('sandbox processes left=' + $left.Count))
+        $procMethod = if ($script:NativeOk) { 'image path + command line (ntdll)' } else { 'image path only' }
+        [void](Assert-That 'C.no_processes' ($left.Count -eq 0) ('sandbox processes left=' + $left.Count + ' method=' + $procMethod))
+        if (-not $script:NativeOk) {
+            Add-Result 'C.no_processes_cmdline' 'MANUAL' ('command lines unavailable (' + $script:NativeError + '); check Task Manager for browsers whose command line contains proxyctl-p8acc-')
+        }
         $pipeGone = -not ((Get-PipeNames) -contains $PipeName)
         for ($i = 0; $i -lt 10 -and -not $pipeGone; $i++) { Start-Sleep -Milliseconds 500; $pipeGone = -not ((Get-PipeNames) -contains $PipeName) }
         [void](Assert-That 'C.pipe_gone' $pipeGone ('sandbox pipe removed=' + $pipeGone))
