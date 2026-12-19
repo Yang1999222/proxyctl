@@ -216,9 +216,9 @@ export const api = {
   removeSource: (id: string) =>
     req(`/api/sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
   nodes: (source?: string) =>
-    req<{ nodes: NodeRow[] }>(
+    req<{ nodes: NodeRow[] | null }>(
       `/api/nodes${source ? `?source=${encodeURIComponent(source)}` : ""}`,
-    ).then((r) => r.nodes),
+    ).then((r) => (Array.isArray(r.nodes) ? r.nodes : [])),
   select: (node_id: string) =>
     req("/api/select", { method: "POST", body: JSON.stringify({ node_id }) }),
   route: (exit_id: string, transit_id?: string) =>

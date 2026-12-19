@@ -503,7 +503,7 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 		Selected   bool       `json:"selected"`
 		Transit    bool       `json:"transit"`
 	}
-	var rows []nodeRow
+	rows := make([]nodeRow, 0)
 	for _, src := range st.Sources {
 		if filter != "" && src.ID != filter && src.Name != filter {
 			continue
