@@ -20,6 +20,7 @@ import (
 	"github.com/Yang1999222/proxyctl/internal/exitgate"
 	"github.com/Yang1999222/proxyctl/internal/paths"
 	"github.com/Yang1999222/proxyctl/internal/store"
+	"github.com/Yang1999222/proxyctl/internal/testsandbox"
 )
 
 func TestMain(m *testing.M) {
@@ -27,7 +28,7 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Hour)
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	testsandbox.Main(m)
 }
 
 func setupProfilesTestEnv(t *testing.T) (cfgRoot, stateRoot string, chainID string) {

@@ -8,12 +8,11 @@ import (
 	"testing"
 
 	"github.com/Yang1999222/proxyctl/internal/api"
+	"github.com/Yang1999222/proxyctl/internal/testsandbox"
 )
 
 func TestWailsAppShutdownStopsProfilesBeforeCore(t *testing.T) {
-	t.Setenv("PROXYCTL_HOME", t.TempDir())
-	t.Setenv("PROXYCTL_STATE", t.TempDir())
-	t.Setenv("PROXYCTL_DATA", t.TempDir())
+	testsandbox.Setenv(t)
 
 	srv := api.NewInProcessServer()
 	app := NewWailsApp(srv)
@@ -39,6 +38,8 @@ func TestWailsAppShutdownStopsProfilesBeforeCore(t *testing.T) {
 }
 
 func TestWailsAppShutdownNilServerSafe(t *testing.T) {
+	testsandbox.Setenv(t)
+
 	var nilApp *WailsApp
 	nilApp.Shutdown(context.Background())
 
