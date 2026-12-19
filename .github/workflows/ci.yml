@@ -105,6 +105,8 @@ jobs:
         run: ./scripts/package-windows.ps1
       - name: Check first-run setup and configuration preservation
         run: go test ./internal/api -run '^TestWindowsSetup$' -count=1 -v
+      - name: Portable Start Menu shortcut tests
+        run: go test ./internal/winshortcut ./internal/api -run 'Shortcut|NonWindows' -count=1 -timeout=45s -v
       - name: Exercise installer and uninstall
         shell: pwsh
         env:

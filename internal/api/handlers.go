@@ -115,6 +115,9 @@ func (s *Server) ListenAndServe() error {
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/desktop/setup", s.handleDesktopSetup)
+	s.mux.HandleFunc("GET /api/desktop/shortcut", s.handleDesktopShortcutGet)
+	s.mux.HandleFunc("POST /api/desktop/shortcut", s.handleDesktopShortcutPost)
+	s.mux.HandleFunc("DELETE /api/desktop/shortcut", s.handleDesktopShortcutDelete)
 	s.mux.HandleFunc("GET /api/platform", s.handlePlatform)
 	s.mux.HandleFunc("POST /api/init", s.handleInit)
 	s.mux.HandleFunc("GET /api/status", s.handleStatus)

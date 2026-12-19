@@ -99,3 +99,4 @@ go test ./internal/importx -run 'ParseProxyURI|Fixtures' -v
 | [BACKLOG-STATUS.md](./BACKLOG-STATUS.md) | 阶段总览 |
 | [CORE-LOCK.md](./CORE-LOCK.md) | mihomo 版本固定与升级 |
 | [P3-WINDOWS-MANUAL.md](./P3-WINDOWS-MANUAL.md) | Windows pipe / serve 手工签收 |
+| [P6.3-WINDOWS-UNINSTALL.md](./P6.3-WINDOWS-UNINSTALL.md) | Windows 安装版卸载、免安装快捷方式与数据保留手工签收 |

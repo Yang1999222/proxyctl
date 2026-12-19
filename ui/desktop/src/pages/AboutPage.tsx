@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { StitchLayout } from "../components/StitchLayout";
-import { api, type DesktopAppInfo, type DesktopSession, type DesktopUpdateCheck } from "../api";
+import { api, type DesktopAppInfo, type DesktopSession, type DesktopShortcut, type DesktopUpdateCheck } from "../api";
 
 function dash(v?: string | null): string {
   const t = v?.trim();
@@ -22,11 +22,31 @@ export function AboutPage() {
   const [err, setErr] = useState("");
   const [saved, setSaved] = useState("");
   const [copied, setCopied] = useState("");
+  const [shortcut, setShortcut] = useState<DesktopShortcut | null>(null);
+  const [shortcutBusy, setShortcutBusy] = useState(false);
+  const [shortcutMsg, setShortcutMsg] = useState("");
 
   useEffect(() => {
     void api.desktopApp().then(setApp).catch(() => setApp(null));
     void api.desktopSession().then(setSession).catch(() => setSession(null));
+    void api.desktopShortcut().then(setShortcut).catch(() => setShortcut(null));
   }, []);
+
+  async function updateShortcut(kind: "create" | "remove") {
+    setShortcutBusy(true);
+    setShortcutMsg("");
+    setErr("");
+    try {
+      const next = kind === "create" ? await api.createDesktopShortcut() : await api.removeDesktopShortcut();
+      setShortcut(next);
+      setShortcutMsg(kind === "create" ? "已添加到当前用户开始菜单" : "已从开始菜单移除");
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+      void api.desktopShortcut().then(setShortcut).catch(() => {});
+    } finally {
+      setShortcutBusy(false);
+    }
+  }
 
   async function runCheck() {
     setBusy(true);
@@ -96,6 +116,7 @@ export function AboutPage() {
       }
     >
       {copied && <p className="mb-4 font-body-sm text-body-sm text-secondary">{copied}</p>}
+      {err && <p className="mb-4 text-sm text-error">{err}</p>}
 
       <section className="mb-6 overflow-hidden rounded-xl border border-outline-variant">
         <div className="border-b border-outline-variant bg-surface-container px-4 py-2.5">
@@ -129,6 +150,41 @@ export function AboutPage() {
         </table>
       </section>
 
+      {shortcut?.windows && (
+        <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-4">
+          <h2 className="font-title-md text-title-md text-on-surface">开始菜单快捷方式</h2>
+          <p className="mt-2 font-body-sm text-body-sm text-on-surface-variant">
+            写入当前用户开始菜单，指向正在运行的程序，无需管理员权限。安装向导已创建同名快捷方式时不会重复添加；若同名项指向其他路径，程序拒绝覆盖。
+          </p>
+          <p className="mt-2 font-body-sm text-body-sm">
+            {shortcut.owned ? "已指向当前程序。" : shortcut.conflict ? "同名快捷方式指向其他路径，未覆盖。" : "尚未添加。"}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {!shortcut.owned && !shortcut.conflict && (
+              <button
+                type="button"
+                disabled={shortcutBusy}
+                className="rounded-lg bg-primary px-4 py-2 font-label-md text-label-md text-on-primary disabled:opacity-50"
+                onClick={() => void updateShortcut("create")}
+              >
+                {shortcutBusy ? "处理中…" : "添加到开始菜单"}
+              </button>
+            )}
+            {shortcut.owned && (
+              <button
+                type="button"
+                disabled={shortcutBusy}
+                className="rounded-lg border border-outline-variant px-4 py-2 font-label-md text-label-md hover:bg-surface-container-high disabled:opacity-50"
+                onClick={() => void updateShortcut("remove")}
+              >
+                {shortcutBusy ? "处理中…" : "从开始菜单移除"}
+              </button>
+            )}
+          </div>
+          {shortcutMsg && <p className="mt-2 text-sm text-secondary">{shortcutMsg}</p>}
+        </section>
+      )}
+
       <section className="mt-4 rounded-xl border border-outline-variant bg-surface-container-low p-4">
         <h2 className="font-title-md text-title-md text-on-surface">检查更新</h2>
         <button
@@ -139,7 +195,6 @@ export function AboutPage() {
         >
           {busy ? "检查中…" : "检查更新"}
         </button>
-        {err && <p className="mt-2 text-sm text-error">{err}</p>}
         {check && (
           <div className="mt-4 space-y-2 font-body-sm text-body-sm text-on-surface">
             <p>

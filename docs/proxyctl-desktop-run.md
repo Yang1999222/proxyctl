@@ -15,9 +15,11 @@
 3. 首次启动会自动创建本地配置（分配端口与凭据）；若安全校验或初始化失败，可在概览页手动点击「创建配置」。已有配置不会覆盖。前往来源页导入节点，选择线路，应用配置，再启动核心。
 4. 如需补装核心，从托盘完全退出，再运行安装程序并勾选下载。若校验仍失败，请核对自定义环境变量 `PROXYCTL_CORE` 和 `PROXYCTL_CORE_LOCK`。
 
-卸载默认保留数据。选择删除时仅尝试清理默认目录中的 sources.json、桌面偏好、运行配置及其备份和核心日志。自定义目录及其他文件不受影响。
+卸载默认保留数据。选择删除时仅尝试清理默认目录中的 sources.json、桌面偏好、运行配置及其备份和核心日志。自定义目录及其他文件不受影响。交互卸载、静默卸载与免安装包的数据保留步骤见 [P6.3-WINDOWS-UNINSTALL.md](./P6.3-WINDOWS-UNINSTALL.md)。
 
-从源码构建时，在仓库根目录依次使用 PowerShell 7 运行 `./scripts/build-windows.ps1` 与 `./scripts/package-windows.ps1`，打包使用 Inno Setup 6.7.1。安装程序位于 `desktop/build/installer/`。免安装版需将 `proxyctl.exe` 和 `core.lock` 放在一起，并自行准备匹配的 `core/mihomo.exe`。
+从源码构建时，在仓库根目录依次使用 PowerShell 7 运行 `./scripts/build-windows.ps1` 与 `./scripts/package-windows.ps1`，打包使用 Inno Setup 6.7.1。安装程序位于 `desktop/build/installer/`。官方免安装 zip 已包含 `proxyctl-desktop.exe`、`core.lock` 与校验过的 `core/mihomo.exe`，三者须放在同一目录。
+
+免安装包不会自动写入开始菜单。启动后可在概览或关于页为**当前用户**添加快捷方式，无需管理员权限。快捷方式指向正在运行的程序；若开始菜单已有指向其他路径的同名项，程序拒绝覆盖。
 
 ### 免安装 zip 与发布
 
@@ -51,6 +53,7 @@ git push origin v0.1.0-beta.2
 - 重启资源管理器后确认图标恢复，若注册失败则应显示窗口。选择「完全退出」后检查图标、程序及受管核心均已退出。
 - 分别验证两个开关。登录启动只影响当前用户。核心恢复关闭时或上次手动停止后不应启动核心。
 - 在专用测试环境让测试核心异常退出，确认连续两次检查后只提醒一次。正常停止、完全退出时不应提醒。
+- 卸载、数据保留与免安装开始菜单快捷方式：按 [P6.3-WINDOWS-UNINSTALL.md](./P6.3-WINDOWS-UNINSTALL.md) 的 U1–U8、P1–P6 点验。
 
 ## Linux 一次性准备
 
