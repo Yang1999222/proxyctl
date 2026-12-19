@@ -94,6 +94,7 @@ export type TunCapabilities = {
 export type DesktopSession = {
   restore_core_on_launch: boolean;
   update_reminders?: boolean;
+  advanced_features?: boolean;
   last_desired?: string;
 };
 
@@ -170,7 +171,11 @@ export const api = {
   status: () => req<Status>("/api/status"),
   desktopApp: () => req<DesktopAppInfo>("/api/desktop/app"),
   desktopSession: () => req<DesktopSession>("/api/desktop/session"),
-  patchDesktopSession: (body: { restore_core_on_launch?: boolean; update_reminders?: boolean }) =>
+  patchDesktopSession: (body: {
+    restore_core_on_launch?: boolean;
+    update_reminders?: boolean;
+    advanced_features?: boolean;
+  }) =>
     req<DesktopSession>("/api/desktop/session", { method: "PATCH", body: JSON.stringify(body) }),
   desktopUpdateCheck: () =>
     req<DesktopUpdateCheck>("/api/desktop/update-check", { method: "POST", body: "{}" }),

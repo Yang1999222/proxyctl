@@ -3,6 +3,7 @@ import { NavLink } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { api, type Status } from "../api";
 import { ThemeMenu } from "../theme/ThemeMenu";
+import { useAdvanced } from "../lib/advanced";
 
 function ShellFooterLink({ to, children }: { to: string; children: ReactNode }) {
   return (
@@ -23,10 +24,10 @@ function ShellFooterLink({ to, children }: { to: string; children: ReactNode }) 
 }
 
 /** Stitch「proxyctl 桌面 UI（Notion 风格）」侧栏信息架构 */
-/** 路线图 §5：概览 → 住宅槽 → 来源 → 节点 → 测速 → 链路 → 连接 → 诊断 */
-const items = [
+/** 路线图 §5：概览 → 住宅槽（高级）→ 来源 → 节点 → 测速 → 链路 → 连接 → 诊断 */
+const items: { to: string; label: string; icon: string; end?: boolean; advanced?: boolean }[] = [
   { to: "/overview", label: "概览", icon: "dashboard", end: true },
-  { to: "/residential", label: "住宅槽", icon: "cottage" },
+  { to: "/residential", label: "住宅槽", icon: "cottage", advanced: true },
   { to: "/sources", label: "来源", icon: "dns" },
   { to: "/nodes", label: "节点", icon: "hub" },
   { to: "/speedtest", label: "测速", icon: "speed" },
@@ -38,6 +39,7 @@ const items = [
 
 export function Sidebar() {
   const [status, setStatus] = useState<Status | null>(null);
+  const { enabled: advanced } = useAdvanced();
 
   useEffect(() => {
     const tick = () => void api.status().then(setStatus).catch(() => setStatus(null));
@@ -63,7 +65,7 @@ export function Sidebar() {
           </div>
 
           <nav aria-label="主导航" className="flex flex-col gap-0.5">
-            {items.map((item) => (
+            {items.filter((item) => !item.advanced || advanced).map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}

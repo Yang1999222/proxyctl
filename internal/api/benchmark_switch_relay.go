@@ -100,6 +100,9 @@ func (s *Server) handleBenchmarkSwitchRelay(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if !advancedEnabled(e) {
+		body.ResidentialHop = 0
+	}
 	expected := st.Revision
 	if err := switchBenchmarkRelay(&st, body.NodeID, body.SourceID, body.ResidentialHop); err != nil {
 		writeErr(w, http.StatusBadRequest, err)

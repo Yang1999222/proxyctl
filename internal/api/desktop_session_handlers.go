@@ -25,13 +25,14 @@ func (s *Server) handleDesktopSessionPatch(w http.ResponseWriter, r *http.Reques
 	var body struct {
 		RestoreCoreOnLaunch *bool `json:"restore_core_on_launch"`
 		UpdateReminders     *bool `json:"update_reminders"`
+		AdvancedFeatures    *bool `json:"advanced_features"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if body.RestoreCoreOnLaunch == nil && body.UpdateReminders == nil {
-		writeErr(w, http.StatusBadRequest, errors.New("restore_core_on_launch or update_reminders required"))
+	if body.RestoreCoreOnLaunch == nil && body.UpdateReminders == nil && body.AdvancedFeatures == nil {
+		writeErr(w, http.StatusBadRequest, errors.New("restore_core_on_launch, update_reminders or advanced_features required"))
 		return
 	}
 	e, err := openEnv()
@@ -45,6 +46,9 @@ func (s *Server) handleDesktopSessionPatch(w http.ResponseWriter, r *http.Reques
 		}
 		if body.UpdateReminders != nil {
 			sess.UpdateReminders = *body.UpdateReminders
+		}
+		if body.AdvancedFeatures != nil {
+			sess.AdvancedFeatures = *body.AdvancedFeatures
 		}
 	})
 	if err != nil {

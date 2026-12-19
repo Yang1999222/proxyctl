@@ -20,6 +20,7 @@ const (
 type DesktopSession struct {
 	RestoreCoreOnLaunch bool   `json:"restore_core_on_launch"`
 	UpdateReminders     bool   `json:"update_reminders"`
+	AdvancedFeatures    bool   `json:"advanced_features"` // gates residential slots; default off
 	LastDesired         string `json:"last_desired,omitempty"` // running | stopped
 }
 

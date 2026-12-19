@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { StitchLayout } from "../components/StitchLayout";
 import { api } from "../api";
 import { formatDelayLabel } from "../lib/format";
+import { useAdvanced } from "../lib/advanced";
 
 type Scope = "all" | "source" | "per_source_3";
 
@@ -16,6 +17,7 @@ type ResultRow = {
 };
 
 export function SpeedtestPage() {
+  const { enabled: advanced } = useAdvanced();
   const [scope, setScope] = useState<Scope>("all");
   const [resHop, setResHop] = useState("slot1");
   const [busy, setBusy] = useState(false);
@@ -34,8 +36,15 @@ export function SpeedtestPage() {
       setSources(list.map((s) => ({ id: s.id, name: s.name })));
       if (list[0]) setActiveSource(list[0].id);
     });
-    void api.residentialSlots().then(setResSlots).catch(() => setResSlots(null));
   }, []);
+
+  useEffect(() => {
+    if (!advanced) {
+      setResSlots(null);
+      return;
+    }
+    void api.residentialSlots().then(setResSlots).catch(() => setResSlots(null));
+  }, [advanced]);
 
   const resOptions = useMemo(
     () =>
@@ -46,14 +55,15 @@ export function SpeedtestPage() {
     [resSlots?.slots],
   );
 
+  const residentialHop = () => (advanced ? Number(resHop.replace(/^slot/, "")) || 1 : undefined);
+
   async function setRelay(nodeID: string, sourceName: string) {
-    const hop = Number(resHop.replace(/^slot/, "")) || 1;
     const src = sources.find((s) => s.name === sourceName);
     try {
       await api.benchmarkSwitchRelay({
         node_id: nodeID,
         source_id: src?.id,
-        residential_hop: hop,
+        residential_hop: residentialHop(),
       });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -66,11 +76,10 @@ export function SpeedtestPage() {
     setBenchMeta("");
     setRows([]);
     try {
-      const hop = Number(resHop.replace(/^slot/, "")) || 1;
       const bench = await api.benchmarkRelays({
         scope,
         source_id: scope === "source" ? activeSource : undefined,
-        residential_hop: hop,
+        residential_hop: residentialHop(),
         max_per_source: scope === "per_source_3" ? 3 : undefined,
         limit: 20,
         top_bandwidth_n: topBandwidthN > 0 ? topBandwidthN : undefined,
@@ -172,20 +181,22 @@ export function SpeedtestPage() {
             ))}
           </select>
         </label>
-        <label className="font-label-md text-label-md text-on-surface-variant">
-          住宅验证跳
-          <select
-            className="mt-1 block min-w-[12rem] rounded-lg border border-outline-variant bg-surface px-2 py-1.5 font-body-sm"
-            value={resHop}
-            onChange={(e) => setResHop(e.target.value)}
-          >
-            {resOptions.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {advanced && (
+          <label className="font-label-md text-label-md text-on-surface-variant">
+            住宅验证跳
+            <select
+              className="mt-1 block min-w-[12rem] rounded-lg border border-outline-variant bg-surface px-2 py-1.5 font-body-sm"
+              value={resHop}
+              onChange={(e) => setResHop(e.target.value)}
+            >
+              {resOptions.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button
           type="button"
           disabled={busy}
@@ -211,7 +222,7 @@ export function SpeedtestPage() {
             <tr>
               <th className="px-3 py-2">节点</th>
               <th className="px-3 py-2">直连 delay</th>
-              <th className="px-3 py-2">住宅</th>
+              {advanced && <th className="px-3 py-2">住宅</th>}
               <th className="px-3 py-2">带宽 MB/s</th>
               <th className="px-3 py-2">操作</th>
             </tr>
@@ -219,7 +230,7 @@ export function SpeedtestPage() {
           <tbody className="divide-y divide-outline-variant/60">
             {rows.length === 0 && !busy && (
               <tr>
-                <td colSpan={5} className="px-3 py-8 text-center text-outline">
+                <td colSpan={advanced ? 5 : 4} className="px-3 py-8 text-center text-outline">
                   点击「开始测速」加载排行
                 </td>
               </tr>
@@ -233,7 +244,7 @@ export function SpeedtestPage() {
                 <td className="px-3 py-2 font-mono-md">
                   {formatDelayLabel({ delay_ms: r.direct_delay_ms })}
                 </td>
-                <td className="px-3 py-2">{r.res_ok}</td>
+                {advanced && <td className="px-3 py-2">{r.res_ok}</td>}
                 <td className="px-3 py-2 text-outline">{r.speed_mb_s}</td>
                 <td className="px-3 py-2">
                   <button

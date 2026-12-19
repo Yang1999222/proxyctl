@@ -52,6 +52,9 @@ func (s *Server) handleBenchmarkRelays(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if !advancedEnabled(e) {
+		body.ResidentialHop = 0
+	}
 
 	sourceFilter := sourceFilterForBenchmark(strings.TrimSpace(body.Scope), body.SourceID)
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
