@@ -1,6 +1,6 @@
 # P8 真实节点验收套件（出口漂移 → 熔断 → 确认锚点解锁）
 
-> **状态**：套件已就绪，等待真实节点。`-SelfTest` 已在无节点条件下跑通全部管线（见 §6）。  
+> **状态**：真实节点验收自动项全部通过（US → MX，63 PASS / 0 FAIL / 3 MANUAL，见 §8）；`-SelfTest` 见 §6。  
 > **脚本**：[`scripts/p8-real-node-acceptance.ps1`](../scripts/p8-real-node-acceptance.ps1)（Windows PowerShell 5.1 兼容，纯 ASCII）。  
 > **对照**：[P8-DESIGN.md](./P8-DESIGN.md) §3–§5、§9；[P8-VERIFICATION-REPORT.md](./P8-VERIFICATION-REPORT.md) §5「本次未覆盖的场景」；[CORE-LOCK.md](./CORE-LOCK.md)；[P3-WINDOWS-MANUAL.md](./P3-WINDOWS-MANUAL.md)。
 
@@ -132,7 +132,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-accepta
 
 ### S5：链路内探针不可达 → 连续 3 次 unknown → 熔断
 
-1. 将锚定环境的链路换成一个 RFC 5737 文档地址（`192.0.2.1`，不可路由）的单跳链路——无需真实节点，因此自检模式也会跑。
+1. 保持 S3 重新启动的隔离浏览器运行（监督器只巡检运行中的浏览器），将锚定环境的链路换成一个 RFC 5737 文档地址（`192.0.2.1`，不可路由）的单跳链路——无需真实节点，因此自检模式也会跑。真实节点运行中若没有浏览器在运行（`-SkipBrowserLaunch` 或 S3 重启失败），`S5.unknown_streak_break` 记 SKIP 并说明原因。
 2. `S5.no_direct_fallback`：经监听器访问 trace **必须失败**（成功即说明回退了 DIRECT，违反红线）。
 3. `S5.single_unknown_refuses`：单次 unknown 预检即拒绝（P7 fail-closed）。
 4. 在 `3 × ceil(1.1 × interval) + 3 × timeout + 30s` 内期望 `violation = probe_unknown` 的熔断，且 listener 变为 `REJECT`。真实节点运行中未熔断记 FAIL；`-SelfTest` 下此项记 SKIP（监督器只巡检运行中的隔离浏览器，而自检无真实出口，启动被 fail-closed 拒绝，无环境可监督），由真实节点运行验证。
@@ -212,3 +212,26 @@ WMI 服务卡死时，`Get-CimInstance` / `Get-NetTCPConnection`（同样走 CIM
 - 输出中的本机路径替换为 `%TEMP%` / `%LOCALAPPDATA%` / `%APPDATA%` / `%USERPROFILE%`。
 - 环境监听器的明文代理凭据只通过 `POST /api/profiles/{id}/proxy-url`（唯一允许返回明文的接口）取到内存，用于本机连通性校验，不落盘、不打印。
 - 运行结束后建议清掉会话里的 `PROXYCTL_ACCEPT_NODE_*` 变量。
+
+---
+
+## 8. 真实节点验收结果
+
+2026-12-19，Windows，`main@0e36dfc` 起的脚本，非交互运行，`monitor_interval_sec=30`、`timeout_sec=10`。节点 A 出口 **US**，节点 B 出口 **MX**（均经本工具预检探针确认；节点身份不记录）。
+
+首轮：61 PASS / 1 FAIL（`S5.unknown_streak_break`）。原因是脚本在 S5 前停止了浏览器，监督范围内没有环境，属于脚本问题，不是出口守卫缺陷；改为保留 S3 浏览器后复跑：
+
+| 场景 | PASS | FAIL | MANUAL | SKIP | INFO |
+|------|------|------|--------|------|------|
+| P 沙箱/核心/红线 | 17 | 0 | 0 | 0 | 1 |
+| S1 US 锚点启动 | 11 | 0 | 1 | 0 | 2 |
+| S2 漂移 → 熔断 | 12 | 0 | 1 | 0 | 4 |
+| S3 confirm-anchor → MX | 10 | 0 | 1 | 0 | 1 |
+| S4 CN / 不支持地区 | 0 | 0 | 0 | 2 | 0 |
+| S5 连续 unknown | 9 | 0 | 0 | 0 | 1 |
+| C 清理 | 4 | 0 | 0 | 0 | 0 |
+| **合计** | **63** | **0** | **3** | **2** | **9** |
+
+要点：`S2.supervisor_drift` 由真实监督器在 33s 内以 `country_drift`（观测 MX）合闸，listener 编译为 `REJECT`、经监听器流量被阻断、预检/启动 403；`S5.unknown_streak_break` 在 90s 内以 `probe_unknown` 合闸并编译 `REJECT`，断链期间无 DIRECT 回退；各场景审计报告无泄漏。
+
+剩余人工项：`S1.browser_exit`（浏览器出口 US）、`S2.bridge_lock`（真实合闸后刷新页面应失败）、`S3.browser_exit`（重启后出口 MX）——用 `-Interactive` 复跑确认。S4 两项 SKIP：本次无出口在中国大陆或不支持地区的可用节点。主机层负向探测（IPv6 直连、UDP/53、STUN）取决于本机防火墙，记 INFO。

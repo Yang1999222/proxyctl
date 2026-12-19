@@ -1140,7 +1140,7 @@ try {
 
     # -------- S5
     Write-Section 'S5 unreachable probe through the chain -> 3 unknowns -> break'
-    if ($browserUp) { [void](Invoke-Api 'POST' ('/api/profiles/' + $anchored + '/stop') @{}); $browserUp = $false }
+    # The browser from S3 stays up: the supervisor only watches profiles with a running isolated browser.
     $null = Invoke-Api 'POST' ('/api/profiles/' + $anchored + '/confirm-anchor') @{}
     $put = Update-Profile $anchored 'acc-anchored' $chainDead $null
     [void](Assert-That 'S5.chain_dead' ($put.Status -eq 200) ('PUT chain -> unreachable TEST-NET hop HTTP ' + $put.Status))
@@ -1152,6 +1152,8 @@ try {
         Add-Result 'S5.unknown_streak_break' 'SKIP' '-SkipSupervisorWait'
     } elseif ($SelfTest) {
         Add-Result 'S5.unknown_streak_break' 'SKIP' 'selftest: the supervisor only watches profiles with a running isolated browser, and selftest has no real exit so launches are refused fail-closed; verified in the real-node run'
+    } elseif (-not $browserUp) {
+        Add-Result 'S5.unknown_streak_break' 'SKIP' 'no isolated browser running (S3 relaunch skipped or failed); the supervisor only watches running browsers'
     } else {
         $window = (3 * [int][Math]::Ceiling($MonitorIntervalSec * 1.1)) + (3 * $ProbeTimeoutSec) + 30
         Write-Log ('waiting up to ' + $window + 's for 3 consecutive unknown probes')
