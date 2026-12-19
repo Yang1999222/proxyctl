@@ -757,8 +757,10 @@ export function diagnosticsFromUI(
 export type ImportCandidate = {
   id: string;
   label: string;
+  name: string;
   path: string;
   node_count: number;
+  skipped_count?: number;
   location: string;
   supported: boolean;
   unavailable_reason?: string;
