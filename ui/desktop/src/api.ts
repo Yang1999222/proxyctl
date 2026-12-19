@@ -105,6 +105,13 @@ export type DesktopAppInfo = {
   manifest_default_url: string;
 };
 
+export type DesktopShortcut = {
+  windows: boolean;
+  present?: boolean;
+  owned?: boolean;
+  conflict?: boolean;
+};
+
 export type DesktopUpdateAsset = {
   name: string;
   url: string;
@@ -163,6 +170,11 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   desktopSetup: () =>
     req<{ windows: boolean; needs_init?: boolean; core?: "verified" | "missing" | "invalid" }>("/api/desktop/setup"),
+  desktopShortcut: () => req<DesktopShortcut>("/api/desktop/shortcut"),
+  createDesktopShortcut: () =>
+    req<DesktopShortcut>("/api/desktop/shortcut", { method: "POST", body: "{}" }),
+  removeDesktopShortcut: () =>
+    req<DesktopShortcut>("/api/desktop/shortcut", { method: "DELETE" }),
   init: (auto_port?: boolean) =>
     req<{ user: string; port?: number; auto_port?: boolean }>("/api/init", {
       method: "POST",

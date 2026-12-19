@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 import { Link } from "react-router-dom";
-import { api, type Status } from "../api";
+import { api, type DesktopShortcut, type Status } from "../api";
 import { PowerCard } from "../components/HomeCards";
 import { StitchLayout } from "../components/StitchLayout";
 import { StatusBadge } from "../components/StatusBadge";
@@ -22,6 +22,7 @@ const SETUP_STEPS: { id: string; title: string; href: string; done: (s: Status |
 
 export function HomePage() {
   const [setup, setSetup] = useState<Awaited<ReturnType<typeof api.desktopSetup>> | null>(null);
+  const [shortcut, setShortcut] = useState<DesktopShortcut | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
@@ -43,6 +44,7 @@ export function HomePage() {
   useEffect(() => {
     let active = true;
     void api.desktopSetup().then((s) => { if (active) setSetup(s); }).catch(() => {});
+    void api.desktopShortcut().then((s) => { if (active) setShortcut(s); }).catch(() => {});
     return () => { active = false; };
   }, []);
 
@@ -104,13 +106,36 @@ export function HomePage() {
               <h3 className="font-medium">02　{setup?.core === "verified" ? "核心校验通过" :
                 setup?.core === "missing" ? "尚未安装核心" : "核心校验未通过"}</h3>
               <p className="mt-2 text-sm leading-6 text-on-surface-variant">
-                {missingCore ? "请从托盘完全退出，重新运行安装向导，勾选下载 Mihomo 核心。也可先完成本地配置。" :
+                {missingCore ? "请从托盘完全退出。安装版可重新运行安装向导并勾选下载 Mihomo；免安装包请确认程序目录中有 core.lock 与 core\\mihomo.exe。也可先完成本地配置。" :
                   "已核对 SHA-256。启动时会再次核对文件与版本。"}
               </p>
             </div>
           </div>
           {!needsInit && <Link className="text-sm font-medium text-secondary underline" to="/sources">前往来源页导入节点 →</Link>}
         </section>
+      )}
+      {shortcut?.windows && !shortcut.owned && (
+        <Banner
+          kind="warn"
+          action={
+            shortcut.conflict ? undefined : (
+              <GhostButton
+                disabled={!!busy}
+                onClick={() =>
+                  void run("开始菜单快捷方式", async () => {
+                    setShortcut(await api.createDesktopShortcut());
+                  })
+                }
+              >
+                添加到开始菜单
+              </GhostButton>
+            )
+          }
+        >
+          {shortcut.conflict
+            ? "开始菜单里已有指向其他位置的 proxyctl 快捷方式，未覆盖。可在关于页查看状态。"
+            : "可将当前程序添加到当前用户开始菜单，无需管理员权限。"}
+        </Banner>
       )}
       {err && !needsInit && (
         <Banner kind="warn" action={<GhostButton onClick={() => void run("初始化", api.init)}>初始化 store</GhostButton>}>

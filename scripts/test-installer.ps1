@@ -22,10 +22,13 @@ if ((Get-FileHash -LiteralPath "$dest/core/mihomo.exe").Hash -ne $lock.sha256) {
 if ((Get-FileHash -LiteralPath "$dest/proxyctl.exe").Hash -ne (Get-FileHash -LiteralPath 'desktop/build/bin/proxyctl.exe').Hash) { throw 'Installed desktop digest mismatch' }
 $link = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'proxyctl.lnk'
 if (-not (Test-Path -LiteralPath $link)) { throw 'Missing shortcut' }
+$startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'proxyctl\proxyctl.lnk'
+if (-not (Test-Path -LiteralPath $startMenu)) { throw 'Missing Start Menu shortcut' }
 New-Item -ItemType Directory -Path (Split-Path -Parent $settings) -Force | Out-Null
 Set-Content -LiteralPath $settings -Value 'preserve-on-uninstall'
 Invoke-SetupTest "$dest/unins000.exe" ''
-if ((Test-Path -LiteralPath $link) -or (Test-Path -LiteralPath "$dest/proxyctl.exe") -or
+if ((Test-Path -LiteralPath $link) -or (Test-Path -LiteralPath $startMenu) -or
+    (Test-Path -LiteralPath "$dest/proxyctl.exe") -or
     (Test-Path -LiteralPath "$dest/core/mihomo.exe") -or (Get-Content -LiteralPath $settings) -ne 'preserve-on-uninstall') {
     throw 'Uninstall or preservation check failed'
 }
