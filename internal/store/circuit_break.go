@@ -34,7 +34,7 @@ func LoadCircuitBreak(stateRoot, profileID string) (*CircuitBreakState, error) {
 		return nil, fmt.Errorf("无效的环境 ID：%q", profileID)
 	}
 	path := circuitBreakPath(stateRoot, profileID)
-	b, err := os.ReadFile(path)
+	b, err := readFileRetry(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -92,7 +92,7 @@ func ClearCircuitBreak(stateRoot, profileID string) error {
 	if !ValidProfileID(profileID) {
 		return fmt.Errorf("无效的环境 ID：%q", profileID)
 	}
-	err := os.Remove(circuitBreakPath(stateRoot, profileID))
+	err := removeRetry(circuitBreakPath(stateRoot, profileID))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

@@ -247,11 +247,13 @@ func (s *Supervisor) Watching(profileID string) bool {
 }
 
 // StopAll cancels every monitoring loop and any pending wake flush, then waits up to
-// timeout for loop goroutines to exit. Returns false if the wait timed out.
+// timeout for loop goroutines and an already-running wake flush to exit. Returns false
+// if the wait timed out.
 func (s *Supervisor) StopAll(timeout time.Duration) bool {
 	if s == nil {
 		return true
 	}
+	deadline := time.Now().Add(timeout)
 	s.mu.Lock()
 	for id, w := range s.watchers {
 		w.cancel()
@@ -259,12 +261,16 @@ func (s *Supervisor) StopAll(timeout time.Duration) bool {
 	}
 	s.mu.Unlock()
 
+	var flushing chan struct{}
 	s.wakeMu.Lock()
 	if s.wakeTimer != nil && s.wakeTimer.Stop() {
 		if s.wakeDone != nil {
 			close(s.wakeDone)
 		}
 		s.wakeDone = nil
+	} else {
+		// Timer already fired: flushWake may still be persisting a break / recompiling.
+		flushing = s.wakeDone
 	}
 	s.wakeTimer = nil
 	s.wakeProfiles = nil
@@ -277,8 +283,16 @@ func (s *Supervisor) StopAll(timeout time.Duration) bool {
 	}()
 	select {
 	case <-done:
+	case <-time.After(time.Until(deadline)):
+		return false
+	}
+	if flushing == nil {
 		return true
-	case <-time.After(timeout):
+	}
+	select {
+	case <-flushing:
+		return true
+	case <-time.After(time.Until(deadline)):
 		return false
 	}
 }
