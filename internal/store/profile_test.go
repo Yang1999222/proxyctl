@@ -209,9 +209,9 @@ func TestProfileCRUDAndRedaction(t *testing.T) {
 		t.Fatal("expected profile port collision error")
 	}
 
-	// Redaction MUST NOT leak Auth.Password
+	// Redaction MUST NOT leak Auth.Username or Auth.Password
 	pub := RedactProfile(p, s)
-	if pub.Listen != "127.0.0.1" || pub.Username != p.Auth.Username || !pub.ChainValid || pub.ChainName != "us-chain" {
+	if pub.Listen != "127.0.0.1" || !pub.ChainValid || pub.ChainName != "us-chain" {
 		t.Fatalf("unexpected public view: %+v", pub)
 	}
 	rawJSON, err := json.Marshal(pub)
@@ -220,6 +220,9 @@ func TestProfileCRUDAndRedaction(t *testing.T) {
 	}
 	if strings.Contains(string(rawJSON), p.Auth.Password) {
 		t.Fatalf("password leaked in BrowserProfilePublic JSON: %s", rawJSON)
+	}
+	if p.Auth.Username != "" && strings.Contains(string(rawJSON), p.Auth.Username) {
+		t.Fatalf("username leaked in BrowserProfilePublic JSON: %s", rawJSON)
 	}
 
 	// Update preserves ID, Auth, CreatedAt and allows port change

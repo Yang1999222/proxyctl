@@ -72,6 +72,9 @@ func assertNoProfileSecret(t *testing.T, rec *httptest.ResponseRecorder, p store
 	if p.Auth.Password == "" || strings.Contains(rec.Body.String(), p.Auth.Password) {
 		t.Fatal("security violation: profile response leaked password")
 	}
+	if p.Auth.Username == "" || strings.Contains(rec.Body.String(), p.Auth.Username) {
+		t.Fatal("security violation: profile response leaked username")
+	}
 	if strings.Contains(rec.Body.String(), "node_secret_password") || strings.Contains(rec.Body.String(), "global_secret_password") {
 		t.Fatal("security violation: profile response leaked node/global credentials")
 	}
@@ -333,6 +336,9 @@ func TestProfileAIPresetLaunchRefusedOutsideSupportedArea(t *testing.T) {
 		}
 		if strings.Contains(rec.Body.String(), prof.Auth.Password) {
 			t.Fatalf("security violation: %s response leaked password", action)
+		}
+		if strings.Contains(rec.Body.String(), prof.Auth.Username) {
+			t.Fatalf("security violation: %s response leaked username", action)
 		}
 		return rec, out
 	}

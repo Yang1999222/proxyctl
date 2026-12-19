@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -143,6 +144,9 @@ func TestRedactProfileProjectsActiveCircuitBreak(t *testing.T) {
 	}
 	if jsonContainsKey(b, "secret-pass") {
 		t.Fatal("password leaked")
+	}
+	if strings.Contains(string(b), `"username"`) {
+		t.Fatal("username field leaked")
 	}
 }
 

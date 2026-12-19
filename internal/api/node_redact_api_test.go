@@ -47,7 +47,7 @@ func TestStatusSourcesNodesNeverLeakNodeUsername(t *testing.T) {
 	}
 	st := store.Store{
 		Version: store.Version, Revision: 1, Port: store.DefaultPort,
-		Auth: store.Auth{Username: "localproxy", Password: "localpass"},
+		Auth:     store.Auth{Username: "localproxy", Password: "localpass"},
 		Selected: node.ID,
 		Sources: []store.Source{{
 			ID: "s1", Name: "test-sub", Kind: store.SourceKindFile, Nodes: []store.Node{node},
@@ -66,9 +66,9 @@ func TestStatusSourcesNodesNeverLeakNodeUsername(t *testing.T) {
 			t.Fatalf("%s status=%d body=%s", ep, rec.Code, rec.Body.String())
 		}
 		body := rec.Body.String()
-		for _, leak := range []string{secretUser, secretPass} {
+		for _, leak := range []string{secretUser, secretPass, "localproxy", "localpass"} {
 			if strings.Contains(body, leak) {
-				t.Fatalf("security violation: %s leaked node credential %q: %s", ep, leak, body)
+				t.Fatalf("security violation: %s leaked credential %q: %s", ep, leak, body)
 			}
 		}
 	}

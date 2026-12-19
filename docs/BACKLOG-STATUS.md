@@ -108,6 +108,7 @@
 | 事项 | 状态 | 范围 |
 |---|---|---|
 | 节点用户名在 API 响应中脱敏 | ✅ | `store.RedactNode` 掩码节点 `config.username`；`GET /api/status`、`/api/sources`、`/api/nodes` 经既有 redact 路径不再泄漏；显式 `POST /api/proxy-url` / `POST /api/profiles/{id}/proxy-url` 仍为唯一返回明文凭据的路径 |
+| 本机/环境代理用户名不在 API 与界面展示 | ✅ | `GET /api/status`、`POST /api/init`、环境公开视图与 `GET /api/connections` 不返回代理用户名或密码；连接页/环境页/审计抽屉不再渲染用户名；反向测试覆盖 status/profile/connections 载荷与 UI 源码；显式复制代理地址行为不变 |
 
 ## 暂缓（Deferred，不进主线）
 

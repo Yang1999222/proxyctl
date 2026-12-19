@@ -116,7 +116,7 @@ func TestProfileNegativeProbesAndAuditReportRedacted(t *testing.T) {
 	if !ok || diskProf.Auth.Password == "" {
 		t.Fatalf("profile %s missing on disk or without password", profID)
 	}
-	secrets := []string{diskProf.Auth.Password, "global_secret_password", "node_secret_password", "203.0.113.10", auditFakeMappedIP, "192.168.77.5"}
+	secrets := []string{diskProf.Auth.Password, diskProf.Auth.Username, "global_u", "global_secret_password", "node_secret_password", "203.0.113.10", auditFakeMappedIP, "192.168.77.5"}
 
 	// Report before any probe run must not trigger probes.
 	recPre := httptest.NewRecorder()

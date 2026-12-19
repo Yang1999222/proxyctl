@@ -53,14 +53,55 @@ func FetchConnections(ctx context.Context, c Controller) (*ConnectionsSnapshot, 
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("connections: HTTP %d %s", res.StatusCode, strings.TrimSpace(string(body)))
 	}
+	redacted, err := redactConnectionsJSON(body)
+	if err != nil {
+		return nil, err
+	}
 	var snap ConnectionsSnapshot
-	if err := json.Unmarshal(body, &snap); err != nil {
+	if err := json.Unmarshal(redacted, &snap); err != nil {
 		return nil, err
 	}
 	if snap.Connections == nil {
 		snap.Connections = []Connection{}
 	}
 	return &snap, nil
+}
+
+// redactConnectionsJSON strips proxy authentication fields that mihomo may include
+// on /connections (inboundUser, username, password, user).
+func redactConnectionsJSON(body []byte) ([]byte, error) {
+	var raw any
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, err
+	}
+	stripConnectionSecrets(raw)
+	return json.Marshal(raw)
+}
+
+func stripConnectionSecrets(v any) {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, child := range t {
+			if connectionSecretKey(k) {
+				delete(t, k)
+				continue
+			}
+			stripConnectionSecrets(child)
+		}
+	case []any:
+		for _, child := range t {
+			stripConnectionSecrets(child)
+		}
+	}
+}
+
+func connectionSecretKey(k string) bool {
+	switch strings.ToLower(strings.TrimSpace(k)) {
+	case "username", "password", "passwd", "user", "inbounduser", "inbound_user", "auth":
+		return true
+	default:
+		return strings.Contains(strings.ToLower(k), "password")
+	}
 }
 
 // CloseConnection DELETEs one mihomo connection by id.

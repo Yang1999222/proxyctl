@@ -123,6 +123,9 @@ func TestProfileSupportedAreaEnforcedOnPreflightAndLaunch(t *testing.T) {
 		if strings.Contains(rec.Body.String(), prof.Auth.Password) {
 			t.Fatalf("security violation: %s response leaked password", action)
 		}
+		if strings.Contains(rec.Body.String(), prof.Auth.Username) {
+			t.Fatalf("security violation: %s response leaked username", action)
+		}
 		if strings.Contains(out.Error, egressIP) || strings.Contains(out.Gate.Reason, egressIP) {
 			t.Fatalf("%s reason leaked full egress IP: error=%q reason=%q", action, out.Error, out.Gate.Reason)
 		}
