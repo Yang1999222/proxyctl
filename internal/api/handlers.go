@@ -299,6 +299,15 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// importResponse reports an import without node credentials.
+func importResponse(res importx.Result) map[string]any {
+	return map[string]any{
+		"source":   redactSource(res.Source),
+		"warnings": res.Warns,
+		"skip":     importx.SummarizeSkips(res.Source.Skipped),
+	}
+}
+
 func redactSource(src store.Source) store.Source {
 	out := src
 	out.Nodes = make([]store.Node, len(src.Nodes))
@@ -380,7 +389,7 @@ func (s *Server) handleSourceAdd(w http.ResponseWriter, r *http.Request) {
 		}
 		res.Source.Interval = body.Interval
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"source": redactSource(res.Source), "warnings": res.Warns})
+	writeJSON(w, http.StatusOK, importResponse(res))
 }
 
 func (s *Server) handleSourceUpdate(w http.ResponseWriter, r *http.Request) {
@@ -418,7 +427,7 @@ func (s *Server) handleSourceUpdate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"source": redactSource(res.Source), "warnings": res.Warns})
+	writeJSON(w, http.StatusOK, importResponse(res))
 }
 
 func (s *Server) fetchAndUpsert(name, id, rawURL string, direct, insecureHTTP bool) (importx.Result, error) {
@@ -663,7 +672,7 @@ func (s *Server) handleImportLocal(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"source": redactSource(res.Source), "warnings": res.Warns})
+	writeJSON(w, http.StatusOK, importResponse(res))
 }
 
 func (s *Server) handleImportURI(w http.ResponseWriter, r *http.Request) {
@@ -704,7 +713,7 @@ func (s *Server) handleImportURI(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"source": redactSource(res.Source), "warnings": res.Warns})
+	writeJSON(w, http.StatusOK, importResponse(res))
 }
 
 func (s *Server) handleImportYAML(w http.ResponseWriter, r *http.Request) {
@@ -749,7 +758,7 @@ func (s *Server) handleImportYAML(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"source": redactSource(res.Source), "warnings": res.Warns})
+	writeJSON(w, http.StatusOK, importResponse(res))
 }
 
 // The core executable is never taken from API requests; only PROXYCTL_CORE,

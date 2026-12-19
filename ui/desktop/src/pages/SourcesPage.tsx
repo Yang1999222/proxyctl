@@ -1,6 +1,7 @@
 import { FormEvent, forwardRef, useEffect, useId, useRef, useState } from "react";
 import { PageHeader, StitchLayout } from "../components/StitchLayout";
 import { api, type Source } from "../api";
+import { formatSkipSummary, summarizeIssues } from "../lib/skipSummary";
 
 function formatFetchVia(v?: string): string {
   if (!v || v === "route") return "经链路";
@@ -33,8 +34,8 @@ function sourceSummaryLine(s: Source): string {
     formatKind(s.kind),
     `${s.nodes.length} 个节点`,
   ];
-  const skip = s.skipped?.length ?? 0;
-  if (skip > 0) parts.push(`跳过 ${skip}`);
+  const skipped = formatSkipSummary(summarizeIssues(s.skipped));
+  if (skipped) parts.push(skipped);
   parts.push(formatFetchVia(s.fetch_via));
   parts.push(formatUpdated(s.updated_at));
   return parts.join(" · ");

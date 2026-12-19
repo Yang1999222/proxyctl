@@ -44,11 +44,19 @@ type Node struct {
 	Meta   *NodeMeta      `json:"meta,omitempty"`
 }
 
+// NodeIssue kinds separate dedup skips from protocol and validation skips.
+const (
+	IssueDuplicate   = "duplicate"
+	IssueUnsupported = "unsupported"
+	IssueInvalid     = "invalid"
+)
+
 // NodeIssue describes a skipped import candidate without leaking credentials.
 type NodeIssue struct {
 	Index  int    `json:"index,omitempty"`
 	Name   string `json:"name,omitempty"`
 	Type   string `json:"type,omitempty"`
+	Kind   string `json:"kind,omitempty"`
 	Reason string `json:"reason"`
 }
 
