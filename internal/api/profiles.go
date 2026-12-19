@@ -131,6 +131,7 @@ func (ps *profileService) viewOf(p store.BrowserProfile, st store.Store, statuse
 type profileInputBody struct {
 	Name        string                 `json:"name"`
 	Notes       string                 `json:"notes"`
+	Preset      string                 `json:"preset"`
 	ChainID     string                 `json:"chain_id"`
 	Browser     string                 `json:"browser"`
 	Port        int                    `json:"port"`
@@ -195,6 +196,7 @@ func (s *Server) handleProfileCreate(w http.ResponseWriter, r *http.Request) {
 	p, err := st.CreateProfile(store.BrowserProfile{
 		Name:        body.Name,
 		Notes:       body.Notes,
+		Preset:      body.Preset,
 		ChainID:     body.ChainID,
 		Browser:     body.Browser,
 		Port:        body.Port,
@@ -256,6 +258,10 @@ func (s *Server) handleProfileUpdate(w http.ResponseWriter, r *http.Request) {
 	cur, _, ok := st.FindProfile(id)
 	if !ok {
 		writeErr(w, http.StatusNotFound, fmt.Errorf("隔离环境不存在：%s", id))
+		return
+	}
+	if preset, err := store.NormalizeProfilePreset(body.Preset); err != nil || (preset != "" && preset != cur.Preset) {
+		writeErr(w, http.StatusBadRequest, errors.New("preset 仅可在创建环境时指定"))
 		return
 	}
 	if body.Port != 0 && body.Port != cur.Port && s.profiles.mgr.IsRunning(cur.ID) {

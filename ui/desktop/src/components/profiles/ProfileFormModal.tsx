@@ -83,6 +83,31 @@ export function ProfileFormModal({
                 基本信息与链路绑定
               </legend>
 
+              <label className="block font-label-md text-label-md text-on-surface-variant">
+                环境预设
+                <select
+                  value={form.preset}
+                  disabled={!!editing}
+                  onChange={(e) => {
+                    const preset = e.target.value === "ai" ? "ai" : "";
+                    patch({
+                      preset,
+                      require_supported_area: preset === "ai",
+                      exit_enabled: preset === "ai" ? true : form.exit_enabled,
+                    });
+                  }}
+                  className="mt-1 w-full rounded-lg border border-outline-variant bg-surface px-2.5 py-1.5 font-body-sm text-body-sm text-on-surface disabled:opacity-60"
+                >
+                  <option value="">通用</option>
+                  <option value="ai">AI（Claude 等，默认校验支持地区）</option>
+                </select>
+                {editing && (
+                  <span className="mt-0.5 block font-label-sm text-label-sm text-outline">
+                    预设仅在创建时指定，之后不可更改。
+                  </span>
+                )}
+              </label>
+
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block font-label-md text-label-md text-on-surface-variant">
                   环境名称 *
@@ -186,6 +211,34 @@ export function ProfileFormModal({
                   </span>
                 </span>
               </label>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-outline-variant bg-surface-container-low p-3">
+                <input
+                  type="checkbox"
+                  checked={form.require_supported_area}
+                  onChange={(e) => patch({ require_supported_area: e.target.checked })}
+                  className="mt-0.5 h-4 w-4 rounded border-outline-variant text-primary-container"
+                />
+                <span className="block">
+                  <span className="block font-body-sm text-body-sm font-medium text-on-surface">
+                    仅允许 Anthropic 支持地区出口{form.preset === "ai" ? "（AI 预设默认开启）" : ""}
+                  </span>
+                  <span className="mt-0.5 block font-label-sm text-label-sm text-on-surface-variant">
+                    出口国家/地区不在支持清单、或无法判定国家时拒绝启动；运行中由出口守卫持续校验。
+                  </span>
+                </span>
+              </label>
+
+              {form.preset === "ai" && !form.require_supported_area && (
+                <p className="font-label-sm text-label-sm text-amber-700 dark:text-amber-300">
+                  已关闭支持地区校验：出口位于不支持地区时浏览器仍会启动，可能导致 AI 账号被限制。
+                </p>
+              )}
+              {form.require_supported_area && !form.exit_enabled && (
+                <p className="font-label-sm text-label-sm text-amber-700 dark:text-amber-300">
+                  支持地区校验依赖出口门禁，请同时开启上方的强制校验。
+                </p>
+              )}
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block font-label-md text-label-md text-on-surface-variant">

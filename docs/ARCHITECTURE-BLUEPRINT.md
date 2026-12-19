@@ -87,7 +87,7 @@ sequenceDiagram
 1. **统一配置与熔断状态模型（`internal/store/profile.go`）**
    - 扩展 `ExitPolicy`：
      - `AnchorMode string`（`any` | `country` | `region` | `city` | `static`，默认 `any`）
-     - `RequireSupportedArea *bool`（**已拍板**：仅当配置绑定 AI 规则预设或显式开启时默认 `true`，普通未绑定配置为 `false`；而离线 `CN_IPV4_CIDRS` 一票否决对所有启用 `ExitPolicy` 的配置均生效）
+     - `RequireSupportedArea *bool`（**已拍板**：以 `preset: "ai"` 创建的配置由后端默认 `true`（可按配置显式关闭，已有配置不迁移），其他配置默认 `false`，可显式开启；而离线 `CN_IPV4_CIDRS` 一票否决对所有启用 `ExitPolicy` 的配置均生效）
      - `MonitorIntervalSec int`（`-1` 禁用，`0` 使用默认 `60s`，正数钳制在 `30..600s`）
      - `CloseBrowserOnBreak bool`（**已拍板**：默认 `false`；熔断时仅锁定 `Bridge` 返回 503 并切断 Mihomo 隧道，不强制杀浏览器进程，保留标签页与表单状态）
      - `Anchor *ExitAnchor`（`IP`, `CountryCode`, `Region`, `City`, `Org`, `ASN`, `BoundAt`）

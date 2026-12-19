@@ -242,11 +242,18 @@ export function ProfilesPage() {
     const payload: BrowserProfileInput = {
       name,
       notes: notes || undefined,
+      preset: editingProfile ? undefined : form.preset || undefined,
       chain_id: form.chain_id,
       browser: form.browser || "auto",
       port: portNum,
       exit_policy: {
+        // Keep P8 fields this form does not edit (anchor, monitor interval, …).
+        ...(editingProfile?.exit_policy ?? {}),
         enabled: form.exit_enabled,
+        require_supported_area:
+          editingProfile || form.preset === "ai" || form.require_supported_area
+            ? form.require_supported_area
+            : undefined,
         allowed_countries: countriesRes.list.length > 0 ? countriesRes.list : undefined,
         bound_ipv4: boundIP || undefined,
         max_latency_ms: maxLatency > 0 ? maxLatency : undefined,
