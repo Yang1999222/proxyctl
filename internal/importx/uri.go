@@ -14,7 +14,7 @@ import (
 // MaxProxyURILen is the upper bound for pasted proxy share links.
 const MaxProxyURILen = 4096
 
-// SupportedProxyTypes returns import whitelist types (YAML + URI).
+// SupportedProxyTypes returns share-link (URI) types; YAML additionally accepts anytls and ssr.
 func SupportedProxyTypes() []string {
 	return []string{"ss", "vmess", "vless", "trojan", "hysteria2", "tuic", "socks5"}
 }

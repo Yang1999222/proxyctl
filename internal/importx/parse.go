@@ -4,8 +4,9 @@
 package importx
 
 import (
-	"errors"
 	"fmt"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -14,14 +15,49 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// P0 whitelist — full matrix in docs/P2-IMPORTX.md (P2.6).
+// YAML whitelist — full matrix in docs/P2-IMPORTX.md (P2.6).
 var supportedTypes = map[string]bool{
 	"ss": true, "vmess": true, "vless": true,
 	"trojan": true, "hysteria2": true, "tuic": true,
-	"socks5": true,
+	"socks5": true, "anytls": true, "ssr": true,
 }
 
 func typeSupported(typ string) bool { return supportedTypes[typ] }
+
+// Parse error codes let callers (local config detection) explain why a file
+// cannot be imported without echoing file content.
+const (
+	CodeEmpty          = "empty"
+	CodeTooLarge       = "too_large"
+	CodeBadName        = "bad_name"
+	CodeYAML           = "yaml"
+	CodeNoProxies      = "no_proxies"
+	CodeProvidersOnly  = "providers_only"
+	CodeTooMany        = "too_many"
+	CodeNoneImportable = "none_importable"
+)
+
+// ParseError is a content-free import failure.
+type ParseError struct {
+	Code string
+	Msg  string
+}
+
+func (e *ParseError) Error() string { return e.Msg }
+
+func parseErr(code, msg string) error { return &ParseError{Code: code, Msg: msg} }
+
+var yamlQuoted = regexp.MustCompile("`[^`]*`|\"[^\"]*\"|'[^']*'")
+
+// yamlErrMsg keeps line numbers from yaml errors but drops quoted values,
+// which may be node passwords or subscription URLs.
+func yamlErrMsg(err error) string {
+	msg := yamlQuoted.ReplaceAllString(err.Error(), "…")
+	if len(msg) > 200 {
+		msg = msg[:200]
+	}
+	return "无法解析 YAML：" + msg
+}
 
 // Result is the parsed source ready to upsert into the store.
 type Result struct {
@@ -31,13 +67,17 @@ type Result struct {
 
 // ParseYAML imports only the top-level proxies list.
 func ParseYAML(data []byte, name, kind, rawURL, fetchVia, sourceID string) (Result, error) {
-	if len(data) == 0 || len(data) > store.MaxImportBytes {
-		return Result{}, errors.New("配置为空或超过 10 MiB")
+	if len(data) == 0 {
+		return Result{}, parseErr(CodeEmpty, "配置为空")
+	}
+	if len(data) > store.MaxImportBytes {
+		return Result{}, parseErr(CodeTooLarge, "配置超过 10 MiB")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > store.MaxSourceNameBytes {
-		return Result{}, errors.New("请填写 1–100 字节的来源名称")
+		return Result{}, parseErr(CodeBadName, "请填写 1–100 字节的来源名称")
 	}
+	data = normalizeText(data)
 	if sourceID == "" {
 		sourceID = store.SourceID(name)
 	}
@@ -50,13 +90,20 @@ func ParseYAML(data []byte, name, kind, rawURL, fetchVia, sourceID string) (Resu
 	}
 
 	var input struct {
-		Proxies []map[string]any `yaml:"proxies"`
+		Proxies        []map[string]any `yaml:"proxies"`
+		ProxyProviders map[string]any   `yaml:"proxy-providers"`
 	}
 	if err := yaml.Unmarshal(data, &input); err != nil {
-		return Result{}, fmt.Errorf("无法解析 YAML：%w", err)
+		return Result{}, parseErr(CodeYAML, yamlErrMsg(err))
 	}
-	if len(input.Proxies) == 0 || len(input.Proxies) > store.MaxNodesPerSource {
-		return Result{}, errors.New("配置需要包含 1–3000 个 proxies 节点")
+	if len(input.Proxies) == 0 {
+		if len(input.ProxyProviders) > 0 {
+			return Result{}, parseErr(CodeProvidersOnly, "节点在 proxy-providers 订阅里，文件本身没有节点；请在「来源」页添加该订阅链接")
+		}
+		return Result{}, parseErr(CodeNoProxies, "此文件没有节点（proxies 为空）")
+	}
+	if len(input.Proxies) > store.MaxNodesPerSource {
+		return Result{}, parseErr(CodeTooMany, "节点超过 3000 个")
 	}
 
 	var (
@@ -79,7 +126,7 @@ func ParseYAML(data []byte, name, kind, rawURL, fetchVia, sourceID string) (Resu
 		case strings.TrimSpace(nname) == "" || len(nname) > 240:
 			issue.Reason = "节点名称为空或过长"
 		case !typeSupported(typ):
-			issue.Reason = "节点协议不在 P0 白名单"
+			issue.Reason = "节点协议暂不支持"
 			issue.Type = typ
 		case strings.TrimSpace(server) == "" || len(server) > 253:
 			issue.Reason = "节点服务器缺失或过长"
@@ -109,7 +156,7 @@ func ParseYAML(data []byte, name, kind, rawURL, fetchVia, sourceID string) (Resu
 		nodes = append(nodes, n)
 	}
 	if len(nodes) == 0 {
-		return Result{}, errors.New("没有可导入的节点；请检查跳过原因")
+		return Result{}, parseErr(CodeNoneImportable, "没有可导入的节点："+summarizeSkipped(skipped))
 	}
 	now := time.Now().UTC()
 	return Result{
@@ -125,6 +172,42 @@ func ParseYAML(data []byte, name, kind, rawURL, fetchVia, sourceID string) (Resu
 		},
 		Warns: warns,
 	}, nil
+}
+
+// summarizeSkipped groups skip reasons, e.g. "节点协议暂不支持（wireguard×1）；节点端口无效×2".
+func summarizeSkipped(skipped []store.NodeIssue) string {
+	var order []string
+	counts := map[string]int{}
+	types := map[string]map[string]int{}
+	for _, s := range skipped {
+		if _, ok := counts[s.Reason]; !ok {
+			order = append(order, s.Reason)
+		}
+		counts[s.Reason]++
+		if !typeSupported(s.Type) && s.Type != "" {
+			if types[s.Reason] == nil {
+				types[s.Reason] = map[string]int{}
+			}
+			types[s.Reason][truncate(s.Type, 20)]++
+		}
+	}
+	parts := make([]string, 0, len(order))
+	for _, r := range order {
+		if ts := types[r]; len(ts) > 0 {
+			names := make([]string, 0, len(ts))
+			for t := range ts {
+				names = append(names, t)
+			}
+			sort.Strings(names)
+			for i, t := range names {
+				names[i] = fmt.Sprintf("%s×%d", t, ts[t])
+			}
+			parts = append(parts, r+"（"+strings.Join(names, "、")+"）")
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s×%d", r, counts[r]))
+	}
+	return strings.Join(parts, "；")
 }
 
 func asInt(v any) int {

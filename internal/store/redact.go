@@ -6,6 +6,7 @@ var secretKeys = map[string]bool{
 	"password": true, "uuid": true, "private-key": true, "private_key": true,
 	"token": true, "psk": true, "auth": true, "secret": true,
 	"private-key-passphrase": true, "client-key": true,
+	"protocol-param": true,
 }
 
 // RedactNode returns a shallow copy with secret config fields masked.

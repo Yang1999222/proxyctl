@@ -638,7 +638,10 @@ func (s *Server) handleImportLocal(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("内容过大"))
 		return
 	}
-	name := filepath.Base(clean)
+	name, ok := importx.CandidateName(clean)
+	if !ok {
+		name = strings.TrimSuffix(filepath.Base(clean), filepath.Ext(clean))
+	}
 	e, err := openEnv()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -649,7 +652,7 @@ func (s *Server) handleImportLocal(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	res, err := importx.ParseYAML(b, strings.TrimSuffix(name, filepath.Ext(name)), store.SourceKindFile, "", "", "")
+	res, err := importx.ParseYAML(b, name, store.SourceKindFile, "", "", "")
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return

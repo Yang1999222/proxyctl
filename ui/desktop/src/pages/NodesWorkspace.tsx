@@ -245,11 +245,17 @@ export function NodesWorkspace() {
                   {c.supported ? (
                     <>
                       <span className="text-on-surface">{c.node_count} 个可导入节点</span>
+                      {!!c.skipped_count && (
+                        <>
+                          <span className="mx-1.5">·</span>
+                          {c.skipped_count} 个跳过（协议不支持或无效）
+                        </>
+                      )}
                       <span className="mx-1.5">·</span>
                       {c.location}
                     </>
                   ) : (
-                    <span className="text-danger">{c.unavailable_reason ?? "不可导入"}</span>
+                    <span className="text-on-surface-variant">{c.unavailable_reason ?? "不可导入"}</span>
                   )}
                 </div>
               </div>
