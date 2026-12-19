@@ -42,11 +42,25 @@ func currentExe() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Clean(exe), nil
+	return canonPath(exe), nil
+}
+
+func canonPath(p string) string {
+	p = filepath.Clean(p)
+	if long := expandLongPath(p); long != "" {
+		p = long
+	}
+	if resolved, err := filepath.EvalSymlinks(p); err == nil && resolved != "" {
+		p = filepath.Clean(resolved)
+		if long := expandLongPath(p); long != "" {
+			p = long
+		}
+	}
+	return p
 }
 
 func samePath(a, b string) bool {
-	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+	return strings.EqualFold(canonPath(a), canonPath(b))
 }
 
 func underDir(base, p string) bool {

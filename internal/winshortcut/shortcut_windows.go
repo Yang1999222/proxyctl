@@ -218,9 +218,39 @@ func readLinkTarget(path string) (string, error) {
 			return fmt.Errorf("无法解析快捷方式目标: 0x%x", hr)
 		}
 		target = windows.UTF16ToString(buf)
+		if target == "" {
+			_, _, _ = syscall.SyscallN(vtbl.Resolve, uintptr(unsafe.Pointer(link)), 0, 1)
+			hr, _, _ = syscall.SyscallN(
+				vtbl.GetPath,
+				uintptr(unsafe.Pointer(link)),
+				uintptr(unsafe.Pointer(&buf[0])),
+				uintptr(len(buf)),
+				0,
+				0,
+			)
+			if !hrFailed(hr) {
+				target = windows.UTF16ToString(buf)
+			}
+		}
+		if target != "" {
+			target = canonPath(target)
+		}
 		return nil
 	})
 	return target, err
+}
+
+func expandLongPath(p string) string {
+	ptr, err := windows.UTF16PtrFromString(p)
+	if err != nil {
+		return ""
+	}
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetLongPathName(ptr, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 || int(n) >= len(buf) {
+		return ""
+	}
+	return filepath.Clean(windows.UTF16ToString(buf[:n]))
 }
 
 func inspectAt(link, exe string) (Status, error) {

@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 func withTempPrograms(t *testing.T) string {
@@ -97,6 +99,26 @@ func TestInspectDoesNotCreateShortcut(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, groupName, linkName)); !os.IsNotExist(err) {
 		t.Fatal("inspect created a shortcut")
+	}
+}
+
+func TestSamePathExpandsShortNames(t *testing.T) {
+	exe, err := currentExe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ptr, err := windows.UTF16PtrFromString(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetShortPathName(ptr, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 {
+		t.Skip("short path names unavailable")
+	}
+	short := windows.UTF16ToString(buf[:n])
+	if short == "" || !samePath(short, exe) {
+		t.Fatalf("short path %q should match %q", short, exe)
 	}
 }
 
