@@ -128,6 +128,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/sources/{id}", s.handleSourceEdit)
 	s.mux.HandleFunc("POST /api/sources/{id}/interval", s.handleSourceInterval)
 	s.mux.HandleFunc("POST /api/sources/refresh-due", s.handleSourcesRefreshDue)
+	s.mux.HandleFunc("POST /api/sources/refresh-all", s.handleSourcesRefreshAll)
 	s.mux.HandleFunc("GET /api/nodes", s.handleNodes)
 	s.mux.HandleFunc("POST /api/select", s.handleSelect)
 	s.mux.HandleFunc("POST /api/route", s.handleRoute)
@@ -437,8 +438,10 @@ func (s *Server) handleSourceUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	useDirect := body.Direct || src.FetchVia == store.FetchViaDirect
-	res, err := s.fetchAndUpsert(src.Name, src.ID, src.URL, useDirect, body.InsecureHTTP)
+	insecureHTTP := body.InsecureHTTP || sourceURLNeedsInsecureHTTP(src.URL)
+	res, err := s.fetchAndUpsert(src.Name, src.ID, src.URL, useDirect, insecureHTTP)
 	if err != nil {
+		s.recordSourceFetchFailure(src.ID, err)
 		writeErr(w, http.StatusBadRequest, redactSourceErr(err))
 		return
 	}

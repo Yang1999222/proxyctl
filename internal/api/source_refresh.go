@@ -5,11 +5,16 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/Yang1999222/proxyctl/internal/store"
 )
+
+func sourceURLNeedsInsecureHTTP(raw string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "http://")
+}
 
 const refreshTick = time.Minute
 
@@ -46,27 +51,36 @@ func (s *Server) runDueSubscriptionRefresh() {
 
 func (s *Server) refreshSubscription(src store.Source, manual bool) error {
 	useDirect := src.FetchVia == store.FetchViaDirect
-	_, err := s.fetchAndUpsert(src.Name, src.ID, src.URL, useDirect, false)
+	_, err := s.fetchAndUpsert(src.Name, src.ID, src.URL, useDirect, sourceURLNeedsInsecureHTTP(src.URL))
 	if err == nil {
 		return nil
 	}
+	s.recordSourceFetchFailure(src.ID, err)
+	_ = manual
+	return err
+}
+
+// recordSourceFetchFailure keeps previous nodes and fetch mode, and stores a
+// redacted error so the sources page can show a failed row with retry.
+func (s *Server) recordSourceFetchFailure(id string, err error) {
+	if err == nil {
+		return
+	}
 	e, e2 := openEnv()
 	if e2 != nil {
-		return err
+		return
 	}
 	st, e2 := e.loadStore()
 	if e2 != nil {
-		return err
+		return
 	}
 	expected := st.Revision
-	if s2, i, ok := st.FindSource(src.ID); ok {
+	if s2, i, ok := st.FindSource(id); ok {
 		s2.Attempted = time.Now().UTC()
 		s2.Error = store.RedactSecretURLs(err.Error())
 		st.Sources[i] = s2
 		_ = st.Save(e.storePath, e.lockPath, expected)
 	}
-	_ = manual
-	return err
 }
 
 var refreshManualMu sync.Mutex
@@ -151,4 +165,53 @@ func (s *Server) handleSourcesRefreshDue(w http.ResponseWriter, _ *http.Request)
 		out = append(out, it)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"refreshed": out, "due_count": len(out)})
+}
+
+func (s *Server) handleSourcesRefreshAll(w http.ResponseWriter, _ *http.Request) {
+	refreshManualMu.Lock()
+	defer refreshManualMu.Unlock()
+	e, err := openEnv()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	st, err := e.loadStore()
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	type item struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		OK    bool   `json:"ok"`
+		Error string `json:"error,omitempty"`
+	}
+	var ids []string
+	for _, src := range st.Sources {
+		if src.Kind == store.SourceKindURL && src.URL != "" {
+			ids = append(ids, src.ID)
+		}
+	}
+	out := make([]item, 0, len(ids))
+	for _, id := range ids {
+		st, err = e.loadStore()
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		src, _, ok := st.FindSource(id)
+		if !ok || src.URL == "" {
+			continue
+		}
+		it := item{ID: src.ID, Name: src.Name}
+		// Always use the source's stored fetch mode. Never switch a failed
+		// route fetch to direct.
+		if err := s.refreshSubscription(src, true); err != nil {
+			it.Error = store.RedactSecretURLs(err.Error())
+		} else {
+			it.OK = true
+		}
+		out = append(out, it)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"refreshed": out, "count": len(out)})
 }
