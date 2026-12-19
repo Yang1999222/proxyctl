@@ -1,6 +1,9 @@
 package importx
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
 type uriQuery map[string]string
 
@@ -15,7 +18,11 @@ func parseURIQuery(q string) uriQuery {
 		if !ok {
 			continue
 		}
-		out[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+		v = strings.TrimSpace(v)
+		if dec, err := url.PathUnescape(v); err == nil {
+			v = dec
+		}
+		out[strings.ToLower(strings.TrimSpace(k))] = v
 	}
 	return out
 }

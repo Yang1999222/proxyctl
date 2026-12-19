@@ -12,12 +12,13 @@ func buildVlessURIResult(sourceName, nodeName, host string, port int, uuid strin
 	}
 	params := parseURIQuery(query)
 	cfg := map[string]any{
-		"name":   nodeName,
-		"type":   "vless",
-		"server": host,
-		"port":   port,
-		"uuid":   uuid,
-		"udp":    true,
+		"name":    nodeName,
+		"type":    "vless",
+		"server":  host,
+		"port":    port,
+		"uuid":    uuid,
+		"udp":     true,
+		"network": "tcp",
 	}
 	if enc := params.Get("encryption"); enc != "" {
 		cfg["encryption"] = enc
@@ -29,9 +30,7 @@ func buildVlessURIResult(sourceName, nodeName, host string, port int, uuid strin
 		sec = strings.ToLower(params.Get("tls"))
 	}
 	switch sec {
-	case "tls", "reality":
-		cfg["tls"] = true
-	case "true", "1":
+	case "tls", "reality", "true", "1":
 		cfg["tls"] = true
 	}
 	sni := params.Get("sni")
@@ -41,35 +40,24 @@ func buildVlessURIResult(sourceName, nodeName, host string, port int, uuid strin
 	if sni != "" {
 		cfg["servername"] = sni
 	}
-	if fp := params.Get("fp"); fp != "" {
-		cfg["client-fingerprint"] = fp
-	}
+	applyURITLS(cfg, params)
 	if flow := params.Get("flow"); flow != "" {
 		cfg["flow"] = flow
 	}
-	net := strings.ToLower(params.Get("type"))
-	if net == "" {
-		net = "tcp"
-	}
-	cfg["network"] = net
-	switch net {
-	case "ws", "http":
-		ws := map[string]any{}
-		if path := params.Get("path"); path != "" {
-			ws["path"] = path
+	if sec == "reality" {
+		pbk := params.Get("pbk")
+		if pbk == "" {
+			return Result{}, errors.New("vless REALITY 链接缺少 pbk（公钥）")
 		}
-		if h := params.Get("host"); h != "" {
-			ws["headers"] = map[string]any{"Host": h}
+		reality := map[string]any{"public-key": pbk}
+		if sid := params.Get("sid"); sid != "" {
+			reality["short-id"] = sid
 		}
-		if len(ws) > 0 {
-			cfg["ws-opts"] = ws
-		}
-	case "grpc":
-		if svc := params.Get("serviceName"); svc != "" {
-			cfg["grpc-opts"] = map[string]any{"grpc-service-name": svc}
-		} else if path := params.Get("path"); path != "" {
-			cfg["grpc-opts"] = map[string]any{"grpc-service-name": path}
+		cfg["reality-opts"] = reality
+		if _, ok := cfg["client-fingerprint"]; !ok {
+			cfg["client-fingerprint"] = "chrome"
 		}
 	}
+	applyURITransport(cfg, params)
 	return finishURIResult(sourceName, nodeName, "vless", host, port, cfg)
 }

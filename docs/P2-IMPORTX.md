@@ -39,7 +39,9 @@ YAML 输入兼容 UTF-8 BOM、UTF-16（有/无 BOM）与 CRLF。只有 `proxy-pr
 
 在 `?` / `#` 之前取 **最后一个 `@`** 分隔 `userinfo` 与 `host:port`，避免密码中的 `@`、`/` 破坏 `net/url` 解析。
 
-支持片段 `#节点名` 覆盖默认来源名。
+支持片段 `#节点名` 覆盖默认来源名。查询值先做百分号解码（`path=%2Fws` → `/ws`）。
+
+`trojan://` 与 `vless://` 共用的查询参数：`sni`/`peer`、`fp` → `client-fingerprint`、`alpn`（逗号分隔）、`allowInsecure`/`insecure`（仅 `1`/`true`/`yes` 时 `skip-cert-verify: true`）、`type=ws|grpc` + `path`/`host`/`serviceName` → `ws-opts`/`grpc-opts`。`vless` 的 `security=reality` 生成 `reality-opts`（`pbk` → `public-key`，`sid` → `short-id`），缺 `pbk` 时拒绝导入而不是降级成普通 TLS；未给 `fp` 时默认 `chrome`。
 
 ## 入口
 

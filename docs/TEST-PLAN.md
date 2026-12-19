@@ -57,6 +57,10 @@ P0 用例与状态：[P0-STATUS.md](./P0-STATUS.md)。P2 子项索引：[P2-OVER
 | 密码含 `@` | `TestParseProxyURIPasswordWithAt` | `uri_test.go` |
 | ss + `#` 名 | `TestParseProxyURISSPlain` | `uri_test.go` |
 | trojan + sni | `TestParseProxyURITrojan` | `uri_test.go` |
+| trojan ws/grpc/alpn/fp/allowInsecure | `TestParseProxyURITrojanWS`、`TestParseProxyURITrojanGRPC`、`TestParseProxyURIInsecureOnlyWhenTruthy` | `uri_transport_test.go` |
+| vless REALITY（pbk/sid，缺 pbk 拒绝） | `TestParseProxyURIVLessReality*` | `uri_transport_test.go` |
+| 查询值百分号解码 | `TestParseProxyURIVLessWSPercentDecoded` | `uri_transport_test.go` |
+| YAML 传输/TLS 字段原样编译 | `TestCompileFromImportYAMLPreservesTransportFields` | `compiler/import_yaml_compile_test.go` |
 | vmess Base64 JSON | `TestParseProxyURIVMess`、`TestParseProxyURIVMessWS` | `uri_test.go`、`uri_fixtures_test.go` |
 | vless 查询串 | `TestParseProxyURIVLess`、`TestParseProxyURIVLessWS` | `uri_test.go`、`uri_fixtures_test.go` |
 | hysteria2 / hy2 | `TestParseProxyURIHysteria2`、`TestParseProxyURIHy2Alias` | `uri_test.go`、`hysteria2_uri.go` |
