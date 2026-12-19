@@ -8,7 +8,7 @@
     "build": "node ../../scripts/copy-changelog.mjs && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
-    "test": "node scripts/check-nodes-page.mjs && node scripts/check-secret-links.mjs && node scripts/check-connections-page.mjs && node scripts/check-sources-page.mjs && node scripts/check-overview-page.mjs && node scripts/check-routes-page.mjs && node scripts/check-changelog.mjs && node scripts/check-history-about.mjs && node scripts/check-nodes-a3.mjs && node scripts/check-ai-accounts-page.mjs"
+    "test": "node scripts/check-nodes-page.mjs && node scripts/check-secret-links.mjs && node scripts/check-connections-page.mjs && node scripts/check-sources-page.mjs && node scripts/check-overview-page.mjs && node scripts/check-routes-page.mjs && node scripts/check-changelog.mjs && node scripts/check-history-about.mjs && node scripts/check-nodes-a3.mjs && node scripts/check-ai-accounts-page.mjs && node scripts/check-profiles-page.mjs"
   },
   "dependencies": {
     "react": "^19.0.0",

@@ -5,6 +5,7 @@ import { StatusBadge, type StatusTone } from "../components/StatusBadge";
 import {
   ConfirmDialog,
   ProfileAuditDrawer,
+  ProfileBlockedPanel,
   ProfileCard,
   ProfileFormModal,
   defaultFormState,
@@ -12,6 +13,7 @@ import {
   formatBrowserKind,
   isValidIPv4,
   parseCountries,
+  profileStartBlock,
   type ConfirmAction,
   type ProfileFormState,
 } from "../components/profiles";
@@ -44,9 +46,26 @@ function preflightBadge(
 ): { tone: StatusTone; label: string } {
   if (broken) return { tone: "fail", label: "熔断" };
   if (!gate) return { tone: "idle", label: "未预检" };
-  if (gate.allowed) return { tone: "ok", label: "通过" };
+  if (gate.allowed) {
+    const ms = gate.probe.latency_ms ? ` (${gate.probe.latency_ms} ms)` : "";
+    return { tone: "ok", label: `通过${ms}` };
+  }
   return { tone: "fail", label: "拦截" };
 }
+
+function runtimeBadge(
+  running: boolean,
+  broken: boolean,
+  blocked: boolean,
+): { tone: StatusTone; label: string } {
+  if (broken) return { tone: "fail", label: "熔断" };
+  if (running) return { tone: "ok", label: "运行中" };
+  if (blocked) return { tone: "fail", label: "启动受阻" };
+  return { tone: "idle", label: "已停止" };
+}
+
+const rowActionClass =
+  "inline-flex items-center rounded-md px-1.5 py-0.5 font-label-sm text-label-sm text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface disabled:opacity-40";
 
 export function ProfilesPage() {
   const [profiles, setProfiles] = useState<BrowserProfileView[]>([]);
@@ -75,6 +94,8 @@ export function ProfilesPage() {
   const [auditProfile, setAuditProfile] = useState<BrowserProfileView | null>(null);
   const [preflightAllBusy, setPreflightAllBusy] = useState(false);
   const [selectedId, setSelectedId] = useState("");
+  const [launchErrors, setLaunchErrors] = useState<Record<string, string>>({});
+  const [reasonId, setReasonId] = useState("");
 
   const fetchAll = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) {
@@ -326,10 +347,15 @@ export function ProfilesPage() {
       if (res.gate) {
         setLocalGates((prev) => ({ ...prev, [profile.id]: res.gate }));
         if (res.gate.allowed) {
-          const ip = res.gate.probe.egress_ip || "未知 IP";
-          const cc = res.gate.probe.country ? ` (${res.gate.probe.country})` : "";
-          const ms = res.gate.probe.latency_ms ? ` · ${res.gate.probe.latency_ms}ms` : "";
-          setNotice(`环境「${profile.name}」预检通过：${ip}${cc}${ms}`);
+          setLaunchErrors((prev) => {
+            if (!(profile.id in prev)) return prev;
+            const next = { ...prev };
+            delete next[profile.id];
+            return next;
+          });
+          const cc = res.gate.probe.country ? ` · ${res.gate.probe.country}` : "";
+          const ms = res.gate.probe.latency_ms ? ` · ${res.gate.probe.latency_ms} ms` : "";
+          setNotice(`环境「${profile.name}」预检通过${cc}${ms}`);
         } else {
           setErr(
             `环境「${profile.name}」预检拦截：${res.gate.reason || res.gate.probe.error || "出口策略未通过"}`,
@@ -389,15 +415,24 @@ export function ProfilesPage() {
         setLocalGates((prev) => ({ ...prev, [profile.id]: res.gate! }));
       }
       const pidLabel = res.runtime?.pid ? `（PID ${res.runtime.pid}）` : "";
+      setLaunchErrors((prev) => {
+        if (!(profile.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[profile.id];
+        return next;
+      });
+      setReasonId((cur) => (cur === profile.id ? "" : cur));
       setNotice(`已启动环境「${profile.name}」${pidLabel}`);
       await fetchAll({ silent: true });
     } catch (ex) {
       if (ex instanceof ApiError && isExitGateResult(ex.data.gate)) {
         setLocalGates((prev) => ({ ...prev, [profile.id]: ex.data.gate as ExitGateResult }));
       }
-      setErr(
-        `启动「${profile.name}」被拒绝：${ex instanceof Error ? ex.message : String(ex)}`,
-      );
+      const message = ex instanceof Error ? ex.message : String(ex);
+      setLaunchErrors((prev) => ({ ...prev, [profile.id]: message }));
+      setSelectedId(profile.id);
+      setReasonId(profile.id);
+      setErr(`启动「${profile.name}」被拒绝：${message}`);
     } finally {
       setCardBusy(profile.id, "");
     }
@@ -499,6 +534,27 @@ export function ProfilesPage() {
   }
 
   const runningCount = profiles.filter((p) => p.runtime?.running).length;
+  const selectedProfile = profiles.find((p) => p.id === (reasonId || selectedId));
+  const selectedGate = selectedProfile
+    ? localGates[selectedProfile.id] ?? selectedProfile.last_gate
+    : undefined;
+  const selectedBlock = selectedProfile
+    ? profileStartBlock(
+        selectedProfile,
+        selectedGate,
+        coreAlive,
+        launchErrors[selectedProfile.id],
+      )
+    : null;
+  const showBlockedPanel = !!selectedProfile && !!selectedBlock && reasonId === selectedProfile.id;
+
+  useEffect(() => {
+    if (!reasonId || !showBlockedPanel) return;
+    document.getElementById(`profile-block-${reasonId}`)?.scrollIntoView({
+      behavior: "smooth",
+      block: "nearest",
+    });
+  }, [reasonId, showBlockedPanel]);
 
   return (
     <div>
@@ -668,13 +724,20 @@ export function ProfilesPage() {
         ) : (
           <>
           <div className="mb-4 overflow-x-auto rounded-xl border border-outline-variant">
-            <table className="w-full min-w-[40rem] text-left font-body-sm text-body-sm">
+            <div className="flex items-center justify-between gap-2 border-b border-outline-variant bg-surface-container-low px-3 py-2">
+              <h2 className="font-label-md text-label-md text-on-surface">隔离浏览器环境列表</h2>
+              <span className="font-label-sm text-label-sm text-on-surface-variant">
+                共 {profiles.length} 个环境
+              </span>
+            </div>
+            <table className="w-full min-w-[52rem] text-left font-body-sm text-body-sm">
               <thead className="border-b border-outline-variant bg-surface-container-low font-label-md text-label-md text-on-surface-variant">
                 <tr>
-                  <th className="px-3 py-2">环境</th>
+                  <th className="px-3 py-2">环境名称</th>
                   <th className="px-3 py-2">绑定链路</th>
-                  <th className="px-3 py-2">预检</th>
-                  <th className="px-3 py-2">运行</th>
+                  <th className="px-3 py-2">出口预检结果</th>
+                  <th className="px-3 py-2">浏览器运行状态</th>
+                  <th className="px-3 py-2 text-right">操作</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-outline-variant">
@@ -682,15 +745,25 @@ export function ProfilesPage() {
                   const gate = localGates[profile.id] ?? profile.last_gate;
                   const running = !!profile.runtime?.running;
                   const broken = !!profile.circuit_break?.active;
+                  const busy = busyById[profile.id] ?? "";
+                  const block = profileStartBlock(
+                    profile,
+                    gate,
+                    coreAlive,
+                    launchErrors[profile.id],
+                  );
                   return (
                     <tr
                       key={profile.id}
                       className={[
                         "cursor-pointer hover:bg-surface-container-low/80",
-                        selectedId === profile.id ? "bg-surface-container-low" : "",
+                        selectedId === profile.id || reasonId === profile.id
+                          ? "bg-surface-container-low"
+                          : "",
                       ].join(" ")}
                       onClick={() => {
                         setSelectedId(profile.id);
+                        if (block) setReasonId(profile.id);
                         document.getElementById(`profile-card-${profile.id}`)?.scrollIntoView({
                           behavior: "smooth",
                           block: "nearest",
@@ -703,10 +776,72 @@ export function ProfilesPage() {
                         <StatusBadge {...preflightBadge(gate, broken)} />
                       </td>
                       <td className="px-3 py-2">
-                        <StatusBadge
-                          tone={broken ? "fail" : running ? "ok" : "idle"}
-                          label={broken ? "熔断" : running ? "运行中" : "已停止"}
-                        />
+                        <StatusBadge {...runtimeBadge(running, broken, !!block)} />
+                      </td>
+                      <td className="px-3 py-2">
+                        <div
+                          className="flex flex-wrap items-center justify-end gap-1"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            disabled={!!busy}
+                            onClick={() => void handlePreflight(profile)}
+                            className={rowActionClass}
+                          >
+                            {busy === "preflight" ? "预检中…" : "预检"}
+                          </button>
+                          {running ? (
+                            <button
+                              type="button"
+                              disabled={!!busy}
+                              onClick={() => void handleStop(profile)}
+                              className={rowActionClass}
+                            >
+                              {busy === "stop" ? "停止中…" : "停止"}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!!busy || broken}
+                              title={
+                                broken
+                                  ? "出口熔断中：请先确认出口锚点解除熔断后再启动"
+                                  : undefined
+                              }
+                              onClick={() => void handleLaunch(profile)}
+                              className={rowActionClass}
+                            >
+                              {busy === "launch" ? "启动中…" : "启动"}
+                            </button>
+                          )}
+                          {block && (
+                            <button
+                              type="button"
+                              disabled={!!busy}
+                              onClick={() => {
+                                setSelectedId(profile.id);
+                                setReasonId(profile.id);
+                              }}
+                              className={rowActionClass}
+                            >
+                              查看原因
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={!!busy || running}
+                            title={
+                              running
+                                ? "请先停止运行中的浏览器，再重置用户数据目录"
+                                : "清空该环境的浏览器 Cookie 与缓存"
+                            }
+                            onClick={() => setConfirmAction({ kind: "reset", profile })}
+                            className={rowActionClass}
+                          >
+                            重置
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -714,11 +849,20 @@ export function ProfilesPage() {
               </tbody>
             </table>
           </div>
-          {selectedId ? (
-            <p className="mb-3 font-body-sm text-body-sm text-on-surface-variant">
-              出口变化会熔断；重置会清空浏览器数据；删除会移除环境。详情见下方卡片。
-            </p>
+          {showBlockedPanel && selectedProfile && selectedBlock ? (
+            <ProfileBlockedPanel
+              profile={selectedProfile}
+              block={selectedBlock}
+              busy={!!busyById[selectedProfile.id]}
+              onPreflight={() => void handlePreflight(selectedProfile)}
+              onConfirmAnchor={() =>
+                setConfirmAction({ kind: "confirmAnchor", profile: selectedProfile })
+              }
+            />
           ) : null}
+          <p className="mb-3 font-body-sm text-body-sm text-on-surface-variant">
+            出口变化会熔断；重置会清空浏览器数据；删除会移除环境。确认出口锚点、审计与负向探测见下方卡片。
+          </p>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {profiles.map((profile) => (
               <div key={profile.id} id={`profile-card-${profile.id}`}>

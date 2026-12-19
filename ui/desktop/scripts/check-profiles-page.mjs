@@ -1,0 +1,405 @@
+/**
+ * UI regression: /profiles table rows can preflight, start, stop, and reset.
+ * A blocked start shows the reason and a link to /routes. Circuit-break,
+ * confirm-anchor, audit, and negative probes stay available. Proxy usernames
+ * must not appear on the page.
+ */
+import { createServer } from "vite";
+import { Window } from "happy-dom";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import * as React from "react";
+import { createRoot } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const SECRET_USER = "pc_profile_user_must_stay_hidden";
+const CHAIN_REASON = "绑定链路无效或缺失。无链路时监听器保持 REJECT，不会回退直连。请前往链路页修复。";
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function installDom() {
+  const window = new Window({ url: "http://127.0.0.1/profiles" });
+  const assign = [
+    "window",
+    "document",
+    "navigator",
+    "location",
+    "history",
+    "HTMLElement",
+    "HTMLAnchorElement",
+    "HTMLButtonElement",
+    "HTMLInputElement",
+    "HTMLSelectElement",
+    "Node",
+    "Element",
+    "DocumentFragment",
+    "Event",
+    "CustomEvent",
+    "MouseEvent",
+    "KeyboardEvent",
+    "MutationObserver",
+    "getComputedStyle",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+    "localStorage",
+    "sessionStorage",
+  ];
+  for (const key of assign) {
+    if (window[key] === undefined) continue;
+    try {
+      globalThis[key] = window[key];
+    } catch {
+      Object.defineProperty(globalThis, key, {
+        configurable: true,
+        writable: true,
+        value: window[key],
+      });
+    }
+  }
+  for (const key of ["window", "document", "self"]) {
+    try {
+      globalThis[key] = key === "self" ? window : window[key];
+    } catch {
+      Object.defineProperty(globalThis, key, {
+        configurable: true,
+        writable: true,
+        value: key === "self" ? window : window[key],
+      });
+    }
+  }
+  document.body.innerHTML = '<div id="root"></div>';
+  return window;
+}
+
+const runningProfile = {
+  id: "env-work",
+  name: "env-work-us",
+  chain_id: "chain-us",
+  chain_name: "美国住宅",
+  chain_valid: true,
+  browser: "chrome",
+  listen: "127.0.0.1",
+  port: 17891,
+  username: SECRET_USER,
+  password: "should-not-render",
+  exit_policy: { enabled: true },
+  fingerprint: { lang: "en-US" },
+  created_at: "2026-12-20T00:00:00Z",
+  updated_at: "2026-12-20T00:00:00Z",
+  runtime: { profile_id: "env-work", running: true, pid: 4242, browser: "chrome" },
+  last_gate: {
+    allowed: true,
+    enforced: true,
+    checked_at: "2026-12-20T00:00:00Z",
+    probe: { ok: true, country: "US", latency_ms: 48, checked_at: "2026-12-20T00:00:00Z" },
+  },
+};
+
+const blockedProfile = {
+  id: "env-shop",
+  name: "env-shop-jp",
+  chain_id: "chain-missing",
+  chain_name: "日本中转",
+  chain_valid: false,
+  browser: "auto",
+  listen: "127.0.0.1",
+  port: 17892,
+  username: SECRET_USER,
+  exit_policy: { enabled: true },
+  fingerprint: { lang: "ja-JP" },
+  created_at: "2026-12-20T00:00:00Z",
+  updated_at: "2026-12-20T00:00:00Z",
+  runtime: { profile_id: "env-shop", running: false },
+};
+
+const brokenProfile = {
+  id: "env-test",
+  name: "env-test-eu",
+  chain_id: "chain-eu",
+  chain_name: "欧洲备用",
+  chain_valid: true,
+  browser: "edge",
+  listen: "127.0.0.1",
+  port: 17893,
+  username: SECRET_USER,
+  exit_policy: { enabled: true },
+  fingerprint: { lang: "en-GB" },
+  created_at: "2026-12-20T00:00:00Z",
+  updated_at: "2026-12-20T00:00:00Z",
+  runtime: { profile_id: "env-test", running: false },
+  last_gate: {
+    allowed: false,
+    enforced: true,
+    reason: "出口国家不匹配",
+    checked_at: "2026-12-20T00:00:00Z",
+    probe: { ok: true, country: "CN", latency_ms: 90, checked_at: "2026-12-20T00:00:00Z" },
+  },
+  circuit_break: {
+    active: true,
+    triggered_at: "2026-12-20T00:00:00Z",
+    violation: "country_drift",
+    reason: "固定落地缺失",
+  },
+};
+
+const calls = {
+  preflight: [],
+  launch: [],
+  stop: [],
+  reset: [],
+  probes: [],
+};
+
+function mockFetch() {
+  const fetchImpl = async (input, init) => {
+    const url = String(input);
+    const method = String(init?.method || "GET").toUpperCase();
+    if (url.includes("/api/profiles") && url.endsWith("/preflight") && method === "POST") {
+      const id = decodeURIComponent(url.split("/api/profiles/")[1].replace("/preflight", ""));
+      calls.preflight.push(id);
+      return jsonResponse({
+        profile_id: id,
+        gate: {
+          allowed: true,
+          enforced: true,
+          checked_at: "2026-12-20T00:01:00Z",
+          probe: { ok: true, country: "US", latency_ms: 41, checked_at: "2026-12-20T00:01:00Z" },
+        },
+      });
+    }
+    if (url.includes("/api/profiles") && url.endsWith("/launch") && method === "POST") {
+      const id = decodeURIComponent(url.split("/api/profiles/")[1].replace("/launch", ""));
+      calls.launch.push(id);
+      if (id === "env-shop") {
+        return jsonResponse({ error: "环境绑定的链路无效，拒绝启动：链路不存在" }, 400);
+      }
+      return jsonResponse({
+        profile_id: id,
+        runtime: { profile_id: id, running: true, pid: 9 },
+      });
+    }
+    if (url.includes("/api/profiles") && url.endsWith("/stop") && method === "POST") {
+      const id = decodeURIComponent(url.split("/api/profiles/")[1].replace("/stop", ""));
+      calls.stop.push(id);
+      return jsonResponse({
+        profile_id: id,
+        runtime: { profile_id: id, running: false },
+      });
+    }
+    if (url.includes("/api/profiles") && url.endsWith("/reset") && method === "POST") {
+      const id = decodeURIComponent(url.split("/api/profiles/")[1].replace("/reset", ""));
+      calls.reset.push(id);
+      return jsonResponse({ profile_id: id, reset: true });
+    }
+    if (url.includes("/api/profiles") && url.endsWith("/negative-probes") && method === "POST") {
+      const id = decodeURIComponent(url.split("/api/profiles/")[1].replace("/negative-probes", ""));
+      calls.probes.push(id);
+      return jsonResponse({
+        profile_id: id,
+        results: [
+          {
+            id: "proxy_auth_fail_closed",
+            status: "blocked",
+            detail: "loopback auth required",
+            checked_at: "2026-12-20T00:02:00Z",
+          },
+        ],
+      });
+    }
+    if (url.includes("/api/profiles") && !url.includes("/api/profiles/")) {
+      return jsonResponse({
+        profiles: [runningProfile, blockedProfile, brokenProfile],
+        browsers: [{ kind: "chrome", path: "C:\\\\Chrome\\\\chrome.exe" }],
+        core_alive: true,
+      });
+    }
+    if (url.includes("/api/chains")) {
+      return jsonResponse({
+        chains: [
+          { id: "chain-us", name: "美国住宅", hops: [], active: true, route_matching: true },
+          { id: "chain-eu", name: "欧洲备用", hops: [], active: false, route_matching: true },
+        ],
+        active_chain_id: "chain-us",
+      });
+    }
+    if (url.includes("/api/status")) {
+      return jsonResponse({
+        core: { controller_alive: true, message: "running" },
+        selected: "",
+        port: 52183,
+        revision: 1,
+        sources: 1,
+        user: SECRET_USER,
+      });
+    }
+    if (url.includes("/api/desktop/session")) {
+      return jsonResponse({ restore_core_on_launch: false, advanced_features: false });
+    }
+    if (url.includes("/api/desktop/setup")) {
+      return jsonResponse({ windows: true, needs_init: false, core: "missing" });
+    }
+    if (url.includes("/api/desktop/shortcut")) {
+      return jsonResponse({ windows: true, present: false });
+    }
+    return jsonResponse({});
+  };
+  globalThis.fetch = fetchImpl;
+  if (globalThis.window) globalThis.window.fetch = fetchImpl;
+}
+
+async function waitFor(predicate, timeoutMs = 8000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const text = (document.body.textContent || "").slice(0, 500);
+  throw new Error(`timed out waiting for profiles page: ${text}`);
+}
+
+function buttons() {
+  return [...document.querySelectorAll("button")];
+}
+
+function buttonNamed(name) {
+  return buttons().find((el) => (el.textContent || "").trim() === name);
+}
+
+function rowFor(name) {
+  return [...document.querySelectorAll("tr")].find((el) => (el.textContent || "").includes(name));
+}
+
+function rowButtons(name) {
+  const row = rowFor(name);
+  if (!row) throw new Error(`missing table row for ${name}`);
+  return [...row.querySelectorAll("button")];
+}
+
+function click(el) {
+  el.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+}
+
+const window = installDom();
+mockFetch();
+
+let reactRoot;
+const vite = await createServer({
+  root,
+  server: { middlewareMode: true },
+  appType: "custom",
+  logLevel: "error",
+});
+
+try {
+  const { ThemeProvider } = await vite.ssrLoadModule("/src/theme/ThemeProvider.tsx");
+  const { default: App } = await vite.ssrLoadModule("/src/App.tsx");
+
+  const rootEl = document.getElementById("root");
+  reactRoot = createRoot(rootEl);
+  reactRoot.render(
+    React.createElement(
+      React.StrictMode,
+      null,
+      React.createElement(
+        MemoryRouter,
+        { initialEntries: ["/profiles"] },
+        React.createElement(ThemeProvider, null, React.createElement(App)),
+      ),
+    ),
+  );
+
+  await waitFor(() => {
+    const text = document.body.textContent || "";
+    return text.includes("环境名称") && text.includes("env-work-us") && text.includes("env-shop-jp");
+  });
+
+  const pageText = document.body.textContent || "";
+  if (pageText.includes(SECRET_USER) || pageText.includes("should-not-render")) {
+    throw new Error("profiles page rendered a proxy username or password");
+  }
+  if (pageText.includes("用户:")) {
+    throw new Error("profiles page rendered a proxy username label");
+  }
+
+  const workActions = rowButtons("env-work-us").map((el) => (el.textContent || "").trim());
+  for (const need of ["预检", "停止", "重置"]) {
+    if (!workActions.includes(need)) {
+      throw new Error(`running row missing ${need}: ${workActions.join(",")}`);
+    }
+  }
+
+  const shopActions = rowButtons("env-shop-jp").map((el) => (el.textContent || "").trim());
+  for (const need of ["预检", "启动", "查看原因", "重置"]) {
+    if (!shopActions.includes(need)) {
+      throw new Error(`blocked row missing ${need}: ${shopActions.join(",")}`);
+    }
+  }
+
+  const viewReason = rowButtons("env-shop-jp").find((el) => (el.textContent || "").trim() === "查看原因");
+  click(viewReason);
+  await waitFor(() => (document.body.textContent || "").includes("启动受阻"));
+  const afterReason = document.body.textContent || "";
+  if (!afterReason.includes(CHAIN_REASON)) {
+    throw new Error(`blocked reason missing: ${afterReason.slice(0, 400)}`);
+  }
+  const routesLink = [...document.querySelectorAll("a")].find(
+    (el) => (el.textContent || "").includes("前往链路修复") && el.getAttribute("href") === "/routes",
+  );
+  if (!routesLink) {
+    throw new Error("blocked start is missing the routes repair link");
+  }
+
+  const brokenText = document.body.textContent || "";
+  if (!brokenText.includes("熔断") || !brokenText.includes("确认出口锚点") || !brokenText.includes("审计")) {
+    throw new Error("circuit-break, confirm-anchor, or audit controls disappeared");
+  }
+
+  click(rowButtons("env-work-us").find((el) => (el.textContent || "").trim() === "预检"));
+  await waitFor(() => calls.preflight.includes("env-work"));
+  await waitFor(() => {
+    const stopBtn = rowButtons("env-work-us").find((el) => (el.textContent || "").trim() === "停止");
+    return !!stopBtn && !stopBtn.disabled;
+  });
+
+  click(rowButtons("env-work-us").find((el) => (el.textContent || "").trim() === "停止"));
+  await waitFor(() => calls.stop.includes("env-work"));
+  await waitFor(() => {
+    const resetBtn = rowButtons("env-shop-jp").find((el) => (el.textContent || "").trim() === "重置");
+    return !!resetBtn && !resetBtn.disabled;
+  });
+
+  click(rowButtons("env-shop-jp").find((el) => (el.textContent || "").trim() === "重置"));
+  await waitFor(() => (document.body.textContent || "").includes("确认重置"));
+  click(buttonNamed("确认重置"));
+  await waitFor(() => calls.reset.includes("env-shop"));
+
+  const auditBtn = buttons().find((el) => (el.textContent || "").includes("审计"));
+  if (!auditBtn) throw new Error("audit button missing");
+  click(auditBtn);
+  await waitFor(() => (document.body.textContent || "").includes("审计摘要"));
+  const probeBtn = buttons().find((el) => {
+    const t = el.textContent || "";
+    return t.includes("运行探测") || t.includes("重新探测");
+  });
+  if (!probeBtn) throw new Error("negative probe control missing");
+  click(probeBtn);
+  await waitFor(() => calls.probes.length > 0);
+
+  console.log("profiles page table actions, blocked start, and retained controls passed");
+} catch (err) {
+  console.error(err);
+  process.exitCode = 1;
+} finally {
+  try {
+    reactRoot?.unmount();
+  } catch {}
+  await vite.close();
+  window.close();
+  process.exit(process.exitCode ?? 0);
+}

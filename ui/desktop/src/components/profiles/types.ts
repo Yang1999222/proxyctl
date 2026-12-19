@@ -1,4 +1,4 @@
-import type { BrowserProfileView, ChainView, ProfilePreset } from "../../api";
+import type { BrowserProfileView, ChainView, ExitGateResult, ProfilePreset } from "../../api";
 
 export type ProfileFormState = {
   preset: ProfilePreset;
@@ -157,4 +157,56 @@ export function formatShortTime(ts?: string): string {
     second: "2-digit",
     hour12: false,
   });
+}
+
+export type ProfileStartBlock = {
+  reason: string;
+  goRoutes: boolean;
+};
+
+/** Why a stopped profile cannot start. Running profiles are not blocked here. */
+export function profileStartBlock(
+  profile: BrowserProfileView,
+  gate: ExitGateResult | undefined,
+  coreAlive: boolean | null,
+  launchError?: string,
+): ProfileStartBlock | null {
+  if (profile.runtime?.running) return null;
+  if (profile.circuit_break?.active) {
+    const violation = formatCircuitViolation(profile.circuit_break.violation);
+    const extra = profile.circuit_break.reason?.trim()
+      ? `：${profile.circuit_break.reason.trim()}`
+      : "";
+    return {
+      reason: `出口熔断已激活（${violation}${extra}）。监听器保持 REJECT，请确认出口锚点后再启动。`,
+      goRoutes: true,
+    };
+  }
+  const launch = launchError?.trim();
+  if (launch) {
+    return { reason: launch, goRoutes: true };
+  }
+  if (!profile.chain_id || !profile.chain_valid) {
+    return {
+      reason: "绑定链路无效或缺失。无链路时监听器保持 REJECT，不会回退直连。请前往链路页修复。",
+      goRoutes: true,
+    };
+  }
+  if (coreAlive === false) {
+    return {
+      reason: "代理核心未运行，拒绝启动隔离浏览器。请先启动核心后再预检或启动。",
+      goRoutes: true,
+    };
+  }
+  if (gate && !gate.allowed) {
+    return {
+      reason: gate.reason || gate.probe.error || "出口策略未通过，拒绝启动隔离浏览器。",
+      goRoutes: true,
+    };
+  }
+  const lastError = profile.runtime?.last_error?.trim();
+  if (lastError) {
+    return { reason: lastError, goRoutes: true };
+  }
+  return null;
 }
