@@ -13,9 +13,33 @@ const (
 	DNSPolicyCloudflare = "cloudflare"
 	DNSPolicyGoogle     = "google"
 
+	RuleModeRule   = "rule"
+	RuleModeGlobal = "global"
+
 	TunStackSystem = "system"
 	TunStackGVisor = "gvisor"
 )
+
+// NormalizeRuleMode accepts only rule or global. Direct mode is forbidden.
+func NormalizeRuleMode(mode string) (string, error) {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	if m == "" {
+		return RuleModeRule, nil
+	}
+	switch m {
+	case RuleModeRule, RuleModeGlobal:
+		return m, nil
+	case "direct":
+		return "", errors.New("禁止直连模式")
+	default:
+		return "", errors.New("rule_mode 须为 rule 或 global")
+	}
+}
+
+// RuleModeIsGlobal reports whether diagnostics ask for global proxy mode.
+func RuleModeIsGlobal(mode string) bool {
+	return strings.EqualFold(strings.TrimSpace(mode), RuleModeGlobal)
+}
 
 // NormalizeDiagnostics fills defaults and validates user input.
 func (d *Diagnostics) NormalizeDiagnostics() error {
@@ -27,6 +51,11 @@ func (d *Diagnostics) NormalizeDiagnostics() error {
 	default:
 		return errors.New("dns_policy 无效")
 	}
+	mode, err := NormalizeRuleMode(d.RuleMode)
+	if err != nil {
+		return err
+	}
+	d.RuleMode = mode
 	d.BoundIPv4 = strings.TrimSpace(d.BoundIPv4)
 	if d.BoundIPv4 != "" {
 		if ip := net.ParseIP(d.BoundIPv4); ip == nil || ip.To4() == nil {

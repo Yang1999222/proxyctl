@@ -174,3 +174,120 @@ func TestCompileEmptyRouteReject(t *testing.T) {
 		t.Fatal("DIRECT leaked")
 	}
 }
+
+func TestCompileRejectsDirectMode(t *testing.T) {
+	s := store.NewEmpty()
+	s.Diagnostics.RuleMode = "direct"
+	if _, err := Compile(s, Options{}); err == nil {
+		t.Fatal("expected direct mode rejection")
+	}
+}
+
+func TestCompileNoRouteKeepsMatchRejectInGlobalMode(t *testing.T) {
+	s := store.NewEmpty()
+	s.Diagnostics.RuleMode = store.RuleModeGlobal
+	s.Diagnostics.DirectDomains = []string{"direct.test"}
+	out, err := Compile(s, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(out)
+	if !strings.Contains(text, "MATCH,REJECT") {
+		t.Fatalf("expected MATCH,REJECT:\n%s", text)
+	}
+	if strings.Contains(text, "MATCH,DIRECT") || strings.Contains(text, "mode: direct") {
+		t.Fatalf("direct fallback leaked:\n%s", text)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(out, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["mode"] != "rule" {
+		t.Fatalf("empty route must stay mode=rule, got %v", doc["mode"])
+	}
+	rules, _ := doc["rules"].([]any)
+	if len(rules) == 0 || rules[len(rules)-1] != "MATCH,REJECT" {
+		t.Fatalf("empty route rules=%v", rules)
+	}
+}
+
+func TestCompileGlobalModeNeverDirect(t *testing.T) {
+	s := store.NewEmpty()
+	s.Diagnostics.RuleMode = store.RuleModeGlobal
+	s.Diagnostics.DirectDomains = []string{"direct.test"}
+	s.Sources = []store.Source{{
+		ID: "src",
+		Nodes: []store.Node{{
+			ID: "n1", Name: "exit", Type: "ss",
+			Config: map[string]any{
+				"type": "ss", "server": "203.0.113.1", "port": 8388,
+				"cipher": "aes-128-gcm", "password": "x",
+			},
+		}},
+	}}
+	if err := s.SelectNode("n1"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Compile(s, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(out)
+	if strings.Contains(text, "DIRECT") || strings.Contains(text, "mode: direct") {
+		t.Fatalf("global mode leaked DIRECT:\n%s", text)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(out, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["mode"] != "global" {
+		t.Fatalf("mode=%v", doc["mode"])
+	}
+	groups, _ := doc["proxy-groups"].([]any)
+	foundGlobal := false
+	for _, g := range groups {
+		m, _ := g.(map[string]any)
+		if m["name"] != "GLOBAL" {
+			continue
+		}
+		foundGlobal = true
+		proxies, _ := m["proxies"].([]any)
+		if len(proxies) != 1 || proxies[0] != store.GroupName {
+			t.Fatalf("GLOBAL proxies=%v", proxies)
+		}
+	}
+	if !foundGlobal {
+		t.Fatal("missing GLOBAL group")
+	}
+}
+
+func TestCompileDNSListenNeverNonLoopback(t *testing.T) {
+	for _, policy := range []string{store.DNSPolicyOff, store.DNSPolicySystem, store.DNSPolicyCloudflare, store.DNSPolicyGoogle} {
+		s := store.NewEmpty()
+		s.Diagnostics.DNSPolicy = policy
+		out, err := Compile(s, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := yaml.Unmarshal(out, &doc); err != nil {
+			t.Fatal(err)
+		}
+		dns, _ := doc["dns"].(map[string]any)
+		if err := assertDNSListenLoopback(dns); err != nil {
+			t.Fatalf("policy %s: %v", policy, err)
+		}
+		if listen, ok := dns["listen"]; ok && listen != nil && listen != "" {
+			t.Fatalf("policy %s opened dns.listen=%v", policy, listen)
+		}
+	}
+	if err := assertDNSListenLoopback(map[string]any{"listen": "0.0.0.0:1053"}); err == nil {
+		t.Fatal("expected non-loopback DNS listen rejection")
+	}
+	if err := assertDNSListenLoopback(map[string]any{"listen": ":1053"}); err == nil {
+		t.Fatal("expected wildcard DNS listen rejection")
+	}
+	if err := assertDNSListenLoopback(map[string]any{"listen": "127.0.0.1:1053"}); err != nil {
+		t.Fatal(err)
+	}
+}

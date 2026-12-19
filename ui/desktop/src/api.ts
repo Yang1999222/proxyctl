@@ -92,6 +92,7 @@ export type DiagnosticsPrefs = {
   direct_domains?: string[];
   route_domains?: string[];
   rule_presets?: RulePresetsPrefs;
+  rule_mode?: "rule" | "global" | string;
   tun_enabled?: boolean;
   tun_stack?: string;
   tun_disable_auto_route?: boolean;
@@ -468,6 +469,7 @@ export const api = {
     direct_domains?: string[];
     route_domains?: string[];
     rule_presets?: RulePresetsPrefs;
+    rule_mode?: string;
     apply?: boolean;
   }) =>
     req<{
@@ -938,6 +940,7 @@ export function diagnosticsFromUI(
     unlockProbeTargets?: { key: string; url: string }[];
     routeDomains?: string[];
     rulePresets?: RulePresetsPrefs;
+    ruleMode?: string;
   },
 ): DiagnosticsPrefs {
   return {
@@ -954,6 +957,7 @@ export function diagnosticsFromUI(
     unlock_probe_targets: tun?.unlockProbeTargets,
     route_domains: tun?.routeDomains,
     rule_presets: tun?.rulePresets,
+    rule_mode: tun?.ruleMode,
   };
 }
 

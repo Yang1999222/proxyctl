@@ -47,3 +47,28 @@ func TestCompileWithDirectDomains(t *testing.T) {
 	var doc map[string]any
 	_ = yaml.Unmarshal(out, &doc)
 }
+
+func TestBuildRulesRejectsDirectMode(t *testing.T) {
+	_, err := BuildRules(true, false, store.Diagnostics{RuleMode: "direct"})
+	if err == nil {
+		t.Fatal("expected direct mode rejection")
+	}
+}
+
+func TestBuildRulesNoRouteIgnoresGlobalAndDirectWhitelist(t *testing.T) {
+	rules, err := BuildRules(false, false, store.Diagnostics{
+		RuleMode:      store.RuleModeGlobal,
+		DirectDomains: []string{"direct.test"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules) == 0 || rules[len(rules)-1] != "MATCH,REJECT" {
+		t.Fatalf("rules=%v", rules)
+	}
+	for _, line := range rules {
+		if line == "MATCH,DIRECT" {
+			t.Fatalf("MATCH,DIRECT in %v", rules)
+		}
+	}
+}

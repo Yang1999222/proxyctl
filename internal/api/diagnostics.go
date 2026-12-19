@@ -28,10 +28,6 @@ func (s *Server) handleDiagnosticsPost(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if err := body.NormalizeDiagnostics(); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
 	e, err := openEnv()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -39,6 +35,13 @@ func (s *Server) handleDiagnosticsPost(w http.ResponseWriter, r *http.Request) {
 	}
 	st, err := e.loadStore()
 	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if body.RuleMode == "" {
+		body.RuleMode = st.Diagnostics.RuleMode
+	}
+	if err := body.NormalizeDiagnostics(); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
