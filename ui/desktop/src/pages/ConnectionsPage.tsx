@@ -125,7 +125,7 @@ export function ConnectionsPage() {
               127.0.0.1:{status?.port ?? "—"}
             </code>
             <p className="mt-3 font-body-sm text-body-sm text-on-surface-variant">
-              {formatCoreVersion(status?.core.version) || "—"} · 用户 {status?.user ?? "—"}
+              {formatCoreVersion(status?.core.version) || "—"}
             </p>
           </div>
           <StatusBadge tone={alive ? "ok" : "idle"} label={alive ? "核心运行中" : "已停止"} />

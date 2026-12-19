@@ -100,14 +100,13 @@ func TestProfilesCRUDAndRedactionReverse(t *testing.T) {
 
 	var createResp struct {
 		Profile struct {
-			ID         string                `json:"id"`
-			Name       string                `json:"name"`
-			ChainID    string                `json:"chain_id"`
-			ChainValid bool                  `json:"chain_valid"`
-			Listen     string                `json:"listen"`
-			Port       int                   `json:"port"`
-			Username   string                `json:"username"`
-			ExitPolicy store.ExitPolicy      `json:"exit_policy"`
+			ID          string                `json:"id"`
+			Name        string                `json:"name"`
+			ChainID     string                `json:"chain_id"`
+			ChainValid  bool                  `json:"chain_valid"`
+			Listen      string                `json:"listen"`
+			Port        int                   `json:"port"`
+			ExitPolicy  store.ExitPolicy      `json:"exit_policy"`
 			Fingerprint store.FingerprintSpec `json:"fingerprint"`
 		} `json:"profile"`
 		Reloaded bool `json:"reloaded"`
@@ -136,16 +135,23 @@ func TestProfilesCRUDAndRedactionReverse(t *testing.T) {
 		t.Fatalf("created profile %s not found on disk", profID)
 	}
 	secretPass := diskProf.Auth.Password
+	secretUser := diskProf.Auth.Username
 	if secretPass == "" {
 		t.Fatal("expected non-empty generated auth password")
 	}
+	if secretUser == "" {
+		t.Fatal("expected non-empty generated auth username")
+	}
 
-	// Reverse security check: Create response must NEVER contain Auth.Password.
+	// Reverse security check: Create response must NEVER contain Auth.Password or Auth.Username.
 	if strings.Contains(recCreate.Body.String(), secretPass) {
 		t.Fatalf("security violation: POST /api/profiles leaked password")
 	}
+	if strings.Contains(recCreate.Body.String(), secretUser) {
+		t.Fatalf("security violation: POST /api/profiles leaked username")
+	}
 
-	// 2. List profiles -> must NEVER contain Auth.Password.
+	// 2. List profiles -> must NEVER contain Auth.Password or Auth.Username.
 	recList := httptest.NewRecorder()
 	srv.mux.ServeHTTP(recList, httptest.NewRequest(http.MethodGet, "/api/profiles", nil))
 	if recList.Code != http.StatusOK {
@@ -153,6 +159,9 @@ func TestProfilesCRUDAndRedactionReverse(t *testing.T) {
 	}
 	if strings.Contains(recList.Body.String(), secretPass) {
 		t.Fatalf("security violation: GET /api/profiles leaked password")
+	}
+	if strings.Contains(recList.Body.String(), secretUser) {
+		t.Fatalf("security violation: GET /api/profiles leaked username")
 	}
 	var listResp struct {
 		Profiles  []json.RawMessage `json:"profiles"`
@@ -186,6 +195,9 @@ func TestProfilesCRUDAndRedactionReverse(t *testing.T) {
 	}
 	if strings.Contains(recUpd.Body.String(), secretPass) {
 		t.Fatalf("security violation: PUT /api/profiles/{id} leaked password")
+	}
+	if strings.Contains(recUpd.Body.String(), secretUser) {
+		t.Fatalf("security violation: PUT /api/profiles/{id} leaked username")
 	}
 
 	// 4. Explicit /proxy-url endpoint MUST return plaintext proxy_url and http_proxy_url.
@@ -223,6 +235,9 @@ func TestProfilesCRUDAndRedactionReverse(t *testing.T) {
 	}
 	if strings.Contains(recReset.Body.String(), secretPass) {
 		t.Fatalf("security violation: POST /reset leaked password")
+	}
+	if strings.Contains(recReset.Body.String(), secretUser) {
+		t.Fatalf("security violation: POST /reset leaked username")
 	}
 	if _, err := os.Stat(browserDir); !os.IsNotExist(err) {
 		t.Fatalf("expected browserDir removed after reset, err=%v", err)
@@ -337,6 +352,9 @@ func TestProfileLaunchFailClosedDenied(t *testing.T) {
 	if strings.Contains(recDeny.Body.String(), prof.Auth.Password) {
 		t.Fatal("security violation: 403 launch denial leaked password")
 	}
+	if strings.Contains(recDeny.Body.String(), prof.Auth.Username) {
+		t.Fatal("security violation: 403 launch denial leaked username")
+	}
 
 	var denyResp struct {
 		Error string              `json:"error"`
@@ -360,6 +378,9 @@ func TestProfileLaunchFailClosedDenied(t *testing.T) {
 	}
 	if strings.Contains(recPre.Body.String(), prof.Auth.Password) {
 		t.Fatal("security violation: preflight response leaked password")
+	}
+	if strings.Contains(recPre.Body.String(), prof.Auth.Username) {
+		t.Fatal("security violation: preflight response leaked username")
 	}
 }
 
@@ -683,8 +704,8 @@ func TestProfileUpdateDoesNotClearCircuitBreak(t *testing.T) {
 	}
 
 	updBody, _ := json.Marshal(map[string]any{
-		"name": "cb-profile-renamed",
-		"notes": "edited",
+		"name":     "cb-profile-renamed",
+		"notes":    "edited",
 		"chain_id": chainID,
 		"exit_policy": map[string]any{
 			"enabled":     true,
@@ -738,7 +759,7 @@ func TestProfileGETDoesNotClearCircuitBreak(t *testing.T) {
 	}
 	var listResp struct {
 		Profiles []struct {
-			ID           string                    `json:"id"`
+			ID           string                   `json:"id"`
 			CircuitBreak *store.CircuitBreakState `json:"circuit_break"`
 		} `json:"profiles"`
 	}

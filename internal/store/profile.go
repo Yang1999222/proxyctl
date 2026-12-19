@@ -101,7 +101,8 @@ type BrowserProfile struct {
 	CircuitBreak *CircuitBreakState `json:"-"`
 }
 
-// BrowserProfilePublic is the redacted API projection of BrowserProfile (never exposes Auth.Password).
+// BrowserProfilePublic is the redacted API projection of BrowserProfile.
+// Proxy username and password are omitted; only the explicit copy-proxy action may return them.
 type BrowserProfilePublic struct {
 	ID           string             `json:"id"`
 	Name         string             `json:"name"`
@@ -113,7 +114,6 @@ type BrowserProfilePublic struct {
 	Browser      string             `json:"browser"`
 	Listen       string             `json:"listen"` // always "127.0.0.1"
 	Port         int                `json:"port"`
-	Username     string             `json:"username"`
 	ExitPolicy   ExitPolicy         `json:"exit_policy"`
 	Fingerprint  FingerprintSpec    `json:"fingerprint"`
 	CircuitBreak *CircuitBreakState `json:"circuit_break,omitempty"` // read-only projection
@@ -437,7 +437,7 @@ func (s Store) ResolveProfileChainHops(chainID string) ([]RouteHop, NamedChain, 
 	return hops, ch, nil
 }
 
-// RedactProfile returns a public view of p that never exposes Auth.Password.
+// RedactProfile returns a public view of p that never exposes Auth.Username or Auth.Password.
 func RedactProfile(p BrowserProfile, s Store) BrowserProfilePublic {
 	browser, err := normalizeBrowserKind(p.Browser)
 	if err != nil {
@@ -473,7 +473,6 @@ func RedactProfile(p BrowserProfile, s Store) BrowserProfilePublic {
 		Browser:      browser,
 		Listen:       "127.0.0.1",
 		Port:         p.Port,
-		Username:     p.Auth.Username,
 		ExitPolicy:   ep,
 		Fingerprint:  fp,
 		CircuitBreak: cb,

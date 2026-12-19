@@ -45,7 +45,6 @@ type AuditView struct {
 	ProfileName   string                 `json:"profile_name"`
 	Listen        string                 `json:"listen"`
 	Port          int                    `json:"port"`
-	Username      string                 `json:"username,omitempty"`
 	ChainID       string                 `json:"chain_id,omitempty"`
 	AnchorMode    string                 `json:"anchor_mode,omitempty"`
 	AnchorSummary string                 `json:"anchor_summary,omitempty"`
@@ -71,7 +70,6 @@ func BuildAuditView(in AuditInput) AuditView {
 		ProfileName: pub.Name,
 		Listen:      pub.Listen,
 		Port:        pub.Port,
-		Username:    pub.Username,
 		ChainID:     pub.ChainID,
 		AnchorMode:  pub.ExitPolicy.AnchorMode,
 		Negative:    neg,
@@ -151,9 +149,6 @@ func RenderAuditMarkdown(in AuditInput) string {
 	b.WriteString(fmt.Sprintf("- generated_at: `%s`\n", v.GeneratedAt.Format(time.RFC3339)))
 	b.WriteString(fmt.Sprintf("- profile: `%s` (%s)\n", scrubText(v.ProfileID), scrubText(v.ProfileName)))
 	b.WriteString(fmt.Sprintf("- listen: `%s:%d`\n", scrubText(v.Listen), v.Port))
-	if v.Username != "" {
-		b.WriteString(fmt.Sprintf("- username: `%s`\n", scrubText(v.Username)))
-	}
 	if v.ChainID != "" {
 		b.WriteString(fmt.Sprintf("- chain_id: `%s`\n", scrubText(v.ChainID)))
 	}

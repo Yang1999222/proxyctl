@@ -256,7 +256,6 @@ func (s *Server) handleInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user":      st.Auth.Username,
 		"path":      e.storePath,
 		"port":      st.Port,
 		"auto_port": st.AutoPort,
@@ -282,7 +281,6 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		"port":            st.Port,
 		"revision":        st.Revision,
 		"sources":         len(st.Sources),
-		"user":            st.Auth.Username,
 		"route_hops":      st.RouteHops,
 		"active_chain_id": st.ActiveChainID,
 		"chains":          redactChains(st),

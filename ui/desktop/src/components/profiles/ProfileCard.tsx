@@ -166,7 +166,7 @@ export function ProfileCard({
           )}
         </div>
 
-        {/* Loopback Endpoint + Username (never password) */}
+        {/* Loopback endpoint only; proxy credentials stay behind explicit copy. */}
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-container-low/80 px-2.5 py-1.5">
           <div className="flex items-center gap-1.5 font-mono-sm text-mono-sm text-on-surface">
             <span className="material-symbols-outlined text-[15px] text-outline">lan</span>
@@ -174,9 +174,6 @@ export function ProfileCard({
               {listenHost}:{profile.port}
             </span>
           </div>
-          <span className="truncate font-mono-sm text-mono-sm text-on-surface-variant">
-            用户: {profile.username}
-          </span>
         </div>
 
         {/* Exit Gate Policy + Last Preflight Result */}

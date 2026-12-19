@@ -30,7 +30,6 @@ export type Status = {
   port: number;
   revision: number;
   sources: number;
-  user: string;
   route_hops?: RouteHop[];
   active_chain_id?: string;
   selected_node?: { id: string; name: string; type: string; config: Record<string, unknown> };
@@ -178,7 +177,7 @@ export const api = {
   removeDesktopShortcut: () =>
     req<DesktopShortcut>("/api/desktop/shortcut", { method: "DELETE" }),
   init: (auto_port?: boolean) =>
-    req<{ user: string; port?: number; auto_port?: boolean }>("/api/init", {
+    req<{ port?: number; auto_port?: boolean }>("/api/init", {
       method: "POST",
       body: JSON.stringify({ auto_port: !!auto_port }),
     }),
@@ -633,7 +632,6 @@ export type BrowserProfileView = {
   browser: string;
   listen: string;
   port: number;
-  username: string;
   exit_policy: ExitPolicy;
   fingerprint: FingerprintSpec;
   created_at: string;

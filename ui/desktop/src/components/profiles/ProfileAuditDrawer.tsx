@@ -33,7 +33,7 @@ function errorText(e: unknown): string {
 
 /**
  * Side drawer for a redacted per-profile audit summary (P8.3d/P8.3e).
- * Never shows proxy passwords; egress IPs come only from last_gate if already present.
+ * Never shows proxy usernames or passwords; egress IPs come only from last_gate if already present.
  * Negative probes and the Markdown report run only when the user clicks the buttons.
  */
 export function ProfileAuditDrawer({
@@ -175,7 +175,7 @@ export function ProfileAuditDrawer({
               )}
             </p>
             <p className="font-mono-sm text-mono-sm text-on-surface">
-              {profile.listen || "127.0.0.1"}:{profile.port} · 用户 {profile.username}
+              {profile.listen || "127.0.0.1"}:{profile.port}
             </p>
             <p className="font-label-sm text-label-sm text-on-surface-variant">
               浏览器：{formatBrowserKind(running ? profile.runtime?.browser : profile.browser)}

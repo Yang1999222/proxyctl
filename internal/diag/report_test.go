@@ -124,8 +124,12 @@ func TestBuildAuditViewOmitsPasswordField(t *testing.T) {
 	if strings.Contains(string(b), `"password"`) || strings.Contains(string(b), sentinelPassword) {
 		t.Fatalf("json=%s", b)
 	}
-	if v.Username != "pc_user" {
-		t.Fatalf("username=%q", v.Username)
+	if strings.Contains(string(b), `"username"`) || strings.Contains(string(b), "pc_user") {
+		t.Fatalf("username leaked in audit view: %s", b)
+	}
+	md := RenderAuditMarkdown(in)
+	if strings.Contains(md, "pc_user") || strings.Contains(md, sentinelPassword) {
+		t.Fatalf("credentials leaked in audit markdown: %s", md)
 	}
 	if !strings.Contains(v.AnchorSummary, "203.0.113.0/24") {
 		t.Fatalf("anchor=%q", v.AnchorSummary)

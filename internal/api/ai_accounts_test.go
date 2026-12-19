@@ -100,6 +100,9 @@ func TestAIAccountsCRUDRedactionAndCredentialReject(t *testing.T) {
 	if strings.Contains(recList.Body.String(), secret) {
 		t.Fatal("security violation: GET /api/ai-accounts leaked profile password")
 	}
+	if strings.Contains(recList.Body.String(), prof.Auth.Username) {
+		t.Fatal("security violation: GET /api/ai-accounts leaked profile username")
+	}
 	if strings.Contains(recList.Body.String(), "proxy_url") || strings.Contains(recList.Body.String(), `"password"`) {
 		t.Fatal("security violation: account list exposed credential fields")
 	}
