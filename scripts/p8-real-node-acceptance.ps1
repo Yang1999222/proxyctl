@@ -1002,6 +1002,8 @@ try {
     [void](Assert-That 'S5.single_unknown_refuses' ($pf.Status -eq 200 -and $pf.Gate -and -not $pf.Gate.allowed) ('preflight ' + (Format-Gate $pf.Gate)))
     if ($SkipSupervisorWait) {
         Add-Result 'S5.unknown_streak_break' 'SKIP' '-SkipSupervisorWait'
+    } elseif ($SelfTest) {
+        Add-Result 'S5.unknown_streak_break' 'SKIP' 'selftest: the supervisor only watches profiles with a running isolated browser, and selftest has no real exit so launches are refused fail-closed; verified in the real-node run'
     } else {
         $window = (3 * [int][Math]::Ceiling($MonitorIntervalSec * 1.1)) + (3 * $ProbeTimeoutSec) + 30
         Write-Log ('waiting up to ' + $window + 's for 3 consecutive unknown probes')
