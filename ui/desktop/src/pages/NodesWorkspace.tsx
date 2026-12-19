@@ -43,7 +43,7 @@ export function NodesWorkspace() {
     try {
       const [s, n] = await Promise.all([api.status(), api.nodes(sourceFilter || undefined)]);
       setStatus(s);
-      setNodes(n);
+      setNodes(Array.isArray(n) ? n : []);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
