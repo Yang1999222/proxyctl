@@ -126,7 +126,7 @@ proxyctl:      React UI → store → compiler(MATCH,ROUTE) → Mihomo 子进程
 | P3.3 | `serve` + Windows pipe | PLAN | ✅ [P3-SERVE.md](./P3-SERVE.md) |
 | P3.4 | Windows 真机验收手册 | PLAN / TEST-PLAN | ✅ [P3-WINDOWS-MANUAL.md](./P3-WINDOWS-MANUAL.md) |
 | P4.1 | 批量节点 delay | subs-check / SublinkPro | ✅ [P4-DELAY-BATCH.md](./P4-DELAY-BATCH.md) |
-| P4.2 | 流媒体解锁（手动 meta） | subs-check / SublinkPro | ✅ 标注 [P4-UNLOCK-PROBE.md](./P4-UNLOCK-PROBE.md)（自动探测 📋） |
+| P4.2 | 流媒体解锁（手动 meta + A1 探测） | subs-check / SublinkPro | ✅ [P4-UNLOCK-PROBE.md](./P4-UNLOCK-PROBE.md) |
 
 ## 文档索引
 

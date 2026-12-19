@@ -154,6 +154,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/nodes/{id}/unlock", s.handleNodeUnlockGet)
 	s.mux.HandleFunc("PUT /api/nodes/{id}/unlock", s.handleNodeUnlockPut)
 	s.mux.HandleFunc("POST /api/nodes/delay-batch", s.handleNodesDelayBatch)
+	s.mux.HandleFunc("POST /api/nodes/unlock-probe", s.handleNodesUnlockProbe)
 	s.mux.HandleFunc("GET /api/nodes/rank", s.handleNodesRankGET)
 	s.mux.HandleFunc("POST /api/nodes/rank", s.handleNodesRank)
 	s.mux.HandleFunc("GET /api/tun/capabilities", s.handleTunCapabilities)
@@ -267,12 +268,12 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	ctrl := core.NewController(e.sock)
 	coreSt := core.Inspect(e.pid, ctrl)
 	out := map[string]any{
-		"core":      coreSt,
-		"selected":  st.Selected,
-		"port":      st.Port,
-		"revision":  st.Revision,
-		"sources":   len(st.Sources),
-		"user":      st.Auth.Username,
+		"core":            coreSt,
+		"selected":        st.Selected,
+		"port":            st.Port,
+		"revision":        st.Revision,
+		"sources":         len(st.Sources),
+		"user":            st.Auth.Username,
 		"route_hops":      st.RouteHops,
 		"active_chain_id": st.ActiveChainID,
 		"chains":          redactChains(st),
@@ -487,11 +488,11 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 		transitID = st.RouteHops[0].NodeID
 	}
 	type nodeRow struct {
-		SourceID   string `json:"source_id"`
-		SourceName string `json:"source_name"`
+		SourceID   string     `json:"source_id"`
+		SourceName string     `json:"source_name"`
 		Node       store.Node `json:"node"`
-		Selected   bool   `json:"selected"`
-		Transit    bool   `json:"transit"`
+		Selected   bool       `json:"selected"`
+		Transit    bool       `json:"transit"`
 	}
 	var rows []nodeRow
 	for _, src := range st.Sources {
@@ -549,10 +550,10 @@ func (s *Server) handleSelect(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ExitID    string            `json:"exit_id"`
-		TransitID string            `json:"transit_id"`
-		HopIDs    []string          `json:"hop_ids"`
-		Hops      []store.RouteHop  `json:"hops"`
+		ExitID    string           `json:"exit_id"`
+		TransitID string           `json:"transit_id"`
+		HopIDs    []string         `json:"hop_ids"`
+		Hops      []store.RouteHop `json:"hops"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -965,7 +966,7 @@ func fetchViaSOCKS(ctx context.Context, proxyURL, raw string) (int, []byte, erro
 		return 0, nil, err
 	}
 	client := &http.Client{
-		Timeout: 15 * time.Second,
+		Timeout:   15 * time.Second,
 		Transport: &http.Transport{Proxy: http.ProxyURL(u)},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)

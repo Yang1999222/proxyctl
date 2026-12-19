@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// UnlockEntry is manual/imported streaming unlock metadata (P4.2-C).
+// UnlockEntry is manual/imported/probe streaming unlock metadata (P4.2).
 type UnlockEntry struct {
 	Status    string `json:"status"`
 	Region    string `json:"region,omitempty"`
@@ -95,6 +95,96 @@ func (s *Store) SetNodeUnlock(nodeID string, unlock map[string]UnlockEntry) erro
 		}
 	}
 	return fmt.Errorf("节点不存在：%s", nodeID)
+}
+
+// NormalizeProbeUnlockMap validates probe writes and defaults source to probe.
+func NormalizeProbeUnlockMap(in map[string]UnlockEntry) (map[string]UnlockEntry, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]UnlockEntry, len(in))
+	now := time.Now().UTC().Format(time.RFC3339)
+	for k, e := range in {
+		key := StoreUnlockKey(k)
+		if key == "" {
+			continue
+		}
+		st := strings.ToLower(strings.TrimSpace(e.Status))
+		if !allowedUnlockStatus[st] {
+			return nil, fmt.Errorf("解锁状态无效：%q（允许 unlocked/blocked/unknown）", e.Status)
+		}
+		e.Status = st
+		e.Region = strings.TrimSpace(e.Region)
+		e.Source = "probe"
+		if strings.TrimSpace(e.CheckedAt) == "" {
+			e.CheckedAt = now
+		}
+		out[key] = e
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// StoreUnlockKey maps API target keys onto persisted unlock map keys.
+func StoreUnlockKey(k string) string {
+	k = strings.ToLower(strings.TrimSpace(k))
+	if id, ok := strings.CutPrefix(k, "custom:"); ok {
+		k = "custom_" + id
+	}
+	return normalizeUnlockKey(k)
+}
+
+// MergeProbeUnlock overlays probe results onto existing labels.
+// overwriteManual=false keeps source=manual keys unchanged.
+func MergeProbeUnlock(existing, probed map[string]UnlockEntry, overwriteManual bool) (map[string]UnlockEntry, bool) {
+	out := make(map[string]UnlockEntry, len(existing)+len(probed))
+	for k, v := range existing {
+		out[k] = v
+	}
+	changed := false
+	for k, v := range probed {
+		if cur, ok := out[k]; ok && strings.EqualFold(cur.Source, "manual") && !overwriteManual {
+			continue
+		}
+		out[k] = v
+		changed = true
+	}
+	if len(out) == 0 {
+		return nil, changed
+	}
+	return out, changed
+}
+
+// MergeNodeUnlock writes probe (or imported) labels without replacing unrelated keys.
+func (s *Store) MergeNodeUnlock(nodeID string, patch map[string]UnlockEntry, overwriteManual bool) (bool, error) {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		return false, fmt.Errorf("node_id 无效")
+	}
+	norm, err := NormalizeProbeUnlockMap(patch)
+	if err != nil {
+		return false, err
+	}
+	for si := range s.Sources {
+		for ni := range s.Sources[si].Nodes {
+			if s.Sources[si].Nodes[ni].ID != nodeID {
+				continue
+			}
+			var existing map[string]UnlockEntry
+			if s.Sources[si].Nodes[ni].Meta != nil {
+				existing = s.Sources[si].Nodes[ni].Meta.Unlock
+			}
+			merged, changed := MergeProbeUnlock(existing, norm, overwriteManual)
+			if !changed {
+				return false, nil
+			}
+			s.Sources[si].Nodes[ni].Meta = &NodeMeta{Unlock: merged}
+			return true, nil
+		}
+	}
+	return false, fmt.Errorf("节点不存在：%s", nodeID)
 }
 
 // MergeNodeMetaFromPrevious copies unlock meta onto refreshed nodes with matching ids.
