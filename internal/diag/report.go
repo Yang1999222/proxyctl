@@ -13,10 +13,16 @@ import (
 )
 
 // SelfCheckSnapshot is the browser-reported timezone/language (no secrets).
+// Callers fill Timezone/Language/ReceivedAt; BuildAuditView derives the rest.
 type SelfCheckSnapshot struct {
-	Timezone   string
-	Language   string
-	ReceivedAt time.Time
+	Timezone         string    `json:"timezone"`
+	Language         string    `json:"language"`
+	ExpectedTimezone string    `json:"expected_timezone,omitempty"`
+	ExpectedLanguage string    `json:"expected_language,omitempty"`
+	TimezoneMatch    *bool     `json:"timezone_match,omitempty"`
+	LanguageMatch    *bool     `json:"language_match,omitempty"`
+	Pass             bool      `json:"pass"`
+	ReceivedAt       time.Time `json:"received_at"`
 }
 
 // AuditInput is the data consumed by Markdown / JSON audit export.
@@ -28,6 +34,7 @@ type AuditInput struct {
 	Negative         []probe.NegativeResult
 	SelfCheck        *SelfCheckSnapshot
 	ExpectedTimezone string
+	ExpectedLanguage string
 	GeneratedAt      time.Time
 }
 
@@ -79,14 +86,49 @@ func BuildAuditView(in AuditInput) AuditView {
 		view.AnchorSummary = formatAnchorSummary(*pub.ExitPolicy.Anchor)
 	}
 	if in.SelfCheck != nil {
-		sc := *in.SelfCheck
-		sc.Timezone = scrubText(sc.Timezone)
-		sc.Language = scrubText(sc.Language)
-		view.SelfCheck = &sc
+		view.SelfCheck = buildSelfCheck(*in.SelfCheck, in.ExpectedTimezone, in.ExpectedLanguage)
 	}
 
-	view.Score, view.Hints = scoreAudit(view, in.ExpectedTimezone)
+	view.Score, view.Hints = scoreAudit(view)
 	return view
+}
+
+func buildSelfCheck(in SelfCheckSnapshot, expectedTZ, expectedLang string) *SelfCheckSnapshot {
+	sc := SelfCheckSnapshot{
+		Timezone:         scrubText(strings.TrimSpace(in.Timezone)),
+		Language:         scrubText(strings.TrimSpace(in.Language)),
+		ExpectedTimezone: scrubText(strings.TrimSpace(expectedTZ)),
+		ExpectedLanguage: scrubText(strings.TrimSpace(expectedLang)),
+		ReceivedAt:       in.ReceivedAt.UTC(),
+	}
+	sc.TimezoneMatch = matchField(sc.Timezone, sc.ExpectedTimezone)
+	sc.LanguageMatch = matchField(sc.Language, sc.ExpectedLanguage)
+	sc.Pass = (sc.TimezoneMatch == nil || *sc.TimezoneMatch) && (sc.LanguageMatch == nil || *sc.LanguageMatch)
+	return &sc
+}
+
+// matchField returns nil when there is no expectation to compare against.
+func matchField(got, want string) *bool {
+	if want == "" {
+		return nil
+	}
+	ok := got != "" && strings.EqualFold(got, want)
+	return &ok
+}
+
+func selfCheckLine(label, got, want string, match *bool) string {
+	if got == "" {
+		got = "—"
+	}
+	line := fmt.Sprintf("- %s: `%s`", label, scrubText(got))
+	if match == nil {
+		return line + " (no expected value)\n"
+	}
+	verdict := "ok"
+	if !*match {
+		verdict = "mismatch"
+	}
+	return line + fmt.Sprintf(" (expected `%s`, %s)\n", scrubText(want), verdict)
 }
 
 // RedactNegative scrubs credential residues and full IP literals from probe results.
@@ -141,8 +183,17 @@ func RenderAuditMarkdown(in AuditInput) string {
 	if v.SelfCheck == nil {
 		b.WriteString("_not run_\n")
 	} else {
-		b.WriteString(fmt.Sprintf("- timezone: `%s`\n", scrubText(v.SelfCheck.Timezone)))
-		b.WriteString(fmt.Sprintf("- language: `%s`\n", scrubText(v.SelfCheck.Language)))
+		sc := v.SelfCheck
+		result := "pass"
+		if !sc.Pass {
+			result = "fail"
+		}
+		b.WriteString(fmt.Sprintf("- result: **%s**\n", result))
+		b.WriteString(selfCheckLine("timezone", sc.Timezone, sc.ExpectedTimezone, sc.TimezoneMatch))
+		b.WriteString(selfCheckLine("language", sc.Language, sc.ExpectedLanguage, sc.LanguageMatch))
+		if !sc.ReceivedAt.IsZero() {
+			b.WriteString(fmt.Sprintf("- received_at: `%s`\n", sc.ReceivedAt.Format(time.RFC3339)))
+		}
 	}
 	if len(v.Hints) > 0 {
 		b.WriteString("\n## Hints\n\n")
@@ -174,7 +225,7 @@ func formatAnchorSummary(a store.ExitAnchor) string {
 	return strings.Join(parts, ", ")
 }
 
-func scoreAudit(v AuditView, expectedTZ string) (int, []string) {
+func scoreAudit(v AuditView) (int, []string) {
 	score := 100
 	var hints []string
 	for _, n := range v.Negative {
@@ -191,10 +242,14 @@ func scoreAudit(v AuditView, expectedTZ string) (int, []string) {
 		score -= 25
 		hints = append(hints, "circuit break is active")
 	}
-	if v.SelfCheck != nil && expectedTZ != "" {
-		if !strings.EqualFold(strings.TrimSpace(v.SelfCheck.Timezone), strings.TrimSpace(expectedTZ)) {
+	if sc := v.SelfCheck; sc != nil {
+		if sc.TimezoneMatch != nil && !*sc.TimezoneMatch {
 			score -= 10
 			hints = append(hints, "browser timezone mismatches expected fingerprint")
+		}
+		if sc.LanguageMatch != nil && !*sc.LanguageMatch {
+			score -= 5
+			hints = append(hints, "browser language mismatches expected fingerprint")
 		}
 	}
 	if score < 0 {

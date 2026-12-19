@@ -156,6 +156,7 @@ func (b *Bridge) Close() error {
 		return nil
 	}
 	var closeErr error
+	b.ClearSelfCheck()
 	b.closeOnce.Do(func() {
 		close(b.done)
 		if b.ln != nil {

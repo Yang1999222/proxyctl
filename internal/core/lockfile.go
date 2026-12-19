@@ -73,6 +73,9 @@ func FindLockPath() (string, error) {
 	return "", errors.New("找不到 core.lock")
 }
 
+// ErrCoreMismatch marks a core binary whose sha256 or version differs from core.lock.
+var ErrCoreMismatch = errors.New("核心与 core.lock 不符")
+
 // VerifyDigest never executes the selected core, including during first-run checks.
 func VerifyDigest(bin string, lock Lock) error {
 	if runtime.GOOS == "windows" && lock.Platform != "windows-"+runtime.GOARCH {
@@ -87,7 +90,7 @@ func VerifyDigest(bin string, lock Lock) error {
 	}
 	want := strings.ToLower(strings.TrimSpace(lock.SHA256))
 	if sum != want {
-		return fmt.Errorf("核心 sha256 不匹配：got %s want %s", sum, want)
+		return fmt.Errorf("%w：sha256 got %s want %s", ErrCoreMismatch, sum, want)
 	}
 	return nil
 }
@@ -103,7 +106,7 @@ func VerifyBinary(bin string, lock Lock) error {
 	}
 	verLine := strings.TrimSpace(string(out))
 	if !strings.Contains(verLine, lock.Version) {
-		return fmt.Errorf("核心版本不匹配：输出 %q，期望包含 %q", verLine, lock.Version)
+		return fmt.Errorf("%w：mihomo -v 输出 %q，期望包含 %q", ErrCoreMismatch, verLine, lock.Version)
 	}
 	return nil
 }

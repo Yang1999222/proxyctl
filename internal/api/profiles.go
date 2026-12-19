@@ -24,6 +24,7 @@ import (
 type profileService struct {
 	mgr        *browserlaunch.Manager
 	supervisor *exitgate.Supervisor
+	runner     *exitSupervisorRunner
 
 	mu        sync.RWMutex
 	lastGates map[string]exitgate.GateResult
@@ -34,6 +35,15 @@ type profileService struct {
 	probeOpts      exitgate.ProbeOptions
 	negativeOpts   probe.NegativeOptions
 	coreAliveCheck func(e env) bool
+	selfCheckFn    func(profileID string) *browserlaunch.SelfCheckReport
+}
+
+// lastSelfCheck returns the current browser run's page self-check, or nil.
+func (ps *profileService) lastSelfCheck(profileID string) *browserlaunch.SelfCheckReport {
+	if ps.selfCheckFn != nil {
+		return ps.selfCheckFn(profileID)
+	}
+	return ps.mgr.LastSelfCheck(profileID)
 }
 
 func newProfileService() *profileService {
@@ -282,6 +292,7 @@ func (s *Server) handleProfileUpdate(w http.ResponseWriter, r *http.Request) {
 	if updated.ChainID != cur.ChainID || updated.Port != cur.Port || body.ExitPolicy != nil {
 		s.profiles.clearLastGate(updated.ID)
 	}
+	s.profiles.supervisorChanged(updated.ID)
 
 	reloaded := false
 	var reloadErrMsg string
@@ -338,6 +349,7 @@ func (s *Server) handleProfileDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.profiles.clearLastGate(deleted.ID)
+	s.profiles.supervisorChanged(deleted.ID)
 
 	if store.ValidProfileID(deleted.ID) {
 		profDir := paths.ProfileDir(e.stateRoot, deleted.ID)
@@ -513,6 +525,7 @@ func (s *Server) handleProfileLaunch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.profiles.supervisorChanged("")
 
 	out := map[string]any{
 		"profile_id": p.ID,
@@ -549,6 +562,7 @@ func (s *Server) handleProfileStop(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.profiles.supervisorChanged("")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"profile_id": id,
 		"runtime":    rt,
@@ -646,6 +660,7 @@ func (s *Server) handleProfileConfirmAnchor(w http.ResponseWriter, r *http.Reque
 	if reloaded, err = e.applyStoreConfig(st); err != nil {
 		reloadErrMsg = err.Error()
 	}
+	s.profiles.supervisorChanged(id)
 
 	out := map[string]any{
 		"profile":  s.profiles.viewOf(cur, st, s.profiles.mgr.Statuses()),

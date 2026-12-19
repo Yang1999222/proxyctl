@@ -79,7 +79,15 @@ func (s *Server) handleProfileAuditReport(w http.ResponseWriter, r *http.Request
 		Store:            st,
 		Negative:         s.profiles.getLastNegative(p.ID),
 		ExpectedTimezone: p.Fingerprint.Timezone,
+		ExpectedLanguage: p.Fingerprint.Lang,
 		GeneratedAt:      time.Now().UTC(),
+	}
+	if rep := s.profiles.lastSelfCheck(p.ID); rep != nil {
+		in.SelfCheck = &diag.SelfCheckSnapshot{
+			Timezone:   rep.Timezone,
+			Language:   rep.Language,
+			ReceivedAt: rep.ReceivedAt,
+		}
 	}
 	view := diag.BuildAuditView(in)
 	writeJSONNoStore(w, http.StatusOK, map[string]any{

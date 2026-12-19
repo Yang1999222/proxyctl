@@ -66,14 +66,16 @@
 | P8.2b | ✅（#81） | `Bridge.Lock/Unlock`（锁定返回 503）、熔断切断隧道、Bridge 转发前拒绝 localhost / 回环目标（含 IPv6） |
 | P8.2c | ✅（#83） | 挂起时 `LockAll`，唤醒后防抖重验 |
 | P8.2 | ✅（#80–#83） | 连续监督器与休眠唤醒联动：`Supervisor` 周期漂移探测、`CloseConnectionsByChainPrefix`、`Bridge.Lock/Unlock`（默认 `CloseBrowserOnBreak=false` 仅锁桥接返回 503，硬前提：① WebRTC UDP 已关、② 本地 DNS 已禁、③ 无绕过代理列表）、`WM_POWERBROADCAST` 挂起自锁与唤醒重验 |
+| P8.2 wiring | ✅（`feat/p8-2-supervisor-wiring`） | 修复：周期 `Supervisor` 此前未在生产启动。现由 `api.Server` 持有唯一实例，`serve` 与 Wails 桌面启动时 `StartExitSupervisor`，`Shutdown` 有界停止（5s）；唤醒重验复用同一实例。**监督范围**：出口策略启用、`monitor_interval_sec != -1`、隔离浏览器运行中、且无活动熔断的环境（每 10s + 启动/停止/更新/删除/confirm-anchor 时对账）；熔断后移出周期监督，confirm-anchor 后重新纳入并清零连续计数。核心未运行 → 探针记 unknown（`chain_dropped`），连续 3 次熔断，绝不解锁。唤醒只重验运行中浏览器；未启用出口策略的运行中环境仅解除挂起锁。熔断时先锁桥接再落盘+编译 REJECT。已知限制：探针尚未实现 ipinfo 的 region/city 字段，`region`/`city` 锚定模式会按 §4 记 unknown 并在 3 拍后熔断（fail-closed） |
 | P8 修复：支持地区 / 报告脱敏 | 🚧（`feat/p8-supported-area-check`） | 真机验收发现：`require_supported_area` 此前只存储未执行，现于共享 `Evaluate` 内生效（Preflight / Launch / Supervisor 均经此路径）：国家不在 `internal/exitgate/regions.go` 静态表 → `unsupported_region` 阻断（非漂移）；开启时国家未知 → fail-closed 拒绝，Supervisor 按 unknown 计数；CN CIDR 仍先否决。支持表来源于 Anthropic 官方页面（政策生效 2026-11-12，抓取 2026-12-19，185 项 + 属地表，见 `P8-DESIGN.md` §2.2）；乌克兰被占地区排除（2026-12-19 拍板）：开启时出口为 UA 则任何锚定模式都经该配置代理请求 ipinfo 取 `region`（交叉核对同双栈规则），被占地区 → `unsupported_region`，缺 `region` → unknown，Preflight / Launch / Supervisor 共用此路径；非 UA 或未开启时不请求 ipinfo。审计报告 IP 掩码改为幂等（不再出现 `/24/24`），并补齐正文 IPv6 掩码。**AI 规则预设自动开启 `require_supported_area` 的绑定尚未实现**（目前仅可显式开启），待产品确认后另开 PR |
 | P8.3a | ✅（#86/#87） | 5 项负向泄漏探测（`internal/probe/negative.go`），三态结果 |
 | P8.3b | ✅（#86/#87） | 隔离浏览器首次启动打开 `proxyctl.invalid` 一次性自检页 |
 | P8.3c | ✅（#86/#87） | 本地脱敏 Markdown 审计报告（`internal/diag/report.go`） |
 | P8.3d | ✅（#86/#87） | `ProfilesPage` 拆分为 `profiles/` 组件 |
 | P8 confirm-anchor | ✅（#86/#87） | `POST /api/profiles/{id}/confirm-anchor` 清除熔断并解锁桥接 + 环境页「确认出口锚点」UI |
-| P8.3e | 🚧 用户已确认（2026-12-18），开发中 | 负向探测与审计报告 HTTP 接口 + UI 入口：`/api` 下仅 `POST` 的端点（如运行负向探测、生成脱敏 Markdown 审计报告），响应不含明文凭据或完整 IP；UI 入口替换现有「后续接入」占位 |
+| P8.3e | 🚧 用户已确认（2026-12-18），开发中 | 负向探测与审计报告 HTTP 接口 + UI 入口：`/api` 下仅 `POST` 的端点（如运行负向探测、生成脱敏 Markdown 审计报告），响应不含明文凭据或完整 IP；UI 入口替换现有「后续接入」占位；审计报告接入本次浏览器运行的页面自检（时区/语言实测 vs 期望，停止即清除）；「下载 .md」在桌面版走 Wails 原生保存对话框，`serve` 下走浏览器下载 |
 | P8.3 | ✅/🚧（P8.3a–d 已合入；P8.3e 开发中） | 主动负向探测与审计报告：IPv6 直连、UDP/53 DNS、STUN、代理鉴权失效、非回环暴露 5 项三态探测，Windows `TZ`/页面时区实测校验，**受管环境自检**：`Fingerprint.Lang` / `accept-lang` 与 `ExitPolicy` 出口国家一致性；Markdown 本地脱敏审计报告，`ProfilesPage` 模块拆解与 100% CI 守卫 |
+| P8 真实节点验收 | 🧪 套件就绪，等待真实节点 | [`scripts/p8-real-node-acceptance.ps1`](../scripts/p8-real-node-acceptance.ps1) + [P8-REAL-NODE-ACCEPTANCE.md](./P8-REAL-NODE-ACCEPTANCE.md)：隔离沙箱内跑漂移→熔断→`confirm-anchor`、CN 否决、连续 unknown 熔断、负向探测与审计报告；`-SelfTest` 已跑通管线，但发现周期 `Supervisor` 未在生产路径启动（S5 FAIL，真实节点下 S2 预期同样 FAIL），`require_supported_area` 未在预检生效 |
 
 ## 暂缓（Deferred，不进主线）
 
@@ -83,7 +85,8 @@
 - 非受管浏览器进程检测（进程扫描侵入性强且易误报；未来若做仅提示不阻断）
 - 单文件 PNG/JPEG/PDF 元数据按需清洗（偏离代理与隔离核心定位，需对照 [PRODUCT-IDENTITY.md](./PRODUCT-IDENTITY.md) 评估后再定）
 - ~~**P8 候选**：`browserlaunch.Bridge` 在转发前拒绝目标为 localhost / 回环 IP（含 IPv6）的请求~~ — ✅ 已在 P8.2b（#81）完成
-- **P7.5 收尾 / P8.0 前**：`ResolveBinary` 回退到 PATH 且 sha256 与 `core.lock` 不符时，错误信息应提示正确安装路径（Windows：`%LocalAppData%\proxyctl\data\bin\mihomo.exe` 或安装目录 `{proxyctl.exe}\core\mihomo.exe`）及锁定版本；**Windows 是否取消 PATH 回退** — 待产品决定
+- ~~**P7.5 收尾 / P8.0 前**：`ResolveBinary` 回退到 PATH 且 sha256 与 `core.lock` 不符时，错误信息应提示正确安装路径（Windows：`%LocalAppData%\proxyctl\data\bin\mihomo.exe` 或安装目录 `{proxyctl.exe}\core\mihomo.exe`）及锁定版本~~ — ✅ 已完成：不符时报告来源、锁定版本、各平台正确安装位置与修复命令（[CORE-LOCK.md](./CORE-LOCK.md#排障核心与-corelock-不符)）
+- **Windows 是否取消 PATH 回退** — 待产品决定（查找顺序与回退行为未改）
 
 ## 文档索引
 

@@ -12,7 +12,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/Yang1999222/proxyctl/internal/browserlaunch"
 	"github.com/Yang1999222/proxyctl/internal/paths"
 	"github.com/Yang1999222/proxyctl/internal/probe"
 	"github.com/Yang1999222/proxyctl/internal/store"
@@ -191,6 +193,68 @@ func TestProfileNegativeProbesAndAuditReportRedacted(t *testing.T) {
 	}
 	if repResp.Score >= 100 {
 		t.Fatalf("exposed probes must lower score, got %d", repResp.Score)
+	}
+}
+
+func postAuditReportMarkdown(t *testing.T, srv *Server, profID string) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	srv.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/profiles/"+profID+"/audit-report", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("report status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Markdown string `json:"markdown"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	return resp.Markdown
+}
+
+func TestProfileAuditReportIncludesSelfCheck(t *testing.T) {
+	_, _, chainID := setupProfilesTestEnv(t)
+	srv := NewServer(":0")
+	profID := createAuditTestProfile(t, srv, chainID)
+
+	if md := postAuditReportMarkdown(t, srv, profID); !strings.Contains(md, "## Self-check\n\n_not run_") {
+		t.Fatalf("no running browser must report not run:\n%s", md)
+	}
+
+	var current *browserlaunch.SelfCheckReport
+	var asked []string
+	srv.profiles.selfCheckFn = func(id string) *browserlaunch.SelfCheckReport {
+		asked = append(asked, id)
+		if current == nil {
+			return nil
+		}
+		cp := *current
+		return &cp
+	}
+	current = &browserlaunch.SelfCheckReport{
+		Timezone:   "Asia/Tokyo",
+		Language:   "en-US",
+		ProfileID:  profID,
+		ReceivedAt: time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC),
+	}
+	md := postAuditReportMarkdown(t, srv, profID)
+	for _, want := range []string{
+		"- result: **fail**",
+		"- timezone: `Asia/Tokyo` (expected `America/New_York`, mismatch)",
+		"- language: `en-US` (expected `en-US`, ok)",
+		"- received_at: `2026-12-18T10:00:00Z`",
+	} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("missing %q:\n%s", want, md)
+		}
+	}
+	if len(asked) != 1 || asked[0] != profID {
+		t.Fatalf("self-check lookup ids=%v want [%s]", asked, profID)
+	}
+
+	current = nil
+	if md := postAuditReportMarkdown(t, srv, profID); !strings.Contains(md, "_not run_") || strings.Contains(md, "Asia/Tokyo") {
+		t.Fatalf("stopped run must not leave a stale self-check:\n%s", md)
 	}
 }
 

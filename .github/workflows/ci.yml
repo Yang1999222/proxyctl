@@ -60,6 +60,15 @@ jobs:
         run: bash scripts/check-no-metacubex.sh
       - name: Windows ACL and store permission tests (verbose evidence)
         run: go test -count=1 -v ./internal/fssec/... ./internal/store/... -timeout 300s
+      - name: P8 acceptance kit parses on Windows PowerShell 5
+        shell: powershell
+        run: |
+          $path = Join-Path $PWD 'scripts\p8-real-node-acceptance.ps1'
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Host $_ }; exit 1 }
+          if (@([IO.File]::ReadAllBytes($path) | Where-Object { $_ -gt 127 }).Count -gt 0) { Write-Host 'non-ASCII bytes break PS5 parsing'; exit 1 }
+          Write-Host "PS $($PSVersionTable.PSVersion): parse OK"
 
   e2e:
     runs-on: ubuntu-latest
