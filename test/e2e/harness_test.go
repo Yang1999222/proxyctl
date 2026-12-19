@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -26,6 +27,7 @@ type env struct {
 	proxyctl string
 	mihomo   string
 	coreLock string
+	pipe     string
 }
 
 func newEnv(t *testing.T) *env {
@@ -62,6 +64,7 @@ func newEnv(t *testing.T) *env {
 	e := &env{
 		t: t, root: root, cfg: cfg, state: state, data: data,
 		proxyctl: bin, mihomo: mihomo, coreLock: lock,
+		pipe: fmt.Sprintf(`\\.\pipe\proxyctl-e2e-%d-%d`, os.Getpid(), time.Now().UnixNano()),
 	}
 	t.Cleanup(func() { _ = e.cmd("stop").Run() })
 	return e
@@ -85,6 +88,7 @@ func (e *env) cmd(args ...string) *exec.Cmd {
 		"PROXYCTL_DATA="+e.data,
 		"PROXYCTL_CORE="+e.mihomo,
 		"PROXYCTL_CORE_LOCK="+e.coreLock,
+		"PROXYCTL_CONTROLLER_PIPE="+e.pipe,
 	)
 	return c
 }

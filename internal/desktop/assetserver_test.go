@@ -4,14 +4,15 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"testing/fstest"
 
 	"github.com/Yang1999222/proxyctl/internal/api"
+	"github.com/Yang1999222/proxyctl/internal/testsandbox"
 )
 
 func TestInProcessAPINoServeToken(t *testing.T) {
+	testsandbox.Setenv(t)
 	srv := api.NewInProcessServer()
 	h := srv.Handler()
 
@@ -35,6 +36,7 @@ func TestInProcessAPINoServeToken(t *testing.T) {
 }
 
 func TestAssetServerOptionsRoutesAPIViaHandler(t *testing.T) {
+	testsandbox.Setenv(t)
 	assets := fstest.MapFS{
 		"index.html": &fstest.MapFile{Data: []byte("<html>ok</html>")},
 	}
@@ -59,10 +61,7 @@ func TestAssetServerOptionsRoutesAPIViaHandler(t *testing.T) {
 }
 
 func TestNewAPIServerStartsExitSupervisor(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("PROXYCTL_HOME", filepath.Join(dir, "config"))
-	t.Setenv("PROXYCTL_STATE", filepath.Join(dir, "state"))
-	t.Setenv("PROXYCTL_DATA", filepath.Join(dir, "data"))
+	testsandbox.Setenv(t)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -77,6 +76,7 @@ func TestNewAPIServerStartsExitSupervisor(t *testing.T) {
 }
 
 func TestAssetServerOptionsForUsesProvidedServer(t *testing.T) {
+	testsandbox.Setenv(t)
 	assets := fstest.MapFS{
 		"index.html": &fstest.MapFile{Data: []byte("<html>ok</html>")},
 	}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"testing"
 
 	"github.com/Yang1999222/proxyctl/internal/fssec"
 )
@@ -17,7 +18,40 @@ const credentialACLRepairHint = "请以当前用户身份检查并修复该路�
 
 // ConfigRoot is ~/.config/proxyctl (or %APPDATA%/proxyctl on Windows).
 // Override with PROXYCTL_HOME.
-func ConfigRoot() (string, error) {
+func ConfigRoot() (string, error) { return guardTestRoot(configRoot()) }
+
+// StateRoot is ~/.local/state/proxyctl. Override with PROXYCTL_STATE.
+func StateRoot() (string, error) { return guardTestRoot(stateRoot()) }
+
+// DataRoot is ~/.local/share/proxyctl (core binary home). Override with PROXYCTL_DATA.
+func DataRoot() (string, error) { return guardTestRoot(dataRoot()) }
+
+// guardTestRoot panics, inside a `go test` binary only, on any root outside os.TempDir
+// so a test can never read or write the user's real proxyctl directories. Callers that
+// swallow resolver errors would hide a plain error, hence the panic.
+func guardTestRoot(root string, err error) (string, error) {
+	if err != nil || !testing.Testing() {
+		return root, err
+	}
+	if !underDir(os.TempDir(), root) {
+		panic(fmt.Sprintf("test binary refused non-temp proxyctl root %q; use internal/testsandbox", root))
+	}
+	return root, nil
+}
+
+func underDir(base, p string) bool {
+	base, p = filepath.Clean(base), filepath.Clean(p)
+	if runtime.GOOS == "windows" {
+		base, p = strings.ToLower(base), strings.ToLower(p)
+	}
+	rel, err := filepath.Rel(base, p)
+	if err != nil || rel == "." || filepath.IsAbs(rel) {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func configRoot() (string, error) {
 	if override := os.Getenv("PROXYCTL_HOME"); override != "" {
 		return filepath.Clean(override), nil
 	}
@@ -43,8 +77,7 @@ func ConfigRoot() (string, error) {
 	return filepath.Join(base, AppName), nil
 }
 
-// StateRoot is ~/.local/state/proxyctl. Override with PROXYCTL_STATE.
-func StateRoot() (string, error) {
+func stateRoot() (string, error) {
 	if override := os.Getenv("PROXYCTL_STATE"); override != "" {
 		return filepath.Clean(override), nil
 	}
@@ -70,8 +103,7 @@ func StateRoot() (string, error) {
 	return filepath.Join(base, AppName), nil
 }
 
-// DataRoot is ~/.local/share/proxyctl (core binary home). Override with PROXYCTL_DATA.
-func DataRoot() (string, error) {
+func dataRoot() (string, error) {
 	if override := os.Getenv("PROXYCTL_DATA"); override != "" {
 		return filepath.Clean(override), nil
 	}
@@ -116,8 +148,11 @@ const DefaultControllerPipe = `\\.\pipe\proxyctl-mihomo`
 // ControllerEndpoint returns the Mihomo control transport for this OS.
 func ControllerEndpoint(stateRoot string) string {
 	if runtime.GOOS == "windows" {
-		if p := os.Getenv("PROXYCTL_CONTROLLER_PIPE"); p != "" {
+		if p := os.Getenv("PROXYCTL_CONTROLLER_PIPE"); p != "" && !(testing.Testing() && p == DefaultControllerPipe) {
 			return p
+		}
+		if testing.Testing() {
+			panic("test binary refused the real proxyctl control pipe; use internal/testsandbox")
 		}
 		return DefaultControllerPipe
 	}
