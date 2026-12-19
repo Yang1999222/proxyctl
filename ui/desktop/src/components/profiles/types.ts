@@ -1,12 +1,14 @@
-import type { BrowserProfileView, ChainView } from "../../api";
+import type { BrowserProfileView, ChainView, ProfilePreset } from "../../api";
 
 export type ProfileFormState = {
+  preset: ProfilePreset;
   name: string;
   notes: string;
   chain_id: string;
   browser: string;
   port: string;
   exit_enabled: boolean;
+  require_supported_area: boolean;
   allowed_countries: string;
   bound_ipv4: string;
   max_latency_ms: string;
@@ -54,12 +56,14 @@ export function defaultFormState(chains: ChainView[], activeChainId: string): Pr
     chains[0]?.id ??
     "";
   return {
+    preset: "",
     name: "",
     notes: "",
     chain_id: defaultChain,
     browser: "auto",
     port: "",
     exit_enabled: true,
+    require_supported_area: false,
     allowed_countries: "",
     bound_ipv4: "",
     max_latency_ms: "",
@@ -74,12 +78,14 @@ export function defaultFormState(chains: ChainView[], activeChainId: string): Pr
 
 export function formStateFromProfile(p: BrowserProfileView): ProfileFormState {
   return {
+    preset: p.preset ?? "",
     name: p.name,
     notes: p.notes ?? "",
     chain_id: p.chain_id,
     browser: p.browser || "auto",
     port: p.port > 0 ? String(p.port) : "",
     exit_enabled: p.exit_policy?.enabled ?? true,
+    require_supported_area: p.exit_policy?.require_supported_area ?? false,
     allowed_countries: (p.exit_policy?.allowed_countries ?? []).join(", "),
     bound_ipv4: p.exit_policy?.bound_ipv4 ?? "",
     max_latency_ms:

@@ -75,7 +75,8 @@
 
 ### 2.2 国家/地区「支持清单」
 
-- **用途**：仅当 `RequireSupportedArea == true`（绑定 AI 规则预设或显式开启）时校验 **ISO-3166-1 alpha-2** 是否在内置表内。
+- **用途**：仅当 `RequireSupportedArea == true` 时校验 **ISO-3166-1 alpha-2** 是否在内置表内。以 `preset: "ai"` 创建的环境由后端默认开启（请求未给出该字段时）；其他环境默认关闭，可显式开启。
+- **AI 预设（2026-12-19 拍板）**：`preset` 只在创建时指定，之后不可更改；已有环境不迁移，保留已存储值（未设置即关闭）。用户可按环境显式设为 `false` 关闭，并持久保存；PUT 省略该字段时保留原值。AI 预设且校验开启时，`exit_policy.enabled=false` 被拒绝（400），防止经关闭出口策略绕过。出口不在支持地区或国家/地区无法判定 → 拒绝启动（fail-closed）；探针请求不变（ipinfo 仍只用于 §1.1 所列情形）。
 - **数据**：`internal/exitgate/regions.go` 静态表（蓝图 **ClaudeSupportedRegions**，176+ 代码）；**无** MaxMind/第三方 API。
 - **许可证**：自建常量表，无外部数据库依赖。
 - **来源**：Anthropic「Supported Regions Policy」<https://www.anthropic.com/supported-countries>（政策生效 2026-11-12，抓取 2026-12-19），页面 185 个名称逐一映射为 `ClaudeSupportedRegions`；「所列国家的属地/依附领土亦支持」条款落为独立表 `ClaudeSupportedTerritories`（仅宗主国明确者，不含 CK/NU 等自由联系国及 HK/MO）；乌克兰除克里米亚、顿涅茨克、赫尔松、卢甘斯克、扎波罗热外支持（开启 `require_supported_area` 且出口为 UA 时，探针按 §1.1 取 `region`，Preflight / Launch / Supervisor 均经共享 `Evaluate` 判定：被占地区 → `unsupported_region`，缺 `region` → unknown）。**更新流程**：人工对照官方页面重新映射，单独 PR 提交，运行时不联网拉取。
@@ -264,6 +265,7 @@
 | §6 碰撞 | 默认 **警告** + 可选 strict；reset **不清**历史；IP **盐化哈希** |
 | §1.2 双栈（2026-12-19） | 探针源报告不同地址族时只比国家，一致即通过（`EgressIP` 取主探针）；同族 IP 不一致仍 unknown；`static` 锚不放宽；`bound_ipv4` 无 IPv4 → unknown；CN 否决对每个报告的 IP 生效 |
 | §1.1 / §2.2 乌克兰（2026-12-19） | `require_supported_area` 开启且国家为 UA 时，任何锚定模式都经该配置代理调用 ipinfo 取 `region`（交叉核对同 §1.2）；克里米亚/塞瓦斯托波尔/顿涅茨克/赫尔松/卢甘斯克/扎波罗热 → `unsupported_region`；缺 `region` → unknown；Preflight、Launch、Supervisor 共用同一探针/判定路径 |
+| §2.2 AI 预设（2026-12-19） | `preset: "ai"` 创建的环境默认 `require_supported_area=true`（后端默认）；已有环境不迁移；可按环境显式关闭并持久保存；PUT 省略字段保留原值；AI 预设下开启校验时不得关闭出口策略 |
 
 ---
 

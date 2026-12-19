@@ -56,7 +56,7 @@
 | 阶段 | 状态 | 范围 |
 |---|---|---|
 | P8.0 | ✅（#74） | CI：Windows / Linux 矩阵跑全量 `go test` 与 `go vet`；后续追加桌面端 `tsc --noEmit` 守卫（#86） |
-| P8.1 | ✅（#76–#79） | 持续出口守卫存储与编译器：CN IPv4/IPv6 离线一票否决（全局配置生效）、多级 `AnchorMode`、支持地区清单（仅绑定 AI 规则预设或显式启用时生效）、48h 历史与重置防碰撞、`CircuitBreakState` 独立保留与熔断编译 `REJECT` |
+| P8.1 | ✅（#76–#79） | 持续出口守卫存储与编译器：CN IPv4/IPv6 离线一票否决（全局配置生效）、多级 `AnchorMode`、支持地区清单（仅 AI 预设环境默认或显式启用时生效）、48h 历史与重置防碰撞、`CircuitBreakState` 独立保留与熔断编译 `REJECT` |
 | P8.1a | ✅（#76） | CN 一票否决纯函数 + APNIC 内置 IPv4/IPv6 数据 + `scripts/gen-cn-cidrs.go`（P8.2a 起在 `Evaluate` 中生效） |
 | P8.1b | ✅（#77） | ExitPolicy / AnchorMode / Anchor / MonitorInterval 存储与旧 JSON 迁移 |
 | P8.1c | ✅（#78） | CircuitBreak 侧车 + compile REJECT；PUT 不能清除；重启保留 |
@@ -67,7 +67,8 @@
 | P8.2c | ✅（#83） | 挂起时 `LockAll`，唤醒后防抖重验 |
 | P8.2 | ✅（#80–#83） | 连续监督器与休眠唤醒联动：`Supervisor` 周期漂移探测、`CloseConnectionsByChainPrefix`、`Bridge.Lock/Unlock`（默认 `CloseBrowserOnBreak=false` 仅锁桥接返回 503，硬前提：① WebRTC UDP 已关、② 本地 DNS 已禁、③ 无绕过代理列表）、`WM_POWERBROADCAST` 挂起自锁与唤醒重验 |
 | P8.2 wiring | ✅（#6） | 修复：周期 `Supervisor` 此前未在生产启动。现由 `api.Server` 持有唯一实例，`serve` 与 Wails 桌面启动时 `StartExitSupervisor`，`Shutdown` 有界停止（5s）；唤醒重验复用同一实例。**监督范围**：出口策略启用、`monitor_interval_sec != -1`、隔离浏览器运行中、且无活动熔断的环境（每 10s + 启动/停止/更新/删除/confirm-anchor 时对账）；熔断后移出周期监督，confirm-anchor 后重新纳入并清零连续计数。核心未运行 → 探针记 unknown（`chain_dropped`），连续 3 次熔断，绝不解锁。唤醒只重验运行中浏览器；未启用出口策略的运行中环境仅解除挂起锁。熔断时先锁桥接再落盘+编译 REJECT。`region`/`city` 锚定模式的 ipinfo 探测见上方 region/city 探针（#5） |
-| P8 修复：支持地区 / 报告脱敏 | ✅（#7） | 真机验收发现：`require_supported_area` 此前只存储未执行，现于共享 `Evaluate` 内生效（Preflight / Launch / Supervisor 均经此路径）：国家不在 `internal/exitgate/regions.go` 静态表 → `unsupported_region` 阻断（非漂移）；开启时国家未知 → fail-closed 拒绝，Supervisor 按 unknown 计数；CN CIDR 仍先否决。支持表来源于 Anthropic 官方页面（政策生效 2026-11-12，抓取 2026-12-19，185 项 + 属地表，见 `P8-DESIGN.md` §2.2）；乌克兰被占地区排除（2026-12-19 拍板）：开启时出口为 UA 则任何锚定模式都经该配置代理请求 ipinfo 取 `region`（交叉核对同双栈规则），被占地区 → `unsupported_region`，缺 `region` → unknown，Preflight / Launch / Supervisor 共用此路径；非 UA 或未开启时不请求 ipinfo。审计报告 IP 掩码改为幂等（不再出现 `/24/24`），并补齐正文 IPv6 掩码。**AI 规则预设自动开启 `require_supported_area` 的绑定尚未实现**（目前仅可显式开启），待产品确认后另开 PR |
+| P8 修复：支持地区 / 报告脱敏 | ✅（#7） | 真机验收发现：`require_supported_area` 此前只存储未执行，现于共享 `Evaluate` 内生效（Preflight / Launch / Supervisor 均经此路径）：国家不在 `internal/exitgate/regions.go` 静态表 → `unsupported_region` 阻断（非漂移）；开启时国家未知 → fail-closed 拒绝，Supervisor 按 unknown 计数；CN CIDR 仍先否决。支持表来源于 Anthropic 官方页面（政策生效 2026-11-12，抓取 2026-12-19，185 项 + 属地表，见 `P8-DESIGN.md` §2.2）；乌克兰被占地区排除（2026-12-19 拍板）：开启时出口为 UA 则任何锚定模式都经该配置代理请求 ipinfo 取 `region`（交叉核对同双栈规则），被占地区 → `unsupported_region`，缺 `region` → unknown，Preflight / Launch / Supervisor 共用此路径；非 UA 或未开启时不请求 ipinfo。审计报告 IP 掩码改为幂等（不再出现 `/24/24`），并补齐正文 IPv6 掩码。AI 预设默认开启见下一行 |
+| P8 AI 预设默认支持地区校验 | ✅（#24） | 2026-12-19 拍板：新建环境可选 `preset: "ai"`（创建时固定，之后 PUT 不可更改；未知值 400），后端 `CreateProfile` 在请求未给出 `require_supported_area` 时将其设为 `true`（不依赖 UI），出口不在支持地区或国家/地区无法判定 → Preflight / Launch 拒绝、Supervisor 熔断，与 #7 同一路径；探针仍只在 UA 时请求 ipinfo，未新增外部请求。AI 预设且校验开启时不得关闭出口策略（400）。**不迁移已有环境**：此前创建的环境没有 `preset` 字段，保留其已存储的 `require_supported_area`（未设置即关闭）。可按环境显式关闭（请求中 `require_supported_area: false`，UI 复选框 + 琥珀色警告），关闭后持久保存；PUT 省略该字段时保留原值，不会被静默关闭或重新开启。环境编辑弹窗保留表单未展示的出口字段（锚点、监督间隔等），不再在保存时清空 |
 | P8.3a | ✅（#86/#87） | 5 项负向泄漏探测（`internal/probe/negative.go`），三态结果 |
 | P8.3b | ✅（#86/#87） | 隔离浏览器首次启动打开 `proxyctl.invalid` 一次性自检页 |
 | P8.3c | ✅（#86/#87） | 本地脱敏 Markdown 审计报告（`internal/diag/report.go`） |

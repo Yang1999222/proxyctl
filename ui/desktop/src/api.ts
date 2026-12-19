@@ -500,8 +500,14 @@ export type ExitPolicy = {
   max_latency_ms?: number;
   timeout_sec?: number;
   anchor_mode?: string;
+  require_supported_area?: boolean;
+  monitor_interval_sec?: number;
+  close_browser_on_break?: boolean;
+  strict_ip_collision?: boolean;
   anchor?: ExitAnchor;
 };
+
+export type ProfilePreset = "" | "ai";
 
 export type CircuitBreakState = {
   active: boolean;
@@ -556,6 +562,7 @@ export type BrowserProfileView = {
   id: string;
   name: string;
   notes?: string;
+  preset?: ProfilePreset;
   chain_id: string;
   chain_name?: string;
   chain_valid: boolean;
@@ -575,6 +582,7 @@ export type BrowserProfileView = {
 export type BrowserProfileInput = {
   name: string;
   notes?: string;
+  preset?: ProfilePreset;
   chain_id: string;
   browser?: string;
   port?: number;
