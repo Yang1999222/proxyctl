@@ -84,6 +84,12 @@
 | vite 6 → 8 升级 | 📋 待确认，未开始 | `ui/desktop` 将 `vite` 从 6 升级到 8；这是 `@vitejs/plugin-react` 6 的前置条件，Dependabot #14（`@vitejs/plugin-react` 4.7.0 → 6.3.1）在此之前保持搁置 |
 | 补充 `@types/node` | 📋 待确认，未开始 | `ui/desktop` 添加 `@types/node` 开发依赖，使 `tsconfig.node.json`（`vite.config.ts`）能通过类型检查（当前报 `Cannot find name 'process'`，TS 5.7 下已存在，非 TS 7 引入）；可选：将该检查加入 CI |
 
+## API 凭据脱敏（待办）
+
+| 事项 | 状态 | 范围 |
+|---|---|---|
+| 节点用户名在 API 响应中脱敏 | 📋 待确认，未开始 | `/api/status`、`/api/sources`、`/api/nodes` 目前明文返回节点用户名（密码已掩码），与 P8 真实节点验收脚本把用户名列为不得泄漏项相冲突；待决定是否在这些 API 响应中同样掩码用户名，并保持显式「复制代理地址」为唯一返回明文凭据的路径 |
+
 ## 暂缓（Deferred，不进主线）
 
 - 更新清单/manifest 请求的 DNS 重绑定防护（公网域名解析到 loopback 时需在 `net.Dialer.Control` 钩子里拒绝实际连接 IP）；`updatecheck` 当前仅做 URL 主机名字符串检查（P7.5.2 已记录，未实施）
