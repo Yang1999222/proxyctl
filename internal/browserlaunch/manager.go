@@ -25,6 +25,11 @@ var (
 	stopWaitTimeout = 5 * time.Second
 )
 
+// AcceptanceRemoteDebugFlag lets the real-node acceptance harness drive the launched browser
+// over CDP. Chromium binds it to 127.0.0.1 on a random port and records the port in
+// <user-data-dir>\DevToolsActivePort. Production launches must never carry it.
+const AcceptanceRemoteDebugFlag = "--remote-debugging-port=0"
+
 // RuntimeStatus describes the live runtime state of one isolated browser profile.
 type RuntimeStatus struct {
 	ProfileID  string     `json:"profile_id"`
@@ -54,6 +59,27 @@ type Manager struct {
 	instances  map[string]*runningBrowser
 	launching  map[string]bool
 	lastErrors map[string]string
+
+	remoteDebug atomic.Bool
+}
+
+// EnableAcceptanceRemoteDebugging makes later launches add AcceptanceRemoteDebugFlag.
+// Only the dev-only `serve` command calls it, and only under the acceptance env switch.
+func (m *Manager) EnableAcceptanceRemoteDebugging() {
+	m.remoteDebug.Store(true)
+}
+
+// AcceptanceRemoteDebugging reports whether EnableAcceptanceRemoteDebugging was called.
+func (m *Manager) AcceptanceRemoteDebugging() bool {
+	return m.remoteDebug.Load()
+}
+
+func (m *Manager) launchArgs(profile store.BrowserProfile, browserDir, bridgeAddr string) []string {
+	args := BuildLaunchArgs(profile, browserDir, bridgeAddr)
+	if m.remoteDebug.Load() {
+		args = append(args, AcceptanceRemoteDebugFlag)
+	}
+	return args
 }
 
 // NewManager creates an empty browser process manager.
@@ -120,7 +146,7 @@ func (m *Manager) Launch(profile store.BrowserProfile, browserDir string) (Runti
 		return RuntimeStatus{}, err
 	}
 
-	args := BuildLaunchArgs(profile, browserDir, bridge.Addr())
+	args := m.launchArgs(profile, browserDir, bridge.Addr())
 	// The self-check page is diagnostic only; launch proceeds without it if minting fails.
 	if token, err := bridge.IssueSelfCheckToken(profile.ID, 0); err == nil {
 		args = append(args, SelfCheckURL(token))

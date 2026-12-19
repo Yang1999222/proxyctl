@@ -1,6 +1,6 @@
 # P8 真实节点验收套件（出口漂移 → 熔断 → 确认锚点解锁）
 
-> **状态**：真实节点验收自动项全部通过（US → MX，63 PASS / 0 FAIL / 3 MANUAL，见 §8）；`-SelfTest` 见 §6。  
+> **状态**：真实节点验收全自动通过（US → JP，不支持地区 HK：72 PASS / 0 FAIL / 0 MANUAL / 1 SKIP，见 §8.1）；浏览器内检查经 CDP 自动完成（§4.1）；`-SelfTest` 见 §6。  
 > **脚本**：[`scripts/p8-real-node-acceptance.ps1`](../scripts/p8-real-node-acceptance.ps1)（Windows PowerShell 5.1 兼容，纯 ASCII）。  
 > **对照**：[P8-DESIGN.md](./P8-DESIGN.md) §3–§5、§9；[P8-VERIFICATION-REPORT.md](./P8-VERIFICATION-REPORT.md) §5「本次未覆盖的场景」；[CORE-LOCK.md](./CORE-LOCK.md)；[P3-WINDOWS-MANUAL.md](./P3-WINDOWS-MANUAL.md)。
 
@@ -30,7 +30,7 @@
 - Go（`go` 在 PATH，或位于 `%ProgramFiles%\Go\bin\go.exe`），或用 `-ProxyctlExe` 提供已构建的 `proxyctl.exe`。
 - 能访问 GitHub Releases 下载固定版本核心；否则用 `-CorePath` 指向与 `desktop/windows/core.lock` 摘要一致的 `mihomo.exe`。
 - 已安装 Chrome 或 Edge（S1/S3 真实启动隔离浏览器）；没有则加 `-SkipBrowserLaunch`。
-- **两个真实上游节点**，出口在**不同国家/地区**（节点 A = 国家 X，节点 B = 国家 Y）。支持 `proxyctl import uri` 能解析的分享链接（`socks5` / `ss` / `trojan` / `vless` / `vmess` / `hysteria2` / `tuic` 等）。
+- **两个真实上游节点**，出口在**不同国家/地区**（节点 A = 国家 X，节点 B = 国家 Y）。支持 `proxyctl import uri` 能解析的分享链接（`socks5` / `ss` / `trojan` / `vless` / `vmess` / `hysteria2` / `tuic` 等），或单个 Clash 代理映射（以 `{` 开头的 JSON / YAML 行内映射，如 `{name: x, type: vless, server: ..., reality-opts: {...}}`），后者经 `POST /api/import/yaml` 导入，适合 Clash Verge Rev 配置里的 vless REALITY 节点。
 - 可选：一个出口在中国大陆 CIDR 内的节点（S4 CN 一票否决）；一个出口在「支持清单」之外的节点（S4 不支持地区）。
 
 ---
@@ -46,11 +46,14 @@ $env:PROXYCTL_ACCEPT_NODE_B = '<节点B分享链接，出口国家 Y>'
 # 可选
 # $env:PROXYCTL_ACCEPT_NODE_CN = '<出口在中国大陆的节点>'
 # $env:PROXYCTL_ACCEPT_NODE_UNSUPPORTED = '<出口在不支持地区的节点>'
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-acceptance.ps1 -CountryA XX -CountryB YY -Interactive
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-acceptance.ps1 -CountryA XX -CountryB YY
 Remove-Item Env:PROXYCTL_ACCEPT_NODE_A, Env:PROXYCTL_ACCEPT_NODE_B
 
 # 方式二：交互式粘贴（不回显）
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-acceptance.ps1 -PromptNodes -Interactive
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-acceptance.ps1 -PromptNodes
+
+# 不开浏览器调试端口，浏览器内三项改为人工确认
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-acceptance.ps1 -NoBrowserCdp -Interactive
 
 # 无节点自检（只验证管线）
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-acceptance.ps1 -SelfTest
@@ -67,7 +70,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-accepta
 | `-ProxyctlExe` | 使用已构建的 `proxyctl.exe`；默认 `go build ./cmd/proxyctl` 到沙箱 |
 | `-MonitorIntervalSec` | 锚定环境的 `monitor_interval_sec`（30–600，默认 30），决定 S2/S5 的等待窗口 |
 | `-ProbeTimeoutSec` | 出口探针超时（3–30，默认 10） |
-| `-Interactive` | 在需要人工观察浏览器的步骤提问 y/N，并记为 PASS/FAIL；否则记 `MANUAL` |
+| `-NoBrowserCdp` | 不开浏览器调试端口，浏览器内三项（`S1.browser_exit`、`S2.bridge_lock`、`S3.browser_exit`）退回人工确认 |
+| `-Interactive` | 仅与 `-NoBrowserCdp` 合用：人工确认项提问 y/N 并记为 PASS/FAIL；否则记 `MANUAL` |
 | `-SkipBrowserLaunch` | 不启动隔离浏览器（S1/S3 只做预检与监听器流量校验） |
 | `-NoInjectFallback` | S2 监督器未合闸时**不**注入熔断，直接跳过 S2 执行面与 S3 |
 | `-SkipSupervisorWait` | 跳过 S5 的监督器等待（快速回归用） |
@@ -102,7 +106,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-accepta
 2. 预检 A：`gate.allowed = true`；A、B 观测国家不同（否则判前置条件失败并中止）。
 3. 经 A 的环境监听器独立访问 `https://www.cloudflare.com/cdn-cgi/trace`：成功（证明链路真实承载流量）。
 4. 通过 `PUT /api/profiles/{id}` 写入 `anchor.country_code = X`（脚本显式绑定，不依赖监督器首次绑定）。
-5. `POST /api/profiles/{id}/launch` → 200，浏览器启动；`-Interactive` 下人工确认浏览器出口为 X。
+5. `POST /api/profiles/{id}/launch` → 200，浏览器启动；`S1.cdp_endpoint` 确认调试端口只监听 `127.0.0.1`，`S1.browser_exit` 在该浏览器内打开 trace 页，`loc` 应为 X（见 §4.1）。
 6. 负向探测 + 审计报告（见下文「每个场景附带」）。
 
 ### S2：把锚定环境的链路换成 B → 漂移 → 熔断
@@ -115,7 +119,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-accepta
    - `S2.listener_reject`：沙箱 `config.yaml` 中该环境 listener 的 `proxy` 为 `REJECT`。
    - `S2.listener_traffic_blocked`：经环境监听器访问 trace 失败。
    - `S2.preflight_refused`：预检 403。
-   - `S2.bridge_lock`：桥接只接受受管浏览器进程树的连接，外部进程无法直接观察 503；真实合闸时为人工项（刷新页面应失败），注入熔断时记 SKIP（注入不会调用 `Bridge.Lock`）。
+   - `S2.bridge_lock`：桥接只接受受管浏览器进程树的连接，外部进程无法直接观察 503；真实合闸后在浏览器内重新打开 trace 页，导航必须失败（如 `ERR_TUNNEL_CONNECTION_FAILED`）。CDP 本身出错（导航未执行）记 FAIL，不算“已阻断”。注入熔断时 `S2.bridge_lock` 记 SKIP（注入不会调用 `Bridge.Lock`），改由 `S2.browser_blocked` 校验浏览器内加载失败。
    - 停止浏览器后 `S2.launch_refused`：启动 403，且响应不含 `gate`（在探测前即拒绝）。
    - `S2.put_keeps_break`：不带确认的 `PUT` 不得清除熔断。
 
@@ -123,7 +127,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-accepta
 
 1. `POST /api/profiles/{id}/confirm-anchor`，`{"anchor":{"country_code":"Y"}}` → 200，熔断消失，锚点变为 Y。
 2. `S3.listener_restored`：listener `proxy` 恢复为 `PROF_<id>`。
-3. 预检放行且国家为 Y；经监听器 trace 成功；重新启动浏览器 → 200（`-Interactive` 下人工确认出口为 Y）。
+3. 预检放行且国家为 Y；经监听器 trace 成功；重新启动浏览器 → 200，`S3.cdp_endpoint` + `S3.browser_exit`：浏览器内 trace 的 `loc` 为 Y。
+
+### 4.1 浏览器内检查（CDP）
+
+- 脚本给沙箱 serve 设置 `PROXYCTL_ACCEPTANCE_BROWSER_CDP=1`。只有 `proxyctl serve`（开发/调试用）读取它，并让受管浏览器多带一个 `--remote-debugging-port=0`：Chromium 自选端口，只绑 `127.0.0.1`，端口写入沙箱内 `<user-data-dir>\DevToolsActivePort`。
+- 桌面版进程内服务器拒绝开启（`EnableAcceptanceBrowserCDP` 返回错误），桌面代码不引用该开关；仅设环境变量不会开启；默认启动参数不含任何 `remote-debugging`。以上均有反向测试（`internal/api/acceptance_cdp_test.go`、`internal/browserlaunch/remote_debug_test.go`）。
+- 脚本用 PowerShell 自带的 `ClientWebSocket` 连接浏览器级 CDP：`Target.createTarget` 新开标签页 → `Page.navigate` 到 `https://www.cloudflare.com/cdn-cgi/trace` → `Runtime.evaluate` 读页面正文 → 关闭标签页。页面请求走浏览器自己的代理路径（桥接 → 环境监听器 → 链路），与用户标签页一致。
+- 只比较、只输出国家代码；页面里的出口 IP 只进屏蔽词表，不打印。
+- 启动前删除旧的 `DevToolsActivePort`，避免读到上一次浏览器的端口。
 
 ### S4：CN 一票否决 / 不支持地区（可选）
 
@@ -235,3 +247,25 @@ WMI 服务卡死时，`Get-CimInstance` / `Get-NetTCPConnection`（同样走 CIM
 要点：`S2.supervisor_drift` 由真实监督器在 33s 内以 `country_drift`（观测 MX）合闸，listener 编译为 `REJECT`、经监听器流量被阻断、预检/启动 403；`S5.unknown_streak_break` 在 90s 内以 `probe_unknown` 合闸并编译 `REJECT`，断链期间无 DIRECT 回退；各场景审计报告无泄漏。
 
 剩余人工项：`S1.browser_exit`（浏览器出口 US）、`S2.bridge_lock`（真实合闸后刷新页面应失败）、`S3.browser_exit`（重启后出口 MX）——用 `-Interactive` 复跑确认。S4 两项 SKIP：本次无出口在中国大陆或不支持地区的可用节点。主机层负向探测（IPv6 直连、UDP/53、STUN）取决于本机防火墙，记 INFO。
+
+### 8.1 浏览器内检查自动化后复跑
+
+2026-12-19，Windows，本 PR 分支（基于 `main@3f63309`），非交互运行，`monitor_interval_sec=30`、`timeout_sec=10`。节点 A 出口 **US**、节点 B 出口 **JP**、不支持地区节点出口 **HK**（三者均为 Clash Verge Rev 配置中的 vless REALITY 节点，经 `POST /api/import/yaml` 导入；节点数据只在内存与沙箱中，运行后删除；节点身份不记录）。浏览器内三项经 CDP 自动校验（§4.1），连续两次运行结果相同：
+
+| 场景 | PASS | FAIL | MANUAL | SKIP | INFO |
+|------|------|------|--------|------|------|
+| P 沙箱/核心/红线 | 18 | 0 | 0 | 0 | 0 |
+| S1 US 锚点启动 | 11 | 0 | 0 | 0 | 2 |
+| S2 漂移 → 熔断 | 13 | 0 | 0 | 0 | 4 |
+| S3 confirm-anchor → JP | 12 | 0 | 0 | 0 | 1 |
+| S4 CN / 不支持地区 | 5 | 0 | 0 | 1 | 1 |
+| S5 连续 unknown | 9 | 0 | 0 | 0 | 1 |
+| C 清理 | 4 | 0 | 0 | 0 | 0 |
+| **合计** | **72** | **0** | **0** | **1** | **9** |
+
+- `S1.browser_exit`：浏览器内 trace `loc=US`；`S1.cdp_endpoint` / `S3.cdp_endpoint`：调试端口只监听 `127.0.0.1`。
+- `S2.supervisor_drift`：监督器 33s 内以 `country_drift`（观测 JP）合闸；`S2.bridge_lock`：随后浏览器内导航失败（`ERR_TUNNEL_CONNECTION_FAILED`）。
+- `S3.browser_exit`：`confirm-anchor` 后重启的浏览器内 trace `loc=JP`。
+- `S4.unsupported_region`：HK 出口在 `require_supported_area=true` 下预检被拒（`unsupported_region`），附带负向探测与审计报告通过；`S4.cn_veto` 记 SKIP：可用节点中没有出口在中国大陆的。
+- `S5.unknown_streak_break`：97s 内以 `probe_unknown` 合闸并编译 `REJECT`。
+- 主机层负向探测（IPv6 直连、UDP/53、STUN）取决于本机防火墙，仍记 INFO。
