@@ -121,6 +121,10 @@ func (m *Manager) Launch(profile store.BrowserProfile, browserDir string) (Runti
 	}
 
 	args := BuildLaunchArgs(profile, browserDir, bridge.Addr())
+	// The self-check page is diagnostic only; launch proceeds without it if minting fails.
+	if token, err := bridge.IssueSelfCheckToken(profile.ID, 0); err == nil {
+		args = append(args, SelfCheckURL(token))
+	}
 	cmd := exec.Command(bin.Path, args...)
 	if tz := strings.TrimSpace(profile.Fingerprint.Timezone); tz != "" {
 		cmd.Env = withEnvVar(os.Environ(), "TZ", tz)
@@ -331,6 +335,22 @@ func (m *Manager) Status(profileID string) RuntimeStatus {
 		Running:   false,
 		LastError: m.lastErrors[profileID],
 	}
+}
+
+// LastSelfCheck returns the page self-check reported by the current browser run of
+// profileID, or nil when the profile is not running, is stopping, or has not reported.
+func (m *Manager) LastSelfCheck(profileID string) *SelfCheckReport {
+	m.mu.Lock()
+	inst, ok := m.instances[profileID]
+	m.mu.Unlock()
+	if !ok || inst == nil || inst.bridge == nil || inst.stopping.Load() {
+		return nil
+	}
+	rep := inst.bridge.LastSelfCheckReport()
+	if rep == nil || rep.ProfileID != profileID {
+		return nil
+	}
+	return rep
 }
 
 // Statuses returns a snapshot map of all active or errored profiles.

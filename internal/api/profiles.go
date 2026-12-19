@@ -34,6 +34,15 @@ type profileService struct {
 	probeOpts      exitgate.ProbeOptions
 	negativeOpts   probe.NegativeOptions
 	coreAliveCheck func(e env) bool
+	selfCheckFn    func(profileID string) *browserlaunch.SelfCheckReport
+}
+
+// lastSelfCheck returns the current browser run's page self-check, or nil.
+func (ps *profileService) lastSelfCheck(profileID string) *browserlaunch.SelfCheckReport {
+	if ps.selfCheckFn != nil {
+		return ps.selfCheckFn(profileID)
+	}
+	return ps.mgr.LastSelfCheck(profileID)
 }
 
 func newProfileService() *profileService {
