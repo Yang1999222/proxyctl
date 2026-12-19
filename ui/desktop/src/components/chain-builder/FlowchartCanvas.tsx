@@ -206,7 +206,7 @@ export function FlowchartCanvas({
               </span>
               {draft.dirty && (
                 <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 font-label-sm text-label-sm text-amber-700 dark:text-amber-300">
-                  未应用
+                  {draft.id ? "待应用" : "草稿"}
                 </span>
               )}
             </button>

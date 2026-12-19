@@ -36,7 +36,7 @@ export type NodeDelayMap = Record<
   { ok?: boolean; delay_ms?: number; error?: string }
 >;
 
-export type ChainHealth = "running" | "missing" | "idle";
+export type ChainHealth = "running" | "missing" | "failed" | "idle";
 
 export type RuleRowView = {
   key: string;
@@ -336,6 +336,7 @@ export function classifyChainHealth(
   activeChainId: string,
   coreAlive: boolean,
   index?: NodeIndex,
+  delayFailed?: boolean,
 ): {
   status: ChainHealth;
   missingReason?: string;
@@ -420,9 +421,22 @@ export function classifyChainHealth(
     return { status: "missing", missingReason, miniPath, landingHost };
   }
 
+  if (delayFailed) {
+    return {
+      status: "failed",
+      missingReason: "链路测速失败",
+      miniPath,
+      landingHost,
+    };
+  }
+
   const isSelectedActive = chain.id === activeChainId || chain.active;
   const status: ChainHealth = isSelectedActive && coreAlive ? "running" : "idle";
   return { status, miniPath, landingHost };
+}
+
+export function isFailedChainHealth(status: ChainHealth): boolean {
+  return status === "missing" || status === "failed";
 }
 
 export function filterEntryCandidates(

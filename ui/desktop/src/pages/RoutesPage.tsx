@@ -34,6 +34,7 @@ import {
 } from "../components/chain-builder/NodePickerModal";
 import { YamlPreviewModal } from "../components/chain-builder/YamlPreviewModal";
 import { useAdvanced } from "../lib/advanced";
+import { formatAppliedAt } from "../lib/format";
 import { Link } from "react-router-dom";
 import { StatusBadge } from "../components/StatusBadge";
 
@@ -203,6 +204,8 @@ export function RoutesPage() {
     !!selectedChain &&
     (selectedChain.id === activeChainId || selectedChain.active) &&
     selectedChain.route_matching;
+  const isNewDraft = !selectedChainId && (draft.dirty || !selectedChain);
+  const lastAppliedLabel = formatAppliedAt(status?.applied_at);
 
   const dnsProtectionOn = (diagnostics?.dns_policy ?? "off") !== "off";
 
@@ -249,6 +252,7 @@ export function RoutesPage() {
   function handleAutoGenerate() {
     setErr("");
     setNotice("");
+    if (!advanced) return;
     const generated = pickAutoResidentialDraft(nodes, delays, residential);
     if (!generated) {
       setErr("暂无可用节点，请先在「来源」页导入订阅后再一键生成住宅链");
@@ -520,14 +524,16 @@ export function RoutesPage() {
           >
             预览 YAML
           </button>
-          <button
-            type="button"
-            onClick={handleAutoGenerate}
-            className="flex items-center gap-1.5 rounded-lg border border-secondary/50 bg-surface-container-lowest px-3 py-1.5 font-label-md text-label-md text-secondary shadow-xs transition-colors duration-150 hover:bg-secondary-container/20"
-          >
-            <span className="material-symbols-outlined text-[16px]">auto_fix_high</span>
-            <span>一键生成住宅链</span>
-          </button>
+          {advanced ? (
+            <button
+              type="button"
+              onClick={handleAutoGenerate}
+              className="flex items-center gap-1.5 rounded-lg border border-secondary/50 bg-surface-container-lowest px-3 py-1.5 font-label-md text-label-md text-secondary shadow-xs transition-colors duration-150 hover:bg-secondary-container/20"
+            >
+              <span className="material-symbols-outlined text-[16px]">auto_fix_high</span>
+              <span>一键生成住宅链</span>
+            </button>
+          ) : null}
           <button
             type="button"
             disabled={applyBusy}
@@ -536,7 +542,11 @@ export function RoutesPage() {
           >
             {applyBusy ? "应用中…" : "应用配置"}
           </button>
-          {isApplied ? (
+          {applyBusy ? (
+            <StatusBadge tone="busy" label="应用中" />
+          ) : isNewDraft ? (
+            <StatusBadge tone="warn" label="草稿" />
+          ) : isApplied ? (
             <StatusBadge tone="ok" label="已应用" />
           ) : (
             <StatusBadge tone="warn" label="待应用" />
@@ -551,13 +561,18 @@ export function RoutesPage() {
       </header>
 
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-outline-variant bg-surface-container-lowest px-8 py-2">
-        <span className="font-label-md text-label-md text-on-surface-variant">状态</span>
-        <StatusBadge tone="ok" label="已应用" />
+        <span className="font-label-md text-label-md text-on-surface-variant">状态图例</span>
+        <StatusBadge tone="warn" label="草稿" />
         <StatusBadge tone="warn" label="待应用" />
+        <StatusBadge tone="busy" label="应用中" />
+        <StatusBadge tone="ok" label="已应用" />
         <StatusBadge tone="fail" label="失败" />
         <StatusBadge tone="idle" label="未测" />
+        <span className="ml-auto font-body-sm text-body-sm text-on-surface-variant">
+          最近应用 {lastAppliedLabel}
+        </span>
         {err ? (
-          <span className="ml-auto flex flex-wrap gap-2 font-body-sm text-body-sm">
+          <span className="flex flex-wrap gap-2 font-body-sm text-body-sm">
             <Link className="text-secondary underline" to="/nodes">
               前往节点
             </Link>
@@ -604,6 +619,9 @@ export function RoutesPage() {
           selectedChainId={selectedChainId}
           coreAlive={!!status?.core.controller_alive}
           chainDelays={chainDelays}
+          selectedDirty={draft.dirty}
+          selectedIsNew={!selectedChainId}
+          applying={applyBusy}
           onSelectChain={handleSelectChain}
           onNewChain={handleNewChain}
           onRepairChain={handleRepairChain}

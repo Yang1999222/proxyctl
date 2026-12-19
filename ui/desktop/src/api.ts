@@ -40,6 +40,8 @@ export type Status = {
   applied_hops?: AppliedHop[];
   masked_socks_url?: string;
   masked_http_url?: string;
+  /** RFC3339 UTC time of the last successful apply; omitted when never applied. */
+  applied_at?: string;
 };
 
 export type AppliedHop = {
