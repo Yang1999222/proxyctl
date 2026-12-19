@@ -37,6 +37,11 @@ func (s *Server) handleDiagnosticsRulesApply(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	cur := st.Diagnostics
+	if err := cur.NormalizeDiagnostics(); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	if body.DNSPolicy != "" {
 		st.Diagnostics.DNSPolicy = body.DNSPolicy
 	}
@@ -54,6 +59,9 @@ func (s *Server) handleDiagnosticsRulesApply(w http.ResponseWriter, r *http.Requ
 	}
 	if err := st.Diagnostics.NormalizeDiagnostics(); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if feature := gatedDiagnosticsChange(cur, st.Diagnostics); feature != "" && !requireAdvanced(w, e, feature) {
 		return
 	}
 	expected := st.Revision

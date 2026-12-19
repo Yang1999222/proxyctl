@@ -15,7 +15,7 @@ func (s *Server) handleResidentialSlotsGet(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if !requireAdvanced(w, e) {
+	if !requireAdvanced(w, e, featureResidential) {
 		return
 	}
 	st, err := e.loadStore()
@@ -53,7 +53,7 @@ func (s *Server) handleResidentialSlotsPut(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if !requireAdvanced(w, e) {
+	if !requireAdvanced(w, e, featureResidential) {
 		return
 	}
 	st, err := e.loadStore()
@@ -94,7 +94,7 @@ func (s *Server) handleResidentialSlotRotate(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if !requireAdvanced(w, e) {
+	if !requireAdvanced(w, e, featureResidential) {
 		return
 	}
 	st, err := e.loadStore()

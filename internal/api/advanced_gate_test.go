@@ -1,0 +1,234 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Yang1999222/proxyctl/internal/paths"
+	"github.com/Yang1999222/proxyctl/internal/store"
+	"github.com/Yang1999222/proxyctl/internal/testsandbox"
+)
+
+const gateDirectDomain = "keep.example"
+
+func setupDiagnosticsGateEnv(t *testing.T, diag store.Diagnostics) string {
+	t.Helper()
+	cfg, state, _ := testsandbox.Setenv(t)
+	st := store.Store{
+		Version: 1, Revision: 1, Port: 17890, Selected: "exit", AutoPort: true,
+		Auth:        store.Auth{Username: "u", Password: "gate-secret"},
+		Diagnostics: diag,
+		Sources: []store.Source{{
+			ID: "s1",
+			Nodes: []store.Node{
+				{ID: "exit", Name: "out", Type: "ss", Config: map[string]any{"server": "192.0.2.2", "port": 443}},
+			},
+		}},
+	}
+	if err := paths.EnsureDirs(cfg, state); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Save(paths.StorePath(cfg), paths.LockPath(cfg), 0); err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func savedGatedDiagnostics() store.Diagnostics {
+	return store.Diagnostics{
+		DNSPolicy:     store.DNSPolicyOff,
+		DirectDomains: []string{gateDirectDomain},
+		TunEnabled:    true,
+		TunStack:      store.TunStackGVisor,
+	}
+}
+
+func diagnosticsBody(t *testing.T, d store.Diagnostics) string {
+	t.Helper()
+	b, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func setAdvanced(t *testing.T, srv *Server, on bool) {
+	t.Helper()
+	body := `{"advanced_features":false}`
+	if on {
+		body = `{"advanced_features":true}`
+	}
+	if rec := serveGate(srv, http.MethodPatch, "/api/desktop/session", body); rec.Code != http.StatusOK {
+		t.Fatalf("set advanced=%v: %d %s", on, rec.Code, rec.Body.String())
+	}
+}
+
+func assertGatedDiagnosticsKept(t *testing.T, cfg string, rev int) {
+	t.Helper()
+	st := loadGateStore(t, cfg)
+	d := st.Diagnostics
+	if st.Revision != rev || !d.TunEnabled || d.TunStack != store.TunStackGVisor ||
+		!slices.Equal(d.DirectDomains, []string{gateDirectDomain}) {
+		t.Fatalf("gated diagnostics changed: rev=%d (want %d) %+v", st.Revision, rev, d)
+	}
+}
+
+func TestTunAndDirectDomainsRejectedWhenAdvancedOff(t *testing.T) {
+	cfg := setupDiagnosticsGateEnv(t, savedGatedDiagnostics())
+	srv := NewInProcessServer()
+
+	disableTun := savedGatedDiagnostics()
+	disableTun.TunEnabled = false
+	switchStack := savedGatedDiagnostics()
+	switchStack.TunStack = store.TunStackSystem
+	noAutoRoute := savedGatedDiagnostics()
+	noAutoRoute.TunDisableAutoRoute = true
+	addDirect := savedGatedDiagnostics()
+	addDirect.DirectDomains = append(addDirect.DirectDomains, "new.example")
+	clearDirect := savedGatedDiagnostics()
+	clearDirect.DirectDomains = nil
+
+	cases := []struct{ name, path, body string }{
+		{"diagnostics disable tun", "/api/diagnostics", diagnosticsBody(t, disableTun)},
+		{"diagnostics tun stack", "/api/diagnostics", diagnosticsBody(t, switchStack)},
+		{"diagnostics tun auto-route", "/api/diagnostics", diagnosticsBody(t, noAutoRoute)},
+		{"diagnostics add direct", "/api/diagnostics", diagnosticsBody(t, addDirect)},
+		{"diagnostics clear direct", "/api/diagnostics", diagnosticsBody(t, clearDirect)},
+		{"rules add direct", "/api/diagnostics/rules/apply", `{"direct_domains":["keep.example","new.example"],"apply":false}`},
+		{"rules clear direct", "/api/diagnostics/rules/apply", `{"direct_domains":[],"apply":false}`},
+		{"rules apply add direct", "/api/diagnostics/rules/apply", `{"direct_domains":["new.example"]}`},
+	}
+	for _, c := range cases {
+		rec := serveGate(srv, http.MethodPost, c.path, c.body)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s: want 403, got %d %s", c.name, rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "gate-secret") {
+			t.Fatalf("%s leaked credentials: %s", c.name, rec.Body.String())
+		}
+	}
+	assertGatedDiagnosticsKept(t, cfg, 1)
+}
+
+func TestTunEnableRejectedWhenAdvancedOff(t *testing.T) {
+	cfg := setupDiagnosticsGateEnv(t, store.Diagnostics{DNSPolicy: store.DNSPolicyOff})
+	srv := NewInProcessServer()
+
+	rec := serveGate(srv, http.MethodPost, "/api/diagnostics", `{"dns_policy":"off","tun_enabled":true}`)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("enable tun: want 403, got %d %s", rec.Code, rec.Body.String())
+	}
+	if st := loadGateStore(t, cfg); st.Revision != 1 || st.Diagnostics.TunEnabled {
+		t.Fatalf("tun enabled while gated: rev=%d %+v", st.Revision, st.Diagnostics)
+	}
+}
+
+func TestUngatedDiagnosticsAllowedWhenAdvancedOff(t *testing.T) {
+	cfg := setupDiagnosticsGateEnv(t, savedGatedDiagnostics())
+	srv := NewInProcessServer()
+
+	d := savedGatedDiagnostics()
+	d.FlushConnectionsAfterReload = true
+	d.DirectDomains = []string{" KEEP.example "}
+	if rec := serveGate(srv, http.MethodPost, "/api/diagnostics", diagnosticsBody(t, d)); rec.Code != http.StatusOK {
+		t.Fatalf("diagnostics: %d %s", rec.Code, rec.Body.String())
+	}
+	assertGatedDiagnosticsKept(t, cfg, 2)
+
+	rec := serveGate(srv, http.MethodPost, "/api/diagnostics/rules/apply",
+		`{"dns_policy":"cloudflare","route_domains":["route.example"],"apply":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rules apply: %d %s", rec.Code, rec.Body.String())
+	}
+	assertGatedDiagnosticsKept(t, cfg, 3)
+	if st := loadGateStore(t, cfg); st.Diagnostics.DNSPolicy != store.DNSPolicyCloudflare {
+		t.Fatalf("dns policy not saved: %+v", st.Diagnostics)
+	}
+
+	rec = serveGate(srv, http.MethodGet, "/api/diagnostics", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), gateDirectDomain) {
+		t.Fatalf("read-only diagnostics: %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "gate-secret") {
+		t.Fatalf("credentials in diagnostics: %s", rec.Body.String())
+	}
+}
+
+func TestTunAndDirectDomainsAllowedWhenAdvancedOn(t *testing.T) {
+	cfg := setupDiagnosticsGateEnv(t, store.Diagnostics{DNSPolicy: store.DNSPolicyOff})
+	srv := NewInProcessServer()
+	setAdvanced(t, srv, true)
+
+	if rec := serveGate(srv, http.MethodPost, "/api/diagnostics", diagnosticsBody(t, savedGatedDiagnostics())); rec.Code != http.StatusOK {
+		t.Fatalf("diagnostics: %d %s", rec.Code, rec.Body.String())
+	}
+	assertGatedDiagnosticsKept(t, cfg, 2)
+
+	rec := serveGate(srv, http.MethodPost, "/api/diagnostics/rules/apply",
+		`{"direct_domains":["keep.example","new.example"],"apply":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rules apply: %d %s", rec.Code, rec.Body.String())
+	}
+	if st := loadGateStore(t, cfg); !slices.Equal(st.Diagnostics.DirectDomains, []string{gateDirectDomain, "new.example"}) {
+		t.Fatalf("direct domains not saved: %+v", st.Diagnostics.DirectDomains)
+	}
+}
+
+func TestAdvancedOffKeepsCompiledTunAndDirectConfig(t *testing.T) {
+	cfg := setupDiagnosticsGateEnv(t, savedGatedDiagnostics())
+	srv := NewInProcessServer()
+	e, err := openEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	setAdvanced(t, srv, true)
+	before, err := e.compile(loadGateStore(t, cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setAdvanced(t, srv, false)
+	assertGatedDiagnosticsKept(t, cfg, 1)
+	after, err := e.compile(loadGateStore(t, cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("compiled config changed when advanced turned off:\n%s\n---\n%s", before, after)
+	}
+	out := string(after)
+	for _, want := range []string{"DOMAIN-SUFFIX," + gateDirectDomain + ",DIRECT", "MATCH,"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("compiled config missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "MATCH,DIRECT") || !strings.Contains(out, `external-controller: ""`) {
+		t.Fatalf("compiled config broke invariants:\n%s", out)
+	}
+}
+
+func TestAdvancedOffDoesNotEnableTun(t *testing.T) {
+	cfg := setupDiagnosticsGateEnv(t, store.Diagnostics{DNSPolicy: store.DNSPolicyOff})
+	srv := NewInProcessServer()
+	setAdvanced(t, srv, true)
+	setAdvanced(t, srv, false)
+
+	st := loadGateStore(t, cfg)
+	if st.Revision != 1 || st.Diagnostics.TunEnabled || len(st.Diagnostics.DirectDomains) != 0 {
+		t.Fatalf("toggling advanced changed store: rev=%d %+v", st.Revision, st.Diagnostics)
+	}
+	e, err := openEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.compile(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "tun:") || strings.Contains(string(out), ",DIRECT") {
+		t.Fatalf("toggling advanced enabled tun/direct:\n%s", out)
+	}
+}

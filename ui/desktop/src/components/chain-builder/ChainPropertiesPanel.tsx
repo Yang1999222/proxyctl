@@ -19,6 +19,8 @@ type ChainPropertiesPanelProps = {
   onProbeEntry: () => void;
   onAddRule: (domain: string, target: "fixed" | "direct") => Promise<void>;
   onDeleteRule: (row: RuleRowView) => Promise<void>;
+  /** 直连白名单属于高级功能；关闭时不可新增/删除 DIRECT 规则（已保存的仍显示并生效）。 */
+  allowDirect: boolean;
 };
 
 export function ChainPropertiesPanel({
@@ -32,6 +34,7 @@ export function ChainPropertiesPanel({
   onProbeEntry,
   onAddRule,
   onDeleteRule,
+  allowDirect,
 }: ChainPropertiesPanelProps) {
   const [addingRule, setAddingRule] = useState(false);
   const [newDomain, setNewDomain] = useState("");
@@ -56,7 +59,7 @@ export function ChainPropertiesPanel({
     e.preventDefault();
     const cleaned = newDomain.trim();
     if (!cleaned) return;
-    await onAddRule(cleaned, newTarget);
+    await onAddRule(cleaned, allowDirect ? newTarget : "fixed");
     setNewDomain("");
     setAddingRule(false);
   }
@@ -195,7 +198,7 @@ export function ChainPropertiesPanel({
             <tbody className="divide-y divide-outline-variant font-mono text-[11px] leading-[16px]">
               {ruleRows.map((row) => {
                 const isCustom =
-                  row.kind === "route_domain" || row.kind === "direct_domain";
+                  row.kind === "route_domain" || (allowDirect && row.kind === "direct_domain");
                 return (
                   <tr
                     key={row.key}
@@ -264,7 +267,7 @@ export function ChainPropertiesPanel({
                 className="min-w-0 flex-1 rounded border border-outline-variant bg-surface-container-lowest px-2 py-1 font-label-sm text-label-sm text-on-surface focus:border-secondary focus:outline-none"
               >
                 <option value="fixed">固定 IP 出口</option>
-                <option value="direct">DIRECT 直连</option>
+                {allowDirect && <option value="direct">DIRECT 直连</option>}
               </select>
               <button
                 type="submit"

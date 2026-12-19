@@ -9,6 +9,7 @@ import {
   dnsLabel,
   type RulePresetsPrefs,
 } from "../api";
+import { useAdvanced } from "../lib/advanced";
 
 const DNS_CARDS = [
   { key: "system", label: "系统默认", desc: "跟随 OS resolver" },
@@ -18,6 +19,7 @@ const DNS_CARDS = [
 ] as const;
 
 export function RulesDnsPage() {
+  const { enabled: advanced } = useAdvanced();
   const [presets, setPresets] = useState<RulePresetsPrefs>({});
   const [routeDomains, setRouteDomains] = useState("");
   const [directDomains, setDirectDomains] = useState("");
@@ -48,7 +50,7 @@ export function RulesDnsPage() {
       const r = await api.applyRulesFast({
         dns_policy: dnsKey(dns),
         flush_connections_after_reload: flush,
-        direct_domains: directDomainsFromText(directDomains),
+        direct_domains: advanced ? directDomainsFromText(directDomains) : undefined,
         route_domains: directDomainsFromText(routeDomains),
         rule_presets: presets,
         apply: true,
@@ -114,7 +116,7 @@ export function RulesDnsPage() {
         </div>
       </section>
 
-      <div className="mb-6 grid gap-4 md:grid-cols-2">
+      <div className={["mb-6 grid gap-4", advanced ? "md:grid-cols-2" : ""].join(" ")}>
         <section className="rounded-xl border border-outline-variant bg-surface-container-low p-4">
           <h2 className="mb-2 font-headline-sm text-headline-sm">route_domains</h2>
           <p className="mb-2 font-body-sm text-body-sm text-on-surface-variant">→ RESIDENTIAL 组</p>
@@ -124,15 +126,17 @@ export function RulesDnsPage() {
             onChange={(e) => setRouteDomains(e.target.value)}
           />
         </section>
-        <section className="rounded-xl border border-outline-variant bg-surface-container-low p-4">
-          <h2 className="mb-2 font-headline-sm text-headline-sm">direct_domains</h2>
-          <p className="mb-2 font-body-sm text-body-sm text-on-surface-variant">→ DIRECT</p>
-          <textarea
-            className="min-h-[120px] w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 font-mono-sm text-mono-sm"
-            value={directDomains}
-            onChange={(e) => setDirectDomains(e.target.value)}
-          />
-        </section>
+        {advanced && (
+          <section className="rounded-xl border border-outline-variant bg-surface-container-low p-4">
+            <h2 className="mb-2 font-headline-sm text-headline-sm">direct_domains</h2>
+            <p className="mb-2 font-body-sm text-body-sm text-on-surface-variant">→ DIRECT</p>
+            <textarea
+              className="min-h-[120px] w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 font-mono-sm text-mono-sm"
+              value={directDomains}
+              onChange={(e) => setDirectDomains(e.target.value)}
+            />
+          </section>
+        )}
       </div>
 
       <section className="rounded-xl border border-outline-variant bg-surface-container-low p-5">

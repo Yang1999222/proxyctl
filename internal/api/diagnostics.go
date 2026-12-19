@@ -42,6 +42,14 @@ func (s *Server) handleDiagnosticsPost(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	cur := st.Diagnostics
+	if err := cur.NormalizeDiagnostics(); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if feature := gatedDiagnosticsChange(cur, body); feature != "" && !requireAdvanced(w, e, feature) {
+		return
+	}
 	expected := st.Revision
 	st.Diagnostics = body
 	if err := st.Save(e.storePath, e.lockPath, expected); err != nil {

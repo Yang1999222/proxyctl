@@ -33,6 +33,7 @@ import {
   type NodePickerMode,
 } from "../components/chain-builder/NodePickerModal";
 import { YamlPreviewModal } from "../components/chain-builder/YamlPreviewModal";
+import { useAdvanced } from "../lib/advanced";
 
 const DEFAULT_FILTER: EntryFilterState = {
   maxDelayMs: 200,
@@ -44,6 +45,7 @@ const DEFAULT_FILTER: EntryFilterState = {
 };
 
 export function RoutesPage() {
+  const { enabled: advanced } = useAdvanced();
   const [chains, setChains] = useState<ChainView[]>([]);
   const [activeChainId, setActiveChainId] = useState("");
   const [selectedChainId, setSelectedChainId] = useState("");
@@ -453,7 +455,7 @@ export function RoutesPage() {
 
       const res = await api.applyRulesFast({
         route_domains: nextRoute,
-        direct_domains: nextDirect,
+        direct_domains: advanced ? nextDirect : undefined,
         apply: true,
       });
       setDiagnostics(res.diagnostics);
@@ -479,7 +481,7 @@ export function RoutesPage() {
       );
       const res = await api.applyRulesFast({
         route_domains: nextRoute,
-        direct_domains: nextDirect,
+        direct_domains: advanced ? nextDirect : undefined,
         apply: true,
       });
       setDiagnostics(res.diagnostics);
@@ -619,6 +621,7 @@ export function RoutesPage() {
           onProbeEntry={() => void handleProbeEntry()}
           onAddRule={handleAddRule}
           onDeleteRule={handleDeleteRule}
+          allowDirect={advanced}
         />
       </div>
 
