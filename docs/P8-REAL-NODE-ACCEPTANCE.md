@@ -135,7 +135,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-accepta
 1. 将锚定环境的链路换成一个 RFC 5737 文档地址（`192.0.2.1`，不可路由）的单跳链路——无需真实节点，因此自检模式也会跑。
 2. `S5.no_direct_fallback`：经监听器访问 trace **必须失败**（成功即说明回退了 DIRECT，违反红线）。
 3. `S5.single_unknown_refuses`：单次 unknown 预检即拒绝（P7 fail-closed）。
-4. 在 `3 × ceil(1.1 × interval) + 3 × timeout + 30s` 内期望 `violation = probe_unknown` 的熔断，且 listener 变为 `REJECT`。
+4. 在 `3 × ceil(1.1 × interval) + 3 × timeout + 30s` 内期望 `violation = probe_unknown` 的熔断，且 listener 变为 `REJECT`。真实节点运行中未熔断记 FAIL；`-SelfTest` 下此项记 SKIP（监督器只巡检运行中的隔离浏览器，而自检无真实出口，启动被 fail-closed 拒绝，无环境可监督），由真实节点运行验证。
 
 ### 每个场景附带：负向探测 + 审计报告
 
@@ -156,7 +156,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-accepta
 | `P.core.start` | 节点配置被 `mihomo -t` 拒绝；端口被占 | 看证据中的错误（已脱敏），换节点或重跑（端口每次随机） |
 | `S1.gate_a_allowed` | 节点 A 不通、出口命中 CN 否决、探针端点被墙 | 先用 `-SelfTest` 排除环境问题，再换节点；探针超时可调 `-ProbeTimeoutSec` |
 | `S1.countries_differ` | A、B 出口同国 | 换一个不同国家的节点 B；这是 S2 的前提 |
-| `S2.supervisor_drift` / `S5.unknown_streak_break` | 周期监督器未运行或间隔过长 | 监督器只巡检运行中的隔离浏览器：确认浏览器已启动且 `monitor_interval_sec` 未设为 -1；`-SelfTest` 下 S5 预期 FAIL（见 §6.1） |
+| `S2.supervisor_drift` / `S5.unknown_streak_break` | 周期监督器未运行或间隔过长 | 监督器只巡检运行中的隔离浏览器：确认浏览器已启动且 `monitor_interval_sec` 未设为 -1；`-SelfTest` 下 S5 该项记 SKIP（见 §6.2） |
 | `S2.listener_reject` | 熔断未触发编译 `REJECT` | P8.1c 回归，阻断合并 |
 | `S2.listener_traffic_blocked` / `S5.no_direct_fallback` | 熔断/断链后仍有流量出去 | **安全红线失败**，立即停止发布 |
 | `S2.launch_refused` / `S2.preflight_refused` | 熔断状态下仍放行 | 安全回归，阻断合并 |
@@ -187,7 +187,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-accepta
 
 上述三项已修复：监督器在 serve/桌面启动（#6）、`require_supported_area` 在 Preflight / Launch / Supervisor 生效（#7）、报告掩码幂等（#7）。`-SelfTest` 复跑：**53 PASS / 1 FAIL / 3 SKIP / 7 INFO / 0 MANUAL**，清理四项与 `C.real_data_untouched` 全部 PASS。
 
-仍 FAIL 的 `S5.unknown_streak_break` 不是接入问题：监督范围只含**运行中的隔离浏览器**，而 SelfTest 无真实出口，启动因 unknown 被 fail-closed 拒绝（`S1.launch_refused_unknown` PASS），没有可监督的环境。S2/S5 的真实闭环（含桥接 503 人工项）需用真实节点验证；SelfTest 下该项的期望是否改为 SKIP 待确认。
+仍 FAIL 的 `S5.unknown_streak_break` 不是接入问题：监督范围只含**运行中的隔离浏览器**，而 SelfTest 无真实出口，启动因 unknown 被 fail-closed 拒绝（`S1.launch_refused_unknown` PASS），没有可监督的环境。S2/S5 的真实闭环（含桥接 503 人工项）需用真实节点验证。
+
+### 6.2 自检期望调整
+
+已确认：`-SelfTest` 下 `S5.unknown_streak_break` 记 **SKIP**（附原因），真实节点运行中未熔断仍记 FAIL；S5 其余检查（无 DIRECT 回退、单次 unknown 拒绝）不变。`-SelfTest` 期望结果：**0 FAIL**。本机复跑：**53 PASS / 0 FAIL / 4 SKIP / 7 INFO / 0 MANUAL**，清理四项与 `C.real_data_untouched` 全部 PASS。
 
 ---
 
