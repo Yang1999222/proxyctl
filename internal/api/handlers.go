@@ -308,8 +308,22 @@ func importResponse(res importx.Result) map[string]any {
 	}
 }
 
+func redactSourceErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := store.RedactSecretURLs(err.Error())
+	if msg == err.Error() {
+		return err
+	}
+	return errors.New(msg)
+}
+
 func redactSource(src store.Source) store.Source {
 	out := src
+	// Subscription URLs carry tokens; never return them on list/import APIs.
+	out.URL = ""
+	out.Error = store.RedactSecretURLs(src.Error)
 	out.Nodes = make([]store.Node, len(src.Nodes))
 	for i, n := range src.Nodes {
 		out.Nodes[i] = store.RedactNode(n)
@@ -379,7 +393,7 @@ func (s *Server) handleSourceAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.fetchAndUpsert(body.Name, "", body.URL, body.Direct, body.InsecureHTTP)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeErr(w, http.StatusBadRequest, redactSourceErr(err))
 		return
 	}
 	if body.Interval > 0 {
@@ -424,7 +438,7 @@ func (s *Server) handleSourceUpdate(w http.ResponseWriter, r *http.Request) {
 	useDirect := body.Direct || src.FetchVia == store.FetchViaDirect
 	res, err := s.fetchAndUpsert(src.Name, src.ID, src.URL, useDirect, body.InsecureHTTP)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeErr(w, http.StatusBadRequest, redactSourceErr(err))
 		return
 	}
 	writeJSON(w, http.StatusOK, importResponse(res))
@@ -704,7 +718,7 @@ func (s *Server) handleImportURI(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := importx.ParseProxyURI(name, body.URI)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeErr(w, http.StatusBadRequest, redactSourceErr(err))
 		return
 	}
 	expected := st.Revision

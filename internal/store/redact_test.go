@@ -36,3 +36,19 @@ func TestRedactNodeMasksImportedSecretFields(t *testing.T) {
 		t.Fatal("RedactNode mutated the input")
 	}
 }
+
+func TestRedactSecretURLsMasksTokens(t *testing.T) {
+	const token = "sub-token-must-not-appear"
+	in := `Get "https://sub.example/api?token=` + token + `": dial tcp`
+	out := RedactSecretURLs(in)
+	if strings.Contains(out, token) || strings.Contains(out, "https://") {
+		t.Fatalf("url leaked: %s", out)
+	}
+	if !strings.Contains(out, "***") {
+		t.Fatalf("expected mask, got %s", out)
+	}
+	uri := RedactSecretURLs("bad socks5h://user:pass@203.0.113.9:1080")
+	if strings.Contains(uri, "user:pass") || strings.Contains(uri, "socks5h://") {
+		t.Fatalf("proxy uri leaked: %s", uri)
+	}
+}

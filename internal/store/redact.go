@@ -1,6 +1,19 @@
 package store
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
+
+var secretURLRe = regexp.MustCompile(`(?i)\b(?:https?|socks5h?|ss|ssr|vmess|vless|trojan|hysteria2|hy2|tuic)://[^\s"'<>]+`)
+
+// RedactSecretURLs masks subscription URLs and proxy share links in free text.
+func RedactSecretURLs(s string) string {
+	if s == "" {
+		return s
+	}
+	return secretURLRe.ReplaceAllString(s, "***")
+}
 
 var secretKeys = map[string]bool{
 	"username": true,

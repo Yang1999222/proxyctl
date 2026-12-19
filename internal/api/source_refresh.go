@@ -61,7 +61,7 @@ func (s *Server) refreshSubscription(src store.Source, manual bool) error {
 	expected := st.Revision
 	if s2, i, ok := st.FindSource(src.ID); ok {
 		s2.Attempted = time.Now().UTC()
-		s2.Error = err.Error()
+		s2.Error = store.RedactSecretURLs(err.Error())
 		st.Sources[i] = s2
 		_ = st.Save(e.storePath, e.lockPath, expected)
 	}
@@ -144,7 +144,7 @@ func (s *Server) handleSourcesRefreshDue(w http.ResponseWriter, _ *http.Request)
 	for _, src := range st.DueSubscriptionSources(now) {
 		it := item{ID: src.ID, Name: src.Name}
 		if err := s.refreshSubscription(src, true); err != nil {
-			it.Error = err.Error()
+			it.Error = store.RedactSecretURLs(err.Error())
 		} else {
 			it.OK = true
 		}
