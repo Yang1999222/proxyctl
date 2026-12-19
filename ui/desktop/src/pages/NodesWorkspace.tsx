@@ -16,6 +16,7 @@ import { REGION_RULES, regionForNodeName } from "../lib/region";
 export function NodesWorkspace() {
   const [status, setStatus] = useState<Status | null>(null);
   const [candidates, setCandidates] = useState<ImportCandidate[]>([]);
+  const [detectErr, setDetectErr] = useState("");
   const [nodes, setNodes] = useState<NodeRow[]>([]);
   const [query, setQuery] = useState("");
   const [region, setRegion] = useState("ALL");
@@ -43,12 +44,24 @@ export function NodesWorkspace() {
   }, [sourceFilter]);
 
   const detect = useCallback(async () => {
+    setDetectErr("");
     try {
       setCandidates(await api.importCandidates());
-    } catch {
+    } catch (e) {
       setCandidates([]);
+      setDetectErr(e instanceof Error ? e.message : String(e));
     }
   }, []);
+
+  async function importLocal(path: string) {
+    try {
+      await api.importLocal(path);
+    } catch (e) {
+      if (!(e instanceof Error && e.message.includes("尚未初始化"))) throw e;
+      await api.init(true);
+      await api.importLocal(path);
+    }
+  }
 
   useEffect(() => {
     void refresh();
@@ -232,7 +245,10 @@ export function NodesWorkspace() {
           }
         />
         <ul className="overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest divide-y divide-outline-variant">
-          {candidates.length === 0 && (
+          {detectErr && (
+            <li className="px-4 py-4 font-body-sm text-body-sm text-danger">扫描失败：{detectErr}</li>
+          )}
+          {!detectErr && candidates.length === 0 && (
             <li className="px-4 py-4 font-body-sm text-body-sm text-on-surface-variant">
               未检测到本地配置（可在「来源」页添加订阅 URL）
             </li>
@@ -263,7 +279,7 @@ export function NodesWorkspace() {
                 type="button"
                 disabled={!!busy || !c.supported}
                 className="rounded-lg bg-primary-container px-4 py-2 font-label-md text-label-md text-on-primary disabled:cursor-not-allowed disabled:opacity-40"
-                onClick={() => void run("导入", () => api.importLocal(c.path))}
+                onClick={() => void run("导入", () => importLocal(c.path))}
               >
                 导入此配置
               </button>
