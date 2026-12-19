@@ -118,11 +118,14 @@ func (p profileProber) Probe(ctx context.Context, profile store.BrowserProfile) 
 	}
 	pr := exitgate.ProbeProfileExit(ctx, profile, opts)
 	obs := exitgate.Observation{
-		OK:        pr.OK,
-		EgressIP:  pr.EgressIP,
-		Country:   pr.Country,
-		LatencyMS: pr.LatencyMS,
-		Error:     pr.Error,
+		OK:           pr.OK,
+		EgressIP:     pr.EgressIP,
+		SecondaryIPs: pr.SecondaryIPs,
+		Country:      pr.Country,
+		Region:       pr.Region,
+		City:         pr.City,
+		LatencyMS:    pr.LatencyMS,
+		Error:        pr.Error,
 	}
 	if !pr.OK {
 		obs.Unknown = true

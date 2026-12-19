@@ -25,6 +25,9 @@ type Observation struct {
 	City     string
 	LatencyMS int
 	Error    string
+
+	// SecondaryIPs is the other-family address of a dual-stack exit (§1.2).
+	SecondaryIPs []string
 }
 
 // TickState is per-profile streak counters carried across Supervisor ticks.
@@ -104,22 +107,35 @@ func EvaluateSupervisorTick(policy store.ExitPolicy, anchor *store.ExitAnchor, c
 	addr = addr.Unmap()
 	ipStr := addr.String()
 
-	if CNAddrVeto(addr) {
-		out.Trip = true
-		out.Violation = "mainland_cn"
-		out.Reason = "egress IP matches offline CN CIDR veto"
-		out.State.ConsecutiveUnknown = 0
-		return out
+	probe := ProbeResult{
+		OK:           true,
+		EgressIP:     ipStr,
+		Country:      obs.Country,
+		SecondaryIPs: obs.SecondaryIPs,
+		LatencyMS:    obs.LatencyMS,
+		CheckedAt:    now,
+	}
+	egressAddrs, ok := reportedEgressAddrs(probe)
+	if !ok {
+		return unknownTick(out, st, "invalid secondary egress IP")
+	}
+	for _, a := range egressAddrs {
+		if CNAddrVeto(a) {
+			out.Trip = true
+			out.Violation = "mainland_cn"
+			out.Reason = "egress IP matches offline CN CIDR veto"
+			out.State.ConsecutiveUnknown = 0
+			return out
+		}
+	}
+	if policy.BoundIPv4 != "" {
+		if _, found := firstIPv4(egressAddrs); !found {
+			return unknownTick(out, st, ReasonNoIPv4ForBound)
+		}
 	}
 
 	// Reuse launch gate constraints (bound IP / allowed countries / latency).
-	gate := Evaluate(policy, ProbeResult{
-		OK:        true,
-		EgressIP:  ipStr,
-		Country:   obs.Country,
-		LatencyMS: obs.LatencyMS,
-		CheckedAt: now,
-	})
+	gate := Evaluate(policy, probe)
 	if !gate.Allowed {
 		out.Trip = true
 		out.Violation = violationFromGateReason(gate.Reason)
@@ -276,6 +292,16 @@ func EvaluateSupervisorTick(policy store.ExitPolicy, anchor *store.ExitAnchor, c
 			out.Violation = "country_drift"
 			out.Reason = "egress country drifted from static anchor"
 		}
+	}
+	return out
+}
+
+func unknownTick(out TickResult, st TickState, reason string) TickResult {
+	out.State.ConsecutiveUnknown = st.ConsecutiveUnknown + 1
+	if out.State.ConsecutiveUnknown >= MaxConsecutiveUnknown {
+		out.Trip = true
+		out.Violation = "probe_unknown"
+		out.Reason = reason
 	}
 	return out
 }
