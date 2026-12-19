@@ -156,13 +156,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-accepta
 | `P.core.start` | 节点配置被 `mihomo -t` 拒绝；端口被占 | 看证据中的错误（已脱敏），换节点或重跑（端口每次随机） |
 | `S1.gate_a_allowed` | 节点 A 不通、出口命中 CN 否决、探针端点被墙 | 先用 `-SelfTest` 排除环境问题，再换节点；探针超时可调 `-ProbeTimeoutSec` |
 | `S1.countries_differ` | A、B 出口同国 | 换一个不同国家的节点 B；这是 S2 的前提 |
-| `S2.supervisor_drift` / `S5.unknown_streak_break` | 周期监督器未运行或间隔过长 | 先确认 `Supervisor.Start` 已接入 serve/桌面进程；本套件在 `main@33cd4b6` 上两项均 FAIL（见 §6） |
+| `S2.supervisor_drift` / `S5.unknown_streak_break` | 周期监督器未运行或间隔过长 | 监督器只巡检运行中的隔离浏览器：确认浏览器已启动且 `monitor_interval_sec` 未设为 -1；`-SelfTest` 下 S5 预期 FAIL（见 §6.1） |
 | `S2.listener_reject` | 熔断未触发编译 `REJECT` | P8.1c 回归，阻断合并 |
 | `S2.listener_traffic_blocked` / `S5.no_direct_fallback` | 熔断/断链后仍有流量出去 | **安全红线失败**，立即停止发布 |
 | `S2.launch_refused` / `S2.preflight_refused` | 熔断状态下仍放行 | 安全回归，阻断合并 |
 | `S3.confirm_anchor` / `S3.listener_restored` | 确认锚点未清侧车或未重载 | 查 `confirm-anchor` 处理链路 |
 | `S4.cn_veto` | CN 出口未被否决 | 检查 CN CIDR 数据与 `Evaluate` |
-| `S4.unsupported_region` | 支持清单未在预检/启动生效 | 见 §6 |
+| `S4.unsupported_region` | 支持清单未在预检/启动生效 | 检查 `internal/exitgate/regions.go` 与 `Evaluate`（#7） |
 | `*.audit.redacted` | 报告含节点地址/凭据/完整 IP | 安全回归，阻断合并 |
 | `C.*` | 残留进程/管道/目录 | 手动结束含 `proxyctl-p8acc-` 的进程并删除 `%TEMP%\proxyctl-p8acc-*` |
 
@@ -183,7 +183,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\p8-real-node-accepta
 | `S4.unsupported_region` | 预期 FAIL：`require_supported_area` 目前只在存储层，预检/启动未校验（无 `regions.go`） |
 | 审计报告 | INFO：报告对已掩码前缀重复掩码（如 `x.y.z.0/24/24`），无泄漏，仅外观问题 |
 
-监督器接入后，重跑本套件即可验证 S2/S5 的真实闭环（含桥接 503 人工项）。
+### 6.1 修复合入后复跑（`main@241682b`）
+
+上述三项已修复：监督器在 serve/桌面启动（#6）、`require_supported_area` 在 Preflight / Launch / Supervisor 生效（#7）、报告掩码幂等（#7）。`-SelfTest` 复跑：**53 PASS / 1 FAIL / 3 SKIP / 7 INFO / 0 MANUAL**，清理四项与 `C.real_data_untouched` 全部 PASS。
+
+仍 FAIL 的 `S5.unknown_streak_break` 不是接入问题：监督范围只含**运行中的隔离浏览器**，而 SelfTest 无真实出口，启动因 unknown 被 fail-closed 拒绝（`S1.launch_refused_unknown` PASS），没有可监督的环境。S2/S5 的真实闭环（含桥接 503 人工项）需用真实节点验证；SelfTest 下该项的期望是否改为 SKIP 待确认。
 
 ---
 
