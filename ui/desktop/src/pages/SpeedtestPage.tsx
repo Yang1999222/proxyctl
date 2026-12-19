@@ -17,7 +17,7 @@ type ResultRow = {
 };
 
 export function SpeedtestPage() {
-  const { enabled: advanced } = useAdvanced();
+  const { enabled: advanced, loaded: advancedLoaded } = useAdvanced();
   const [scope, setScope] = useState<Scope>("all");
   const [resHop, setResHop] = useState("slot1");
   const [busy, setBusy] = useState(false);
@@ -39,12 +39,13 @@ export function SpeedtestPage() {
   }, []);
 
   useEffect(() => {
+    if (!advancedLoaded) return;
     if (!advanced) {
       setResSlots(null);
       return;
     }
     void api.residentialSlots().then(setResSlots).catch(() => setResSlots(null));
-  }, [advanced]);
+  }, [advanced, advancedLoaded]);
 
   const resOptions = useMemo(
     () =>
