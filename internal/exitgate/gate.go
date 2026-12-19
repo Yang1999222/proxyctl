@@ -472,6 +472,72 @@ func CheckProfile(ctx context.Context, p store.BrowserProfile, opts ProbeOptions
 	return Evaluate(p.ExitPolicy, probe)
 }
 
+// CheckAccountNetworkPath always probes the bound profile's authenticated proxy.
+// AI account launch must not skip the network/exit precheck when ExitPolicy is off.
+// Probe failure, invalid egress, or CN CIDR veto deny. When the policy is enabled,
+// the full Evaluate rules apply. The result describes the network path only.
+func CheckAccountNetworkPath(ctx context.Context, p store.BrowserProfile, opts ProbeOptions) GateResult {
+	probe := ProbeProfileExit(ctx, p, opts)
+	if p.ExitPolicy.Enabled {
+		return Evaluate(p.ExitPolicy, probe)
+	}
+	now := time.Now().UTC()
+	if !probe.OK {
+		reason := "exit probe failed"
+		if msg := strings.TrimSpace(probe.Error); msg != "" {
+			reason = "exit probe failed: " + msg
+		}
+		return GateResult{
+			Allowed:   false,
+			Reason:    reason,
+			Enforced:  true,
+			Unknown:   true,
+			Probe:     probe,
+			CheckedAt: now,
+		}
+	}
+	rawIP := strings.TrimSpace(probe.EgressIP)
+	parsedIP := net.ParseIP(rawIP)
+	if rawIP == "" || parsedIP == nil {
+		return GateResult{
+			Allowed:   false,
+			Reason:    "exit probe returned empty or invalid egress IP",
+			Enforced:  true,
+			Unknown:   true,
+			Probe:     probe,
+			CheckedAt: now,
+		}
+	}
+	egressAddrs, ok := reportedEgressAddrs(probe)
+	if !ok {
+		return GateResult{
+			Allowed:   false,
+			Reason:    "exit probe returned an invalid secondary egress IP",
+			Enforced:  true,
+			Unknown:   true,
+			Probe:     probe,
+			CheckedAt: now,
+		}
+	}
+	for _, addr := range egressAddrs {
+		if CNAddrVeto(addr) {
+			return GateResult{
+				Allowed:   false,
+				Reason:    "mainland_cn: egress IP matches offline CN CIDR veto",
+				Enforced:  true,
+				Probe:     probe,
+				CheckedAt: now,
+			}
+		}
+	}
+	return GateResult{
+		Allowed:   true,
+		Enforced:  true,
+		Probe:     probe,
+		CheckedAt: now,
+	}
+}
+
 func probeOnce(ctx context.Context, client *http.Client, epURL *url.URL, ep ProbeEndpoint, proxyU *url.URL) (ProbeResult, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, epURL.String(), nil)
 	if err != nil {

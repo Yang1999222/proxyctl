@@ -134,6 +134,7 @@ type Store struct {
 	ActiveChainID string           `json:"active_chain_id,omitempty"`
 	Chains        []NamedChain     `json:"chains,omitempty"`
 	Profiles      []BrowserProfile `json:"profiles,omitempty"`
+	AIAccounts    []AIAccount      `json:"ai_accounts,omitempty"`
 	Diagnostics   Diagnostics      `json:"diagnostics,omitempty"`
 	Residential   ResidentialSlots `json:"residential,omitempty"`
 	Sources       []Source         `json:"sources"`

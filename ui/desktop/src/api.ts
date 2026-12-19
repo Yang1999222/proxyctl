@@ -493,6 +493,36 @@ export const api = {
       `/api/profiles/${encodeURIComponent(id)}/audit-report`,
       { method: "POST", body: "{}" },
     ),
+  aiAccounts: () => req<AIAccountsListResponse>("/api/ai-accounts"),
+  createAIAccount: (body: AIAccountInput) =>
+    req<AIAccountMutationResponse>("/api/ai-accounts", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateAIAccount: (id: string, body: AIAccountInput) =>
+    req<AIAccountMutationResponse>(`/api/ai-accounts/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteAIAccount: (id: string) =>
+    req<{ deleted?: string }>(`/api/ai-accounts/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  preflightAIAccount: (id: string) =>
+    req<AIAccountPreflightResponse>(`/api/ai-accounts/${encodeURIComponent(id)}/preflight`, {
+      method: "POST",
+      body: "{}",
+    }),
+  launchAIAccount: (id: string) =>
+    req<AIAccountLaunchResponse>(`/api/ai-accounts/${encodeURIComponent(id)}/launch`, {
+      method: "POST",
+      body: "{}",
+    }),
+  stopAIAccount: (id: string) =>
+    req<AIAccountStopResponse>(`/api/ai-accounts/${encodeURIComponent(id)}/stop`, {
+      method: "POST",
+      body: "{}",
+    }),
 };
 
 export type NegativeProbeStatus = "blocked" | "exposed" | "unknown";
@@ -661,6 +691,74 @@ export type ProfileStopResponse = {
 export type ProfileResetResponse = {
   profile_id?: string;
   reset?: boolean;
+};
+
+export type AIAccountPlatform = "claude" | "chatgpt" | "gemini" | "cursor" | "other";
+export type AIAccountLaunchMethod = "browser" | "claude_desktop" | "claude_code";
+export type AIAccountStatus =
+  | "idle"
+  | "unbound"
+  | "pending_client"
+  | "precheck_ok"
+  | "running"
+  | "blocked";
+
+export type AIAccountView = {
+  id: string;
+  name: string;
+  platform: AIAccountPlatform | string;
+  plan?: string;
+  notes?: string;
+  profile_id?: string;
+  profile_name?: string;
+  profile_bound: boolean;
+  launch_method: AIAccountLaunchMethod | string;
+  launch_ready: boolean;
+  created_at: string;
+  updated_at: string;
+  runtime?: BrowserRuntimeStatus;
+  last_gate?: ExitGateResult;
+  status: AIAccountStatus | string;
+  reason?: string;
+};
+
+export type AIAccountInput = {
+  name: string;
+  platform: string;
+  plan?: string;
+  notes?: string;
+  profile_id?: string;
+  launch_method?: string;
+};
+
+export type AIAccountsListResponse = {
+  accounts: AIAccountView[];
+  core_alive?: boolean;
+};
+
+export type AIAccountMutationResponse = {
+  account: AIAccountView;
+};
+
+export type AIAccountPreflightResponse = {
+  account_id?: string;
+  profile_id?: string;
+  gate: ExitGateResult;
+  scope?: string;
+};
+
+export type AIAccountLaunchResponse = {
+  account_id?: string;
+  profile_id?: string;
+  runtime: BrowserRuntimeStatus;
+  gate?: ExitGateResult;
+  scope?: string;
+};
+
+export type AIAccountStopResponse = {
+  account_id?: string;
+  profile_id?: string;
+  runtime?: BrowserRuntimeStatus;
 };
 
 export type ResidentialSlotPublic = {

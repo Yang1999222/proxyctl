@@ -187,6 +187,15 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/profiles/{id}/negative-probes", s.handleProfileAuditMethodNotAllowed)
 	s.mux.HandleFunc("POST /api/profiles/{id}/audit-report", s.handleProfileAuditReport)
 	s.mux.HandleFunc("GET /api/profiles/{id}/audit-report", s.handleProfileAuditMethodNotAllowed)
+	s.mux.HandleFunc("GET /api/ai-accounts", s.handleAIAccountsList)
+	s.mux.HandleFunc("POST /api/ai-accounts", s.handleAIAccountCreate)
+	s.mux.HandleFunc("PUT /api/ai-accounts/{id}", s.handleAIAccountUpdate)
+	s.mux.HandleFunc("DELETE /api/ai-accounts/{id}", s.handleAIAccountDelete)
+	s.mux.HandleFunc("POST /api/ai-accounts/{id}/preflight", s.handleAIAccountPreflight)
+	s.mux.HandleFunc("POST /api/ai-accounts/{id}/launch", s.handleAIAccountLaunch)
+	s.mux.HandleFunc("POST /api/ai-accounts/{id}/stop", s.handleAIAccountStop)
+	s.mux.HandleFunc("GET /api/ai-accounts/{id}/proxy-url", s.handleAIAccountProxyURLDenied)
+	s.mux.HandleFunc("POST /api/ai-accounts/{id}/proxy-url", s.handleAIAccountProxyURLDenied)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
