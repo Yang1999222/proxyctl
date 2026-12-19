@@ -368,72 +368,83 @@ export function DiagnosticsPage() {
         </p>
       </section>
 
-      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
-        <h2 className="mb-1 font-headline-sm text-headline-sm">直连域名白名单（P2.2）</h2>
-        <p className="mb-3 font-body-sm text-body-sm text-on-surface-variant">
-          每行或逗号分隔；编译为 DOMAIN-SUFFIX → DIRECT，其余仍 MATCH,ROUTE。禁止写 * 全网放行。
-        </p>
-        <textarea
-          className="min-h-[88px] w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 font-mono-sm text-mono-sm outline-none focus:border-secondary"
-          value={directDomains}
-          onChange={(e) => setDirectDomains(e.target.value)}
-          placeholder={"cn.example\n*.local"}
-        />
-      </section>
+      {advanced && (
+        <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
+          <h2 className="mb-1 font-headline-sm text-headline-sm">直连域名白名单（P2.2）</h2>
+          <p className="mb-3 font-body-sm text-body-sm text-on-surface-variant">
+            每行或逗号分隔；编译为 DOMAIN-SUFFIX → DIRECT，其余仍 MATCH,ROUTE。禁止写 * 全网放行。
+          </p>
+          <textarea
+            className="min-h-[88px] w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 font-mono-sm text-mono-sm outline-none focus:border-secondary"
+            value={directDomains}
+            onChange={(e) => setDirectDomains(e.target.value)}
+            placeholder={"cn.example\n*.local"}
+          />
+        </section>
+      )}
 
       <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
-        <h2 className="mb-1 font-headline-sm text-headline-sm">TUN / 系统代理（P3.2）</h2>
-        <p className="mb-3 font-body-sm text-body-sm text-on-surface-variant">
-          编译 Mihomo <code className="font-mono-sm">tun</code> 段（需 route + 高权限启动）。
-          {tunCap && ` ${tunCap}`}
-        </p>
-        <label className="flex cursor-pointer items-center justify-between gap-4">
-          <div>
-            <p className="font-body-md text-body-md font-medium">启用 TUN</p>
-            <p className="font-body-sm text-body-sm text-on-surface-variant">apply 后写入 config.yaml；mixed 端口仍可用</p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={tunEnabled}
-            className={[
-              "relative h-7 w-12 shrink-0 rounded-full transition-colors",
-              tunEnabled ? "bg-secondary" : "bg-surface-container-highest",
-            ].join(" ")}
-            onClick={() => setTunEnabled((v) => !v)}
-          >
-            <span
-              className={[
-                "absolute top-1 h-5 w-5 rounded-full bg-primary-container transition-transform",
-                tunEnabled ? "left-6" : "left-1",
-              ].join(" ")}
-            />
-          </button>
-        </label>
-        {tunEnabled && (
-          <div className="mt-4 flex flex-wrap gap-4">
-            <label className="font-label-md text-label-md">
-              Stack
-              <select
-                className="mt-1 block rounded-lg border border-outline-variant bg-surface px-2 py-1 font-mono-md"
-                value={tunStack}
-                onChange={(e) => setTunStack(e.target.value)}
+        <h2 className="mb-1 font-headline-sm text-headline-sm">{advanced ? "TUN / 系统代理（P3.2）" : "系统代理"}</h2>
+        {advanced && (
+          <>
+            <p className="mb-3 font-body-sm text-body-sm text-on-surface-variant">
+              编译 Mihomo <code className="font-mono-sm">tun</code> 段（需 route + 高权限启动）。
+              {tunCap && ` ${tunCap}`}
+            </p>
+            <label className="flex cursor-pointer items-center justify-between gap-4">
+              <div>
+                <p className="font-body-md text-body-md font-medium">启用 TUN</p>
+                <p className="font-body-sm text-body-sm text-on-surface-variant">apply 后写入 config.yaml；mixed 端口仍可用</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={tunEnabled}
+                className={[
+                  "relative h-7 w-12 shrink-0 rounded-full transition-colors",
+                  tunEnabled ? "bg-secondary" : "bg-surface-container-highest",
+                ].join(" ")}
+                onClick={() => setTunEnabled((v) => !v)}
               >
-                <option value="system">system</option>
-                <option value="gvisor">gvisor</option>
-              </select>
+                <span
+                  className={[
+                    "absolute top-1 h-5 w-5 rounded-full bg-primary-container transition-transform",
+                    tunEnabled ? "left-6" : "left-1",
+                  ].join(" ")}
+                />
+              </button>
             </label>
-            <label className="flex items-center gap-2 font-body-sm">
-              <input
-                type="checkbox"
-                checked={tunNoAutoRoute}
-                onChange={(e) => setTunNoAutoRoute(e.target.checked)}
-              />
-              禁用 auto-route（高级）
-            </label>
-          </div>
+            {tunEnabled && (
+              <div className="mt-4 flex flex-wrap gap-4">
+                <label className="font-label-md text-label-md">
+                  Stack
+                  <select
+                    className="mt-1 block rounded-lg border border-outline-variant bg-surface px-2 py-1 font-mono-md"
+                    value={tunStack}
+                    onChange={(e) => setTunStack(e.target.value)}
+                  >
+                    <option value="system">system</option>
+                    <option value="gvisor">gvisor</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-2 font-body-sm">
+                  <input
+                    type="checkbox"
+                    checked={tunNoAutoRoute}
+                    onChange={(e) => setTunNoAutoRoute(e.target.checked)}
+                  />
+                  禁用 auto-route（高级）
+                </label>
+              </div>
+            )}
+          </>
         )}
-        <label className="mt-4 flex cursor-pointer items-center justify-between gap-4 border-t border-outline-variant pt-4">
+        <label
+          className={[
+            "flex cursor-pointer items-center justify-between gap-4",
+            advanced ? "mt-4 border-t border-outline-variant pt-4" : "",
+          ].join(" ")}
+        >
           <div>
             <p className="font-body-md text-body-md font-medium">系统代理提示</p>
             <p className="font-body-sm text-body-sm text-on-surface-variant">
@@ -493,7 +504,7 @@ export function DiagnosticsPage() {
           <div>
             <p className="font-body-md text-body-md font-medium">高级功能</p>
             <p className="font-body-sm text-body-sm text-on-surface-variant">
-              默认关闭。开启后显示住宅槽页面并允许住宅槽 API；关闭只隐藏入口，已保存的住宅槽配置保留。
+              默认关闭。开启后显示住宅槽、直连白名单与 TUN 设置并允许修改；关闭只隐藏入口，已保存的配置保留且照常生效。
             </p>
             {advancedErr && <p className="mt-1 font-body-sm text-body-sm text-danger">{advancedErr}</p>}
           </div>
