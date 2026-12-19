@@ -125,6 +125,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/sources/{id}", s.handleSourceDelete)
 	s.mux.HandleFunc("POST /api/sources", s.handleSourceAdd)
 	s.mux.HandleFunc("POST /api/sources/{id}/update", s.handleSourceUpdate)
+	s.mux.HandleFunc("PUT /api/sources/{id}", s.handleSourceEdit)
 	s.mux.HandleFunc("POST /api/sources/{id}/interval", s.handleSourceInterval)
 	s.mux.HandleFunc("POST /api/sources/refresh-due", s.handleSourcesRefreshDue)
 	s.mux.HandleFunc("GET /api/nodes", s.handleNodes)
@@ -428,6 +429,139 @@ func (s *Server) handleSourceUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, importResponse(res))
+}
+
+func (s *Server) handleSourceEdit(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Name         *string `json:"name"`
+		URL          *string `json:"url"`
+		Direct       *bool   `json:"direct"`
+		InsecureHTTP bool    `json:"insecure_http"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxBody)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	e, err := openEnv()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	st, err := e.loadStore()
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	src, _, ok := st.FindSource(id)
+	if !ok {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("来源不存在"))
+		return
+	}
+
+	name := src.Name
+	if body.Name != nil {
+		name, err = store.NormalizeSourceName(*body.Name)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if st.SourceNameTaken(name, src.ID) {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("来源名称已存在：%s", name))
+		return
+	}
+
+	rawURL := src.URL
+	if body.URL != nil {
+		rawURL = strings.TrimSpace(*body.URL)
+	}
+	if src.URL == "" {
+		if body.URL != nil && rawURL != "" {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("仅订阅来源可修改链接"))
+			return
+		}
+		if body.Direct != nil {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("仅订阅来源可修改抓取方式"))
+			return
+		}
+		expected := st.Revision
+		if err := st.RenameSource(src.ID, name); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		if err := st.Save(e.storePath, e.lockPath, expected); err != nil {
+			writeErr(w, http.StatusConflict, err)
+			return
+		}
+		updated, _, _ := st.FindSource(src.ID)
+		writeJSON(w, http.StatusOK, map[string]any{"source": redactSource(updated)})
+		return
+	}
+	if rawURL == "" {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("需要 url"))
+		return
+	}
+
+	useDirect := src.FetchVia == store.FetchViaDirect
+	if body.Direct != nil {
+		useDirect = *body.Direct
+	}
+	urlChanged := rawURL != src.URL
+	viaChanged := useDirect != (src.FetchVia == store.FetchViaDirect)
+	if !urlChanged && !viaChanged {
+		expected := st.Revision
+		if err := st.RenameSource(src.ID, name); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		if err := st.Save(e.storePath, e.lockPath, expected); err != nil {
+			writeErr(w, http.StatusConflict, err)
+			return
+		}
+		updated, _, _ := st.FindSource(src.ID)
+		writeJSON(w, http.StatusOK, map[string]any{"source": redactSource(updated)})
+		return
+	}
+
+	prevNodes := append([]store.Node(nil), src.Nodes...)
+	res, err := s.fetchAndUpsert(name, src.ID, rawURL, useDirect, body.InsecureHTTP)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.pruneAfterSourceReplace(prevNodes); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	st, err = e.loadStore()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	updated, _, _ := st.FindSource(src.ID)
+	res.Source = updated
+	writeJSON(w, http.StatusOK, importResponse(res))
+}
+
+func (s *Server) pruneAfterSourceReplace(prevNodes []store.Node) error {
+	e, err := openEnv()
+	if err != nil {
+		return err
+	}
+	st, err := e.loadStore()
+	if err != nil {
+		return err
+	}
+	beforeSelected := st.Selected
+	beforeChains := len(st.Chains)
+	beforeActive := st.ActiveChainID
+	st.PruneMissingSourceNodes(prevNodes)
+	if st.Selected == beforeSelected && len(st.Chains) == beforeChains && st.ActiveChainID == beforeActive {
+		return nil
+	}
+	expected := st.Revision
+	return st.Save(e.storePath, e.lockPath, expected)
 }
 
 func (s *Server) fetchAndUpsert(name, id, rawURL string, direct, insecureHTTP bool) (importx.Result, error) {

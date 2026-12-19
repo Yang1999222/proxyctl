@@ -41,7 +41,8 @@ cd ui/desktop && npm install && npm run dev
 |------|------|------|
 | POST | `/api/init` | 初始化 store |
 | GET | `/api/status` | 核心与 revision |
-| GET/POST/DELETE | `/api/sources` | 订阅 CRUD |
+| GET/POST/DELETE | `/api/sources` | 订阅列表、添加、删除 |
+| PUT | `/api/sources/{id}` | 编辑已导入来源（名称；订阅还可改 URL 与抓取方式） |
 | GET | `/api/nodes` | 节点列表（已脱敏） |
 | POST | `/api/select` | 选出口 |
 | POST | `/api/apply` `/api/start` `/api/stop` | 编译与核心 |
