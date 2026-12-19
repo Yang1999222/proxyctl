@@ -17,6 +17,7 @@ export function NodesWorkspace() {
   const [status, setStatus] = useState<Status | null>(null);
   const [candidates, setCandidates] = useState<ImportCandidate[]>([]);
   const [detectErr, setDetectErr] = useState("");
+  const [detecting, setDetecting] = useState(true);
   const [nodes, setNodes] = useState<NodeRow[]>([]);
   const [query, setQuery] = useState("");
   const [region, setRegion] = useState("ALL");
@@ -45,11 +46,14 @@ export function NodesWorkspace() {
 
   const detect = useCallback(async () => {
     setDetectErr("");
+    setDetecting(true);
     try {
       setCandidates(await api.importCandidates());
     } catch (e) {
       setCandidates([]);
       setDetectErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDetecting(false);
     }
   }, []);
 
@@ -235,7 +239,7 @@ export function NodesWorkspace() {
           action={
             <button
               type="button"
-              disabled={!!busy}
+              disabled={!!busy || detecting}
               className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
               onClick={() => void detect()}
             >
@@ -248,7 +252,10 @@ export function NodesWorkspace() {
           {detectErr && (
             <li className="px-4 py-4 font-body-sm text-body-sm text-danger">扫描失败：{detectErr}</li>
           )}
-          {!detectErr && candidates.length === 0 && (
+          {detecting && candidates.length === 0 && (
+            <li className="px-4 py-4 font-body-sm text-body-sm text-on-surface-variant">正在扫描…</li>
+          )}
+          {!detecting && !detectErr && candidates.length === 0 && (
             <li className="px-4 py-4 font-body-sm text-body-sm text-on-surface-variant">
               未检测到本地配置（可在「来源」页添加订阅 URL）
             </li>
