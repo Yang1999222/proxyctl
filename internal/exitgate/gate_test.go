@@ -608,3 +608,41 @@ func TestCheckProfileEndToEnd(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckAccountNetworkPathFailClosed(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ip":"203.0.113.77","country":"US"}`))
+	}))
+	defer target.Close()
+
+	_, hits, _, proxyPort := newMockAuthProxy(t, "u_acct", "p_secret_acct")
+	opts := ProbeOptions{
+		Endpoints:        []ProbeEndpoint{{URL: target.URL, Kind: "country_is"}},
+		AllowHTTPForTest: true,
+	}
+	p := store.BrowserProfile{
+		ID:   "prof_0123456789ab",
+		Name: "acct-env",
+		Port: proxyPort,
+		Auth: store.Auth{Username: "u_acct", Password: "p_secret_acct"},
+		ExitPolicy: store.ExitPolicy{
+			Enabled:    false,
+			TimeoutSec: 5,
+		},
+	}
+
+	res := CheckAccountNetworkPath(context.Background(), p, opts)
+	if !res.Allowed || !res.Enforced || !res.Probe.OK {
+		t.Fatalf("expected enforced network-path pass, got %+v", res)
+	}
+	if hits.Load() == 0 {
+		t.Fatal("account precheck must probe through the profile proxy even when exit policy is disabled")
+	}
+
+	p.Auth = store.Auth{}
+	denied := CheckAccountNetworkPath(context.Background(), p, opts)
+	if denied.Allowed || !denied.Enforced || denied.Probe.OK {
+		t.Fatalf("expected fail-closed denial when profile auth is missing, got %+v", denied)
+	}
+}

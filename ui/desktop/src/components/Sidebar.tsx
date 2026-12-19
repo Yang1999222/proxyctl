@@ -33,6 +33,7 @@ const items: { to: string; label: string; icon: string; end?: boolean; advanced?
   { to: "/speedtest", label: "测速", icon: "speed" },
   { to: "/routes", label: "链路", icon: "route" },
   { to: "/profiles", label: "环境", icon: "workspaces" },
+  { to: "/ai-accounts", label: "AI 账号", icon: "person" },
   { to: "/connections", label: "连接", icon: "device_hub" },
   { to: "/diagnostics", label: "诊断", icon: "stethoscope" },
 ];

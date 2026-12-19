@@ -5,6 +5,7 @@ import { NodesWorkspace } from "./pages/NodesWorkspace";
 import { SourcesPage } from "./pages/SourcesPage";
 import { RoutesPage } from "./pages/RoutesPage";
 import { ProfilesPage } from "./pages/ProfilesPage";
+import { AIAccountsPage } from "./pages/AIAccountsPage";
 import { ConnectionsPage } from "./pages/ConnectionsPage";
 import { DiagnosticsPage } from "./pages/DiagnosticsPage";
 import { HistoryPage } from "./pages/HistoryPage";
@@ -33,6 +34,7 @@ export default function App() {
         <Route path="/speedtest" element={<SpeedtestPage />} />
         <Route path="/routes" element={<RoutesPage />} />
         <Route path="/profiles" element={<ProfilesPage />} />
+        <Route path="/ai-accounts" element={<AIAccountsPage />} />
         <Route path="/connections" element={<ConnectionsPage />} />
         <Route path="/diagnostics" element={<DiagnosticsPage />} />
         <Route path="/rules-dns" element={<RulesDnsPage />} />

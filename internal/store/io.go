@@ -59,6 +59,9 @@ func Load(path string) (Store, error) {
 	if err := s.migrateLoadedProfiles(); err != nil {
 		return Store{}, err
 	}
+	if err := s.migrateLoadedAIAccounts(); err != nil {
+		return Store{}, err
+	}
 	if err := s.validate(); err != nil {
 		return Store{}, err
 	}

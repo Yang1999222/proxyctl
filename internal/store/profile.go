@@ -755,5 +755,6 @@ func (s *Store) DeleteProfile(id string) (BrowserProfile, error) {
 		return BrowserProfile{}, fmt.Errorf("隔离环境不存在：%s", id)
 	}
 	s.Profiles = append(s.Profiles[:idx], s.Profiles[idx+1:]...)
+	s.UnbindAIAccountsFromProfile(p.ID)
 	return p, nil
 }

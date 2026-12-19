@@ -15,6 +15,7 @@
 | P7（P7.1–P7.4） | 🚧 | 多账号隔离浏览器配置与出口 Fail-Closed 门禁（`feat/p7-isolated-browsers` 已实现，待 Go CI 与真机验收） |
 | P7.5（P7.5.0a–P7.5.6） | ✅（已合入 `feat/p7-isolated-browsers` 并 push） | 基线修绿、Windows DACL、安全收口、浏览器启动加固（8 PR + 0b/3b） |
 | P8（P8.0–P8.3） | ✅/🚧（已合入 `feat/p7-isolated-browsers`，PR #74–#87；待真机验收与合入 main） | 持续出口守卫、漂移熔断、休眠唤醒联动、主动负向探测与审计报告；设计见 `docs/P8-DESIGN.md`（已拍板）；全栈验证见 [P8-VERIFICATION-REPORT.md](./P8-VERIFICATION-REPORT.md)；P8.3e（HTTP 接口 + UI 入口）已完成（#3） |
+| P9 AI 账号中心 | ✅ 已确认（2026-12-20）；P9.1 首个纵向切片已实现，待合并 | 账号绑定既有「环境」、启动时网络/出口预检 Fail-Closed；不托管登录令牌。见下方 P9 表 |
 
 ## Windows 桌面
 
@@ -80,6 +81,20 @@
 | P8.3e | ✅（#3） | 负向探测与审计报告 HTTP 接口 + UI 入口：`/api` 下仅 `POST` 的端点（如运行负向探测、生成脱敏 Markdown 审计报告），响应不含明文凭据或完整 IP；UI 入口替换现有「后续接入」占位；审计报告接入本次浏览器运行的页面自检（时区/语言实测 vs 期望，停止即清除）；「下载 .md」在桌面版走 Wails 原生保存对话框，`serve` 下走浏览器下载 |
 | P8.3 | ✅（P8.3a–d 已合入；P8.3e #3） | 主动负向探测与审计报告：IPv6 直连、UDP/53 DNS、STUN、代理鉴权失效、非回环暴露 5 项三态探测，Windows `TZ`/页面时区实测校验，**受管环境自检**：`Fingerprint.Lang` / `accept-lang` 与 `ExitPolicy` 出口国家一致性；Markdown 本地脱敏审计报告，`ProfilesPage` 模块拆解与 100% CI 守卫 |
 | P8 真实节点验收 | ✅ 全自动通过（2026-12-19 复跑，节点 A=US / B=JP / 不支持地区=HK：72 PASS / 0 FAIL / 0 MANUAL / 1 SKIP；浏览器内出口/熔断后加载失败经 CDP 自动校验；仅 S4 CN 否决缺大陆出口节点记 SKIP，见 [P8-REAL-NODE-ACCEPTANCE.md §8](./P8-REAL-NODE-ACCEPTANCE.md#8-真实节点验收结果)） | 首轮发现脚本问题（非出口守卫缺陷）：S5 先停止浏览器导致无环境可监督，已改为保留 S3 浏览器。[`scripts/p8-real-node-acceptance.ps1`](../scripts/p8-real-node-acceptance.ps1) + [P8-REAL-NODE-ACCEPTANCE.md](./P8-REAL-NODE-ACCEPTANCE.md)：隔离沙箱内跑漂移→熔断→`confirm-anchor`、CN 否决、连续 unknown 熔断、负向探测与审计报告；`-SelfTest` 已跑通管线；其发现的两个问题已修复：周期 `Supervisor` 已在 serve/桌面启动（#6），`require_supported_area` 已在 Preflight / Launch / Supervisor 生效（#7）。`-SelfTest` 下 `S5.unknown_streak_break` 记 SKIP（监督范围只含运行中的隔离浏览器，而 SelfTest 的启动因 unknown 被 fail-closed 拒绝，无浏览器可监督），自检期望 0 FAIL；真实节点运行中该项未熔断仍记 FAIL，S2/S5 闭环需真实节点验证 |
+
+## P9 AI 账号中心（2026-12-20 已确认）
+
+产品行为：管理本地账号标识、绑定既有隔离「环境」，选择打开方式。点击「启动」自动执行网络与出口预检，异常时阻断；预检只代表网络路径，请在对应应用内确认登录账号。核心不读取、不托管官方登录令牌。API 不含明文凭据；显式「复制代理地址」仍是唯一明文路径。不引入 DIRECT、TCP external-controller。住宅槽 / TUN 仍在高级开关后且默认关闭。侧栏保留现有 12 页结构，仅增加「AI 账号」。
+
+| 阶段 | 状态 | 范围 |
+|---|---|---|
+| P9.0 登记 | ✅ 已确认 | 写入本表；对照 Stitch `p9_*`，不照搬违反红线或改写 12 页侧栏的稿面噪音 |
+| P9.1 首个纵向切片 | ✅ 已实现，待 CI / 合并 | 本地 AI 账号 CRUD、绑定/解绑既有环境、独立浏览器启动/停止/预检；启动强制走绑定环境的认证代理做网络与出口预检（Fail-Closed，不因出口策略关闭而跳过）；Claude Desktop / Claude Code 仅展示为待验证/待适配，拒绝启动；拒绝密码/令牌字段；反向测试覆盖脱敏、未绑定、预检失败、不支持的启动方式。侧栏在「环境」后增加「AI 账号」 |
+| P9.2 账号详情与新建向导 | 📋 未做 | 分步选择平台 / 资料 / 绑定环境 / 启动方式；详情抽屉 |
+| P9.3 客户端管理 | 📋 未做 | 扫描本机 Claude Desktop / Claude Code；独立代理与会话隔离验证通过前不得按账号启动这些客户端 |
+| P9.4 凭据保管说明 | 📋 未做 | 只读说明登录态由官方客户端或独立浏览器数据目录保管；仍不保存密码或令牌 |
+| P9.5 工作台与运行记录 | 📋 未做 | 账号/环境汇总与本地预检、拦截、启动事件（脱敏） |
+| P9.6 可选登录邮箱 | 📋 未做 | 仅本地识别与脱敏展示；不作为登录凭据 |
 
 ## 桌面前端依赖与类型检查（待办）
 
