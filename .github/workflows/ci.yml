@@ -18,7 +18,7 @@ jobs:
           node-version: "20"
       - name: Typecheck desktop UI
         working-directory: ui/desktop
-        run: npm ci && npx tsc --noEmit
+        run: npm ci && npm run typecheck
       - name: sync wails ui
         run: bash scripts/sync-wails-ui.sh
       - name: go vet

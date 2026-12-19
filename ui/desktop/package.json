@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "node ../../scripts/copy-changelog.mjs && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json"
   },
   "dependencies": {
     "react": "^19.0.0",
@@ -15,6 +16,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",
+    "@types/node": "^20.19.43",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
