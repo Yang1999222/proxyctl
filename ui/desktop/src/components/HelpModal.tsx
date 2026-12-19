@@ -16,9 +16,9 @@ const STEPS = [
   },
   {
     id: "chain",
-    title: "3. 建链 / 住宅槽",
-    body: "住宅三槽写入本地 store（P5.1 mock）；链路页激活命名链，dialer-proxy 将跟随跳板。",
-    href: "/residential",
+    title: "3. 建链",
+    body: "链路页激活命名链，dialer-proxy 将跟随跳板。住宅槽属于高级功能（默认关闭，可在诊断页开启）。",
+    href: "/routes",
   },
   {
     id: "mixed",

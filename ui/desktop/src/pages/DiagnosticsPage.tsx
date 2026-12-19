@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { StitchLayout } from "../components/StitchLayout";
 import { api, diagnosticsFromUI, directDomainsToText, dnsLabel } from "../api";
+import { useAdvanced } from "../lib/advanced";
 
 const SYMPTOM_CHIPS = [
   { id: "checkout", title: "结账失败", static: true },
@@ -65,6 +66,8 @@ function loadSaved(): Saved {
 }
 
 export function DiagnosticsPage() {
+  const { enabled: advanced, loaded: advancedLoaded, setEnabled: setAdvanced } = useAdvanced();
+  const [advancedErr, setAdvancedErr] = useState("");
   const [staticIp, setStaticIp] = useState(true);
   const [boundIp, setBoundIp] = useState("");
   const [dns, setDns] = useState("关闭 (P0)");
@@ -479,6 +482,41 @@ export function DiagnosticsPage() {
               className={[
                 "absolute top-1 h-5 w-5 rounded-full bg-primary-container transition-transform",
                 flushAfterReload ? "left-6" : "left-1",
+              ].join(" ")}
+            />
+          </button>
+        </label>
+      </section>
+
+      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
+        <label className="flex cursor-pointer items-center justify-between gap-4">
+          <div>
+            <p className="font-body-md text-body-md font-medium">高级功能</p>
+            <p className="font-body-sm text-body-sm text-on-surface-variant">
+              默认关闭。开启后显示住宅槽页面并允许住宅槽 API；关闭只隐藏入口，已保存的住宅槽配置保留。
+            </p>
+            {advancedErr && <p className="mt-1 font-body-sm text-body-sm text-danger">{advancedErr}</p>}
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={advanced}
+            disabled={!advancedLoaded}
+            className={[
+              "relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-40",
+              advanced ? "bg-secondary" : "bg-surface-container-highest",
+            ].join(" ")}
+            onClick={() => {
+              setAdvancedErr("");
+              void setAdvanced(!advanced).catch((e) =>
+                setAdvancedErr(e instanceof Error ? e.message : String(e)),
+              );
+            }}
+          >
+            <span
+              className={[
+                "absolute top-1 h-5 w-5 rounded-full bg-primary-container transition-transform",
+                advanced ? "left-6" : "left-1",
               ].join(" ")}
             />
           </button>

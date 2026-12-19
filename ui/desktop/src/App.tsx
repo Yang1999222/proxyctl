@@ -12,6 +12,7 @@ import { ResidentialSlotsPage } from "./pages/ResidentialSlotsPage";
 import { SpeedtestPage } from "./pages/SpeedtestPage";
 import { RulesDnsPage } from "./pages/RulesDnsPage";
 import { AboutPage } from "./pages/AboutPage";
+import { AdvancedOnly } from "./lib/advanced";
 
 export default function App() {
   return (
@@ -19,7 +20,14 @@ export default function App() {
       <Route element={<AppShell />}>
         <Route path="/" element={<Navigate to="/overview" replace />} />
         <Route path="/overview" element={<HomePage />} />
-        <Route path="/residential" element={<ResidentialSlotsPage />} />
+        <Route
+          path="/residential"
+          element={
+            <AdvancedOnly title="住宅槽">
+              <ResidentialSlotsPage />
+            </AdvancedOnly>
+          }
+        />
         <Route path="/sources" element={<SourcesPage />} />
         <Route path="/nodes" element={<NodesWorkspace />} />
         <Route path="/speedtest" element={<SpeedtestPage />} />
