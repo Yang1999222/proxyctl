@@ -72,3 +72,27 @@ func TestWindowsSetup(t *testing.T) {
 	}
 	check("invalid", false)
 }
+
+func TestEnsureStoreOnDesktopLaunch(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PROXYCTL_HOME", dir)
+	t.Setenv("PROXYCTL_STATE", t.TempDir())
+	t.Setenv("PROXYCTL_DATA", t.TempDir())
+	if err := EnsureStoreOnDesktopLaunch(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(paths.StorePath(dir)); err != nil {
+		t.Fatalf("missing store: %v", err)
+	}
+	before, err := os.ReadFile(paths.StorePath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureStoreOnDesktopLaunch(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(paths.StorePath(dir))
+	if err != nil || string(after) != string(before) {
+		t.Fatal("second run overwrote store")
+	}
+}

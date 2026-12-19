@@ -233,24 +233,13 @@ func (s *Server) handleInit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if err := paths.EnsureDirs(e.configRoot, e.stateRoot); err != nil {
+	st, created, err := initStoreIfMissing(e, body.AutoPort)
+	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if _, err := os.Stat(e.storePath); err == nil {
+	if !created {
 		writeErr(w, http.StatusConflict, fmt.Errorf("store 已存在"))
-		return
-	}
-	st := store.NewEmpty()
-	if body.AutoPort {
-		st.AutoPort = true
-	}
-	if err := st.AssignPortIfNeeded(); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	if err := st.Save(e.storePath, e.lockPath, 0); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

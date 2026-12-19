@@ -8,6 +8,12 @@ import (
 	"github.com/Yang1999222/proxyctl/internal/paths"
 )
 
+// DesktopLaunchHooks runs first-start provisioning and optional core restore on Wails startup.
+func DesktopLaunchHooks() {
+	bootstrapStoreOnWindowsDesktop()
+	RestoreCoreOnDesktopLaunch()
+}
+
 // RestoreCoreOnDesktopLaunch restarts Mihomo only when the user opted in and last session was running.
 // Refuses to start core if startup ACL/reparse verification fails; other errors are best effort.
 func RestoreCoreOnDesktopLaunch() {
