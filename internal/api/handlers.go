@@ -66,8 +66,8 @@ func (s *Server) EnableServeAuth(token string) {
 	s.serveAuth = NewServeAuth(token, s.addr)
 }
 
-// Shutdown stops all managed isolated browser profiles and their local auth bridges.
-// Safe to call on a nil receiver or multiple times.
+// Shutdown stops the exit Supervisor (bounded wait), then all managed isolated browser
+// profiles and their local auth bridges. Safe to call on a nil receiver or multiple times.
 func (s *Server) Shutdown() {
 	if s == nil {
 		return
@@ -76,6 +76,7 @@ func (s *Server) Shutdown() {
 	if s.profiles == nil {
 		return
 	}
+	s.profiles.stopSupervisor()
 	s.profiles.stopAll()
 }
 

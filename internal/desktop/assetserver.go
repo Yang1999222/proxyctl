@@ -12,6 +12,7 @@ import (
 func NewAPIServer(ctx context.Context) *api.Server {
 	srv := api.NewInProcessServer()
 	srv.StartSubscriptionRefresh(ctx)
+	srv.StartExitSupervisor(ctx)
 	return srv
 }
 

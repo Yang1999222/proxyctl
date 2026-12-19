@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"testing/fstest"
 
@@ -54,6 +55,24 @@ func TestAssetServerOptionsRoutesAPIViaHandler(t *testing.T) {
 	opts.Handler.ServeHTTP(uiRec, uiReq)
 	if uiRec.Code != http.StatusOK {
 		t.Fatalf("spa fallback: status=%d", uiRec.Code)
+	}
+}
+
+func TestNewAPIServerStartsExitSupervisor(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PROXYCTL_HOME", filepath.Join(dir, "config"))
+	t.Setenv("PROXYCTL_STATE", filepath.Join(dir, "state"))
+	t.Setenv("PROXYCTL_DATA", filepath.Join(dir, "data"))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv := NewAPIServer(ctx)
+	if !srv.ExitSupervisorRunning() {
+		t.Fatal("desktop API server must start the P8 exit Supervisor")
+	}
+	srv.Shutdown()
+	if srv.ExitSupervisorRunning() {
+		t.Fatal("Shutdown must stop the exit Supervisor")
 	}
 }
 
