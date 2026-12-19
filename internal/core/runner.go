@@ -114,6 +114,7 @@ func installDirCore() string {
 // TestConfig runs mihomo -t.
 func TestConfig(bin, home, config string) error {
 	cmd := exec.Command(bin, "-t", "-d", home, "-f", config)
+	cmd.SysProcAttr = probeProcessAttributes()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("mihomo 配置预检失败：%w\n%s", err, strings.TrimSpace(string(out)))

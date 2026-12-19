@@ -100,7 +100,9 @@ func VerifyBinary(bin string, lock Lock) error {
 	if err := VerifyDigest(bin, lock); err != nil {
 		return err
 	}
-	out, err := exec.Command(bin, "-v").CombinedOutput()
+	probe := exec.Command(bin, "-v")
+	probe.SysProcAttr = probeProcessAttributes()
+	out, err := probe.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("无法执行 mihomo -v：%w (%s)", err, strings.TrimSpace(string(out)))
 	}

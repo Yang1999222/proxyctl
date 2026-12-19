@@ -34,6 +34,10 @@ const (
 	AnchorModeCity    = "city"
 	AnchorModeStatic  = "static"
 
+	// ProfilePresetAI marks profiles created from the AI preset; it defaults
+	// RequireSupportedArea to true at creation (docs/P8-DESIGN.md §2.2).
+	ProfilePresetAI = "ai"
+
 	// MonitorIntervalSec: -1 disables Supervisor polling; 0 means use DefaultMonitorIntervalSec.
 	DefaultMonitorIntervalSec = 60
 	MinMonitorIntervalSec     = 30
@@ -60,12 +64,12 @@ type ExitPolicy struct {
 	TimeoutSec       int      `json:"timeout_sec,omitempty"` // default 10, clamped 3..30
 
 	// P8.1b fields — omitted in older sources.json; NormalizeExitPolicy fills defaults.
-	AnchorMode             string      `json:"anchor_mode,omitempty"`              // any|country|region|city|static; default any
-	RequireSupportedArea   *bool       `json:"require_supported_area,omitempty"`   // nil = false until AI preset / explicit
-	MonitorIntervalSec     int         `json:"monitor_interval_sec,omitempty"`     // -1 off; 0 default 60; else 30..600
-	CloseBrowserOnBreak    bool        `json:"close_browser_on_break,omitempty"`   // default false
-	StrictIPCollision      bool        `json:"strict_ip_collision,omitempty"`      // default warn; true = block (P8.1d)
-	Anchor                 *ExitAnchor `json:"anchor,omitempty"`
+	AnchorMode           string      `json:"anchor_mode,omitempty"`            // any|country|region|city|static; default any
+	RequireSupportedArea *bool       `json:"require_supported_area,omitempty"` // nil = false; AI preset creation defaults to true
+	MonitorIntervalSec   int         `json:"monitor_interval_sec,omitempty"`   // -1 off; 0 default 60; else 30..600
+	CloseBrowserOnBreak  bool        `json:"close_browser_on_break,omitempty"` // default false
+	StrictIPCollision    bool        `json:"strict_ip_collision,omitempty"`    // default warn; true = block (P8.1d)
+	Anchor               *ExitAnchor `json:"anchor,omitempty"`
 }
 
 // FingerprintSpec holds basic browser isolation & display settings.
@@ -82,6 +86,7 @@ type BrowserProfile struct {
 	ID          string          `json:"id"`
 	Name        string          `json:"name"`
 	Notes       string          `json:"notes,omitempty"`
+	Preset      string          `json:"preset,omitempty"` // "" or ProfilePresetAI; fixed at creation
 	ChainID     string          `json:"chain_id"`
 	Browser     string          `json:"browser,omitempty"`
 	Port        int             `json:"port"`
@@ -101,6 +106,7 @@ type BrowserProfilePublic struct {
 	ID           string             `json:"id"`
 	Name         string             `json:"name"`
 	Notes        string             `json:"notes,omitempty"`
+	Preset       string             `json:"preset,omitempty"`
 	ChainID      string             `json:"chain_id"`
 	ChainName    string             `json:"chain_name,omitempty"`
 	ChainValid   bool               `json:"chain_valid"`
@@ -309,6 +315,35 @@ func RequireSupportedAreaEnabled(p ExitPolicy) bool {
 	return p.RequireSupportedArea != nil && *p.RequireSupportedArea
 }
 
+// NormalizeProfilePreset accepts "" (no preset) or ProfilePresetAI.
+func NormalizeProfilePreset(raw string) (string, error) {
+	preset := strings.ToLower(strings.TrimSpace(raw))
+	switch preset {
+	case "", ProfilePresetAI:
+		return preset, nil
+	default:
+		return "", fmt.Errorf("无效 preset：%q（须为空或 %s）", raw, ProfilePresetAI)
+	}
+}
+
+// applyPresetExitDefaults fills preset defaults that the caller left unset.
+// An explicit require_supported_area=false is kept as the user's opt-out.
+func applyPresetExitDefaults(preset string, ep *ExitPolicy) {
+	if preset == ProfilePresetAI && ep.RequireSupportedArea == nil {
+		on := true
+		ep.RequireSupportedArea = &on
+	}
+}
+
+// validatePresetExitPolicy rejects an AI-preset profile whose supported-area
+// check would be silently bypassed by a disabled exit policy.
+func validatePresetExitPolicy(preset string, ep ExitPolicy) error {
+	if preset == ProfilePresetAI && RequireSupportedAreaEnabled(ep) && !ep.Enabled {
+		return errors.New("AI 预设环境开启了支持地区校验，必须启用出口策略（如需关闭请显式关闭 require_supported_area）")
+	}
+	return nil
+}
+
 // NormalizeFingerprint fills defaults and validates bounds & control characters.
 func NormalizeFingerprint(f *FingerprintSpec) error {
 	if f == nil {
@@ -431,6 +466,7 @@ func RedactProfile(p BrowserProfile, s Store) BrowserProfilePublic {
 		ID:           p.ID,
 		Name:         p.Name,
 		Notes:        p.Notes,
+		Preset:       p.Preset,
 		ChainID:      p.ChainID,
 		ChainName:    chainName,
 		ChainValid:   chainValid,
@@ -577,8 +613,17 @@ func (s *Store) CreateProfile(in BrowserProfile) (BrowserProfile, error) {
 		chainID = ch.ID
 	}
 
+	preset, err := NormalizeProfilePreset(in.Preset)
+	if err != nil {
+		return BrowserProfile{}, err
+	}
+
 	ep := in.ExitPolicy
 	if err := NormalizeExitPolicy(&ep); err != nil {
+		return BrowserProfile{}, err
+	}
+	applyPresetExitDefaults(preset, &ep)
+	if err := validatePresetExitPolicy(preset, ep); err != nil {
 		return BrowserProfile{}, err
 	}
 
@@ -605,6 +650,7 @@ func (s *Store) CreateProfile(in BrowserProfile) (BrowserProfile, error) {
 		ID:          id,
 		Name:        name,
 		Notes:       notes,
+		Preset:      preset,
 		ChainID:     chainID,
 		Browser:     browser,
 		Port:        port,
@@ -679,6 +725,13 @@ func (s *Store) UpdateProfile(id string, patch BrowserProfile) (BrowserProfile, 
 
 	ep := patch.ExitPolicy
 	if err := NormalizeExitPolicy(&ep); err != nil {
+		return BrowserProfile{}, err
+	}
+	if ep.RequireSupportedArea == nil {
+		// Turning the check off must be explicit (false), never a side effect of an omitted field.
+		ep.RequireSupportedArea = cur.ExitPolicy.RequireSupportedArea
+	}
+	if err := validatePresetExitPolicy(cur.Preset, ep); err != nil {
 		return BrowserProfile{}, err
 	}
 	cur.ExitPolicy = ep

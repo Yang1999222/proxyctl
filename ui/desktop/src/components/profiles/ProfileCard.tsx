@@ -54,6 +54,24 @@ export function ProfileCard({
           <h2 className="truncate font-title-lg text-title-lg text-on-surface" title={profile.name}>
             {profile.name}
           </h2>
+          {(profile.preset === "ai" || profile.exit_policy?.require_supported_area) && (
+            <div className="mt-1 flex flex-wrap gap-1.5 font-label-sm text-label-sm">
+              {profile.preset === "ai" && (
+                <span className="rounded-full border border-outline-variant bg-surface-container px-2 py-0.5 text-on-surface-variant">
+                  AI 预设
+                </span>
+              )}
+              {profile.exit_policy?.require_supported_area ? (
+                <span className="rounded-full border border-secondary/30 bg-secondary-container/40 px-2 py-0.5 text-secondary">
+                  支持地区校验
+                </span>
+              ) : (
+                <span className="rounded-full border border-amber-400/40 bg-amber-500/10 px-2 py-0.5 text-amber-700 dark:text-amber-300">
+                  支持地区校验已关闭
+                </span>
+              )}
+            </div>
+          )}
           {profile.notes && (
             <p
               className="mt-0.5 line-clamp-2 font-body-sm text-body-sm text-on-surface-variant"
