@@ -233,6 +233,13 @@ func TestDesktopUIDoesNotRenderProxyCredentialsWithoutCopy(t *testing.T) {
 		if strings.Contains(text, "username: string") && strings.Contains(path, "api.ts") {
 			t.Errorf("security violation: %s still types a proxy username field", rel)
 		}
+		if strings.HasSuffix(path, string(filepath.Separator)+"ConnectionsPage.tsx") || strings.HasSuffix(path, "/ConnectionsPage.tsx") {
+			for _, leak := range []string{"destinationIP", "sourceIP", "processPath"} {
+				if strings.Contains(text, leak) {
+					t.Errorf("security violation: %s renders %s", rel, leak)
+				}
+			}
+		}
 		if strings.HasSuffix(path, string(filepath.Separator)+"api.ts") || strings.HasSuffix(path, "/api.ts") {
 			if strings.Contains(text, "user: string") {
 				t.Errorf("security violation: %s still types status.user", rel)

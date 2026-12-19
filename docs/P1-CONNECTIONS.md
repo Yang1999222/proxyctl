@@ -16,7 +16,7 @@
 
 ## UI
 
-`ConnectionsPage` 每 3 秒轮询列表，展示目标 host、proxy 链、上下行字节，可点「关闭」。
+`ConnectionsPage` 每 3 秒轮询列表，可搜索目标 / 规则 / 链路，展示传输、时长、上下行，点选后显示会话详情，可断开单条或全部。`GET /api/connections` 去掉完整 IP 与进程路径；主机若是 IP 则只返回脱敏前缀。加载失败可前往诊断。
 
 ## 验收
 

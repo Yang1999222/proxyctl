@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -61,6 +62,7 @@ func FetchConnections(ctx context.Context, c Controller) (*ConnectionsSnapshot, 
 	if err := json.Unmarshal(redacted, &snap); err != nil {
 		return nil, err
 	}
+	sanitizeConnectionsSnapshot(&snap)
 	if snap.Connections == nil {
 		snap.Connections = []Connection{}
 	}
@@ -68,13 +70,15 @@ func FetchConnections(ctx context.Context, c Controller) (*ConnectionsSnapshot, 
 }
 
 // redactConnectionsJSON strips proxy authentication fields that mihomo may include
-// on /connections (inboundUser, username, password, user).
+// on /connections (inboundUser, username, password, user) and removes full
+// addresses and process paths before the snapshot is returned to API clients.
 func redactConnectionsJSON(body []byte) ([]byte, error) {
 	var raw any
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, err
 	}
 	stripConnectionSecrets(raw)
+	sanitizeConnectionsJSON(raw)
 	return json.Marshal(raw)
 }
 
@@ -93,6 +97,115 @@ func stripConnectionSecrets(v any) {
 			stripConnectionSecrets(child)
 		}
 	}
+}
+
+func sanitizeConnectionsJSON(v any) {
+	root, ok := v.(map[string]any)
+	if !ok {
+		return
+	}
+	conns, ok := root["connections"].([]any)
+	if !ok {
+		return
+	}
+	for _, item := range conns {
+		conn, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		meta, _ := conn["metadata"].(map[string]any)
+		if meta == nil {
+			continue
+		}
+		sanitizeConnectionMetadataMap(meta)
+	}
+}
+
+func sanitizeConnectionMetadataMap(meta map[string]any) {
+	host, _ := meta["host"].(string)
+	dest, _ := stringField(meta, "destinationIP", "destinationIp", "destination_ip")
+	if strings.TrimSpace(host) == "" {
+		host = dest
+	}
+	if masked, ok := maskConnectionHost(host); ok {
+		meta["host"] = masked
+	} else if strings.TrimSpace(host) != "" {
+		meta["host"] = host
+	}
+	for _, k := range []string{
+		"sourceIP", "sourceIp", "source_ip",
+		"destinationIP", "destinationIp", "destination_ip",
+		"processPath", "process_path", "process",
+	} {
+		delete(meta, k)
+	}
+}
+
+func stringField(m map[string]any, keys ...string) (string, bool) {
+	for _, k := range keys {
+		if v, ok := m[k].(string); ok {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+func sanitizeConnectionsSnapshot(snap *ConnectionsSnapshot) {
+	if snap == nil {
+		return
+	}
+	for i := range snap.Connections {
+		sanitizeConnection(&snap.Connections[i])
+	}
+}
+
+func sanitizeConnection(conn *Connection) {
+	if conn == nil {
+		return
+	}
+	meta := &conn.Metadata
+	host := strings.TrimSpace(meta.Host)
+	if host == "" {
+		host = strings.TrimSpace(meta.DestinationIP)
+	}
+	if masked, ok := maskConnectionHost(host); ok {
+		meta.Host = masked
+	} else {
+		meta.Host = host
+	}
+	meta.SourceIP = ""
+	meta.DestinationIP = ""
+	meta.ProcessPath = ""
+}
+
+// maskConnectionHost redacts a host value when it is a full IP. Hostnames stay unchanged.
+func maskConnectionHost(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", false
+	}
+	trimmed := strings.Trim(raw, "[]")
+	addr, err := netip.ParseAddr(trimmed)
+	if err != nil {
+		return raw, false
+	}
+	return maskConnAddr(addr), true
+}
+
+func maskConnAddr(addr netip.Addr) string {
+	if addr.Is4In6() {
+		addr = addr.Unmap()
+	}
+	addr = addr.WithZone("")
+	bits := 48
+	if addr.Is4() {
+		bits = 24
+	}
+	p, err := addr.Prefix(bits)
+	if err != nil {
+		return "[redacted-ip]"
+	}
+	return p.String()
 }
 
 func connectionSecretKey(k string) bool {

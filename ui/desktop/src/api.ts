@@ -861,10 +861,7 @@ export type ConnectionRow = {
     network?: string;
     type?: string;
     host?: string;
-    destinationIP?: string;
     destinationPort?: string;
-    sourceIP?: string;
-    processPath?: string;
   };
 };
 
