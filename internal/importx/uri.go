@@ -65,8 +65,7 @@ func ParseProxyURI(sourceName, rawURI string) (Result, error) {
 		if password == "" {
 			return Result{}, errors.New("trojan 链接缺少密码")
 		}
-		sni := trojanSNIFromURI(rawURI)
-		return buildTrojanURIResult(sourceName, nodeName, host, port, password, sni)
+		return buildTrojanURIResult(sourceName, nodeName, host, port, password, parseURIQuery(queryStringFromRawURI(rawURI)))
 	case "vless":
 		return buildVlessURIResult(sourceName, nodeName, host, port, userinfo, queryStringFromRawURI(rawURI))
 	case "hysteria2", "hy2":
@@ -137,26 +136,25 @@ func buildSSURIResult(sourceName, nodeName, host string, port int, method, passw
 	return finishURIResult(sourceName, nodeName, "ss", host, port, cfg)
 }
 
-func buildTrojanURIResult(sourceName, nodeName, host string, port int, password, sni string) (Result, error) {
+func buildTrojanURIResult(sourceName, nodeName, host string, port int, password string, params uriQuery) (Result, error) {
 	cfg := map[string]any{
 		"name":     nodeName,
 		"type":     "trojan",
 		"server":   host,
 		"port":     port,
 		"password": password,
+		"udp":      true,
+	}
+	sni := params.Get("sni")
+	if sni == "" {
+		sni = params.Get("peer")
 	}
 	if sni != "" {
 		cfg["sni"] = sni
 	}
+	applyURITLS(cfg, params)
+	applyURITransport(cfg, params)
 	return finishURIResult(sourceName, nodeName, "trojan", host, port, cfg)
-}
-
-func trojanSNIFromURI(raw string) string {
-	q := parseURIQuery(queryStringFromRawURI(raw))
-	if sni := q.Get("sni"); sni != "" {
-		return sni
-	}
-	return q.Get("peer")
 }
 
 func finishURIResult(sourceName, nodeName, typ, host string, port int, cfg map[string]any) (Result, error) {

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"encoding/base64"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -20,7 +21,7 @@ func TestCompileFromImportURI(t *testing.T) {
 		uri  string
 		typ  string
 		key  string
-		want string
+		want any
 	}{
 		{
 			name: "vmess",
@@ -35,6 +36,20 @@ func TestCompileFromImportURI(t *testing.T) {
 			typ:  "vless",
 			key:  "uuid",
 			want: "22222222-2222-2222-2222-222222222222",
+		},
+		{
+			name: "vless-reality",
+			uri:  "vless://33333333-3333-3333-3333-333333333333@203.0.113.34:443?security=reality&sni=www.example.com&fp=chrome&pbk=FakePubKey&sid=0a1b&flow=xtls-rprx-vision#uri-vr",
+			typ:  "vless",
+			key:  "reality-opts",
+			want: map[string]any{"public-key": "FakePubKey", "short-id": "0a1b"},
+		},
+		{
+			name: "trojan-ws",
+			uri:  "trojan://tpw@203.0.113.35:443?sni=t.example&type=ws&path=%2Ftr#uri-tw",
+			typ:  "trojan",
+			key:  "ws-opts",
+			want: map[string]any{"path": "/tr"},
 		},
 		{
 			name: "hysteria2",
@@ -89,8 +104,8 @@ func TestCompileFromImportURI(t *testing.T) {
 			if hop["type"] != tc.typ {
 				t.Fatalf("type=%v", hop["type"])
 			}
-			if hop[tc.key] != tc.want {
-				t.Fatalf("%s=%v want %q", tc.key, hop[tc.key], tc.want)
+			if !reflect.DeepEqual(hop[tc.key], tc.want) {
+				t.Fatalf("%s=%v want %v", tc.key, hop[tc.key], tc.want)
 			}
 			wantName := "paste:" + node.Name
 			if hop["name"] != wantName {
