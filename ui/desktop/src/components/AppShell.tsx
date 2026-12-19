@@ -32,7 +32,7 @@ export function AppShell() {
               <Outlet />
             </div>
           ) : (
-            <div className="mx-auto max-w-3xl px-8 py-10 lg:px-12 lg:py-14">
+            <div className="mx-auto max-w-5xl px-8 py-10 lg:px-12 lg:py-14">
               <Outlet />
             </div>
           )}

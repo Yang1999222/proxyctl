@@ -18,6 +18,14 @@ const DNS_CARDS = [
   { key: "off", label: "关闭", desc: "P0 dns.enable=false" },
 ] as const;
 
+function catchAllDomainIssue(text: string): string {
+  const bad = directDomainsFromText(text).find((d) => {
+    const t = d.trim().toLowerCase();
+    return t === "*" || t === "*.*" || t === "*." || t === "?*" || t === "." || t === "match" || t === "match,*";
+  });
+  return bad ? `禁止写 ${bad} 这类全网放行规则` : "";
+}
+
 export function RulesDnsPage() {
   const { enabled: advanced } = useAdvanced();
   const [presets, setPresets] = useState<RulePresetsPrefs>({});
@@ -44,6 +52,12 @@ export function RulesDnsPage() {
   }
 
   async function applyRulesDns() {
+    const routeIssue = catchAllDomainIssue(routeDomains);
+    const directIssue = advanced ? catchAllDomainIssue(directDomains) : "";
+    if (routeIssue || directIssue) {
+      setHint(routeIssue || directIssue);
+      return;
+    }
     setBusy(true);
     setHint("");
     try {
@@ -75,14 +89,14 @@ export function RulesDnsPage() {
     <div>
       <StitchLayout
         icon="tune"
-        title="规则与 DNS（极速）"
-        subtitle="预设 + route_domains 编译进 RESIDENTIAL 规则片；POST /api/diagnostics/rules/apply 返回 reload_ms。"
+        title="规则与 DNS"
+        subtitle="住宅预设、走住宅域名与 DNS 档位；应用后写入配置。无链路时未匹配流量保持 REJECT。"
         actions={
           <Link
-            to="/diagnostics"
+            to="/routes"
             className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
           >
-            返回诊断
+            ← 返回链路
           </Link>
         }
       />
@@ -119,12 +133,17 @@ export function RulesDnsPage() {
       <div className={["mb-6 grid gap-4", advanced ? "md:grid-cols-2" : ""].join(" ")}>
         <section className="rounded-xl border border-outline-variant bg-surface-container-low p-4">
           <h2 className="mb-2 font-headline-sm text-headline-sm">route_domains</h2>
-          <p className="mb-2 font-body-sm text-body-sm text-on-surface-variant">→ RESIDENTIAL 组</p>
+          <p className="mb-2 font-body-sm text-body-sm text-on-surface-variant">
+            每行一个域名，编译进住宅出口。禁止写 * 全网匹配。
+          </p>
           <textarea
             className="min-h-[120px] w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 font-mono-sm text-mono-sm"
             value={routeDomains}
             onChange={(e) => setRouteDomains(e.target.value)}
           />
+          {catchAllDomainIssue(routeDomains) && (
+            <p className="mt-2 font-body-sm text-body-sm text-danger">{catchAllDomainIssue(routeDomains)}</p>
+          )}
         </section>
         {advanced && (
           <section className="rounded-xl border border-outline-variant bg-surface-container-low p-4">
@@ -135,6 +154,9 @@ export function RulesDnsPage() {
               value={directDomains}
               onChange={(e) => setDirectDomains(e.target.value)}
             />
+            {catchAllDomainIssue(directDomains) && (
+              <p className="mt-2 font-body-sm text-body-sm text-danger">{catchAllDomainIssue(directDomains)}</p>
+            )}
           </section>
         )}
       </div>

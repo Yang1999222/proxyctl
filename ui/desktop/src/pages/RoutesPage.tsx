@@ -34,6 +34,8 @@ import {
 } from "../components/chain-builder/NodePickerModal";
 import { YamlPreviewModal } from "../components/chain-builder/YamlPreviewModal";
 import { useAdvanced } from "../lib/advanced";
+import { Link } from "react-router-dom";
+import { StatusBadge } from "../components/StatusBadge";
 
 const DEFAULT_FILTER: EntryFilterState = {
   maxDelayMs: 200,
@@ -535,18 +537,38 @@ export function RoutesPage() {
             {applyBusy ? "应用中…" : "应用配置"}
           </button>
           {isApplied ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-secondary/25 bg-secondary-container/30 px-2.5 py-1 font-label-sm text-label-sm text-secondary">
-              <span className="h-1.5 w-1.5 rounded-full bg-secondary" />
-              已应用
-            </span>
+            <StatusBadge tone="ok" label="已应用" />
           ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-500/10 px-2.5 py-1 font-label-sm text-label-sm text-amber-700 dark:text-amber-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-              待应用
-            </span>
+            <StatusBadge tone="warn" label="待应用" />
           )}
+          <Link
+            to="/rules-dns"
+            className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+          >
+            规则与 DNS
+          </Link>
         </div>
       </header>
+
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-outline-variant bg-surface-container-lowest px-8 py-2">
+        <span className="font-label-md text-label-md text-on-surface-variant">状态</span>
+        <StatusBadge tone="ok" label="已应用" />
+        <StatusBadge tone="warn" label="待应用" />
+        <StatusBadge tone="fail" label="失败" />
+        <StatusBadge tone="idle" label="未测" />
+        {err ? (
+          <span className="ml-auto flex flex-wrap gap-2 font-body-sm text-body-sm">
+            <Link className="text-secondary underline" to="/nodes">
+              前往节点
+            </Link>
+            {advanced ? (
+              <Link className="text-secondary underline" to="/residential">
+                前往住宅槽
+              </Link>
+            ) : null}
+          </span>
+        ) : null}
+      </div>
 
       {(err || notice) && (
         <div

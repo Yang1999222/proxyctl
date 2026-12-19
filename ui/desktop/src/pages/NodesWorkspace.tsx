@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { StitchLayout } from "../components/StitchLayout";
+import { ProgressBar, StatusBadge } from "../components/StatusBadge";
 import { api, type ImportCandidate, type NodeRow, type Status } from "../api";
 import { fetchLatencyLabelsForNodeIds } from "../lib/delayBatch";
 import { formatCoreVersion, formatDelayLabel } from "../lib/format";
+import { nodeRowStatus } from "../lib/nodeStatus";
 import {
   nodeHasUnlockMeta,
   nodeHasUnlockedService,
@@ -30,6 +32,8 @@ export function NodesWorkspace() {
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const [latencies, setLatencies] = useState<Record<string, string>>({});
+  const [testingIds, setTestingIds] = useState<Record<string, boolean>>({});
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
   const [rankRows, setRankRows] = useState<Awaited<ReturnType<typeof api.nodesRank>>["results"] | null>(
     null,
   );
@@ -119,6 +123,23 @@ export function NodesWorkspace() {
     if (alive) await api.apply();
   }
 
+  async function batchDelay(ids: string[]) {
+    setTestingIds(Object.fromEntries(ids.map((id) => [id, true])));
+    setBatchProgress({ done: 0, total: ids.length });
+    try {
+      const next = await fetchLatencyLabelsForNodeIds(
+        ids,
+        api.nodesDelayBatch,
+        undefined,
+        (done, total) => setBatchProgress({ done, total }),
+      );
+      setLatencies((p) => ({ ...p, ...next }));
+    } finally {
+      setTestingIds({});
+      setBatchProgress(null);
+    }
+  }
+
   const sources = useMemo(() => {
     const m = new Map<string, string>();
     nodes.forEach((n) => m.set(n.source_id, n.source_name));
@@ -196,10 +217,10 @@ export function NodesWorkspace() {
     <div>
       <StitchLayout
         icon="hub"
-        title="内置代理"
+        title="节点"
         subtitle={
           <>
-            管理本地 Clash 配置、连接模式与出口节点。两跳固定链式在此配置；多跳 / relay 见{" "}
+            选择出口、测速与人工地区标记。两跳链式在此配置；多跳见{" "}
             <Link className="text-secondary underline" to="/routes">
               链路
             </Link>
@@ -211,9 +232,7 @@ export function NodesWorkspace() {
             disabled={!!busy || filtered.length === 0}
             onClick={() =>
               void run("批量测速", async () => {
-                const ids = filtered.map((r) => r.node.id);
-                const next = await fetchLatencyLabelsForNodeIds(ids, api.nodesDelayBatch);
-                setLatencies((p) => ({ ...p, ...next }));
+                await batchDelay(filtered.map((r) => r.node.id));
               })
             }
             icon="speed"
@@ -231,6 +250,10 @@ export function NodesWorkspace() {
           onInit={() => void run("初始化", api.init)}
         />
       )}
+
+      {batchProgress ? (
+        <ProgressBar value={batchProgress.done} max={batchProgress.total} label="批量测速" />
+      ) : null}
 
       <Card className="mb-6">
         <CardHeader
@@ -481,9 +504,7 @@ export function NodesWorkspace() {
             disabled={!!busy || filtered.length === 0}
             onClick={() =>
               void run("批量测速", async () => {
-                const ids = filtered.map((r) => r.node.id);
-                const next = await fetchLatencyLabelsForNodeIds(ids, api.nodesDelayBatch);
-                setLatencies((p) => ({ ...p, ...next }));
+                await batchDelay(filtered.map((r) => r.node.id));
               })
             }
             icon="speed"
@@ -577,6 +598,8 @@ export function NodesWorkspace() {
                   row={row}
                   chainMode={chainMode}
                   busy={!!busy}
+                  alive={!!alive}
+                  testing={!!testingIds[row.node.id]}
                   latency={latencies[row.node.id]}
                   onSelect={() =>
                     void run("选择", () => applyRoute(row.node.id))
@@ -595,11 +618,20 @@ export function NodesWorkspace() {
                   }
                   onTest={() =>
                     void run("测速", async () => {
-                      const r = await api.nodeDelay(row.node.id);
-                      setLatencies((p) => ({
-                        ...p,
-                        [row.node.id]: formatDelayLabel(r),
-                      }));
+                      setTestingIds((p) => ({ ...p, [row.node.id]: true }));
+                      try {
+                        const r = await api.nodeDelay(row.node.id);
+                        setLatencies((p) => ({
+                          ...p,
+                          [row.node.id]: formatDelayLabel(r),
+                        }));
+                      } finally {
+                        setTestingIds((p) => {
+                          const next = { ...p };
+                          delete next[row.node.id];
+                          return next;
+                        });
+                      }
                     })
                   }
                   onToggleUnlock={(service) =>
@@ -746,7 +778,9 @@ function MotionChips({
 }) {
   const chips = [{ key: "ALL", label: "全部" }, ...REGION_RULES.map((r) => ({ key: r.key, label: r.label }))];
   return (
-    <div className="mb-6 flex flex-wrap gap-2">
+    <div className="mb-6">
+      <p className="mb-2 font-label-md text-label-md text-on-surface-variant">人工地区标记（按节点名称）</p>
+      <div className="flex flex-wrap gap-2">
       {chips.map((c) => {
         const n = counts.get(c.key) ?? 0;
         if (c.key !== "ALL" && n === 0) return null;
@@ -766,6 +800,7 @@ function MotionChips({
           </button>
         );
       })}
+      </div>
     </div>
   );
 }
@@ -799,6 +834,8 @@ function NodeRowItem({
   row,
   chainMode,
   busy,
+  alive,
+  testing,
   latency,
   onSelect,
   onTransit,
@@ -808,6 +845,8 @@ function NodeRowItem({
   row: NodeRow;
   chainMode: boolean;
   busy: boolean;
+  alive: boolean;
+  testing: boolean;
   latency?: string;
   onSelect: () => void;
   onTransit: () => void;
@@ -817,25 +856,22 @@ function NodeRowItem({
   const unlockChips = unlockSummaryChips(row.node.meta);
   const selected = row.selected;
   const transit = !!row.transit;
+  const st = nodeRowStatus(row, { alive, latency, testing });
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-surface-container-low">
       <div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-body-md text-body-md font-medium">{row.node.name}</span>
+          <StatusBadge tone={st.tone} label={st.label} />
           {transit && (
             <span className="inline-flex items-center gap-1 rounded-full bg-secondary/15 px-2 py-0.5 font-label-sm text-label-sm text-secondary">
               中转
             </span>
           )}
-          {selected && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 font-label-sm text-label-sm text-accent">
-              <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-              当前出口
-            </span>
-          )}
         </div>
         <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
           {row.source_name} · {row.node.type}
+          {latency && !testing ? ` · 实测 ${latency}` : ""}
         </p>
         {(unlockChips.length > 0 || !busy) && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { api, type Status } from "../api";
 import { ThemeMenu } from "../theme/ThemeMenu";
@@ -40,6 +40,7 @@ const items: { to: string; label: string; icon: string; end?: boolean; advanced?
 export function Sidebar() {
   const [status, setStatus] = useState<Status | null>(null);
   const { enabled: advanced } = useAdvanced();
+  const { pathname } = useLocation();
 
   useEffect(() => {
     const tick = () => void api.status().then(setStatus).catch(() => setStatus(null));
@@ -70,17 +71,24 @@ export function Sidebar() {
                 key={item.to}
                 to={item.to}
                 end={item.end}
-                className={({ isActive }) =>
-                  [
+                className={({ isActive }) => {
+                  const active =
+                    isActive || (item.to === "/routes" && pathname.startsWith("/rules-dns"));
+                  return [
                     "flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 transition-colors duration-150",
-                    isActive
+                    active
                       ? "bg-surface-container font-semibold text-primary"
                       : "text-on-surface-variant hover:bg-surface-container hover:text-on-surface",
-                  ].join(" ")
-                }
+                  ].join(" ");
+                }}
               >
                 <span className="material-symbols-outlined text-[18px]">{item.icon}</span>
                 <span className="font-body-md text-body-md">{item.label}</span>
+                {item.advanced ? (
+                  <span className="ml-auto rounded-full border border-outline-variant px-1.5 py-0.5 font-label-sm text-label-sm text-outline">
+                    高级
+                  </span>
+                ) : null}
               </NavLink>
             ))}
           </nav>

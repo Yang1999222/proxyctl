@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { StitchLayout } from "../components/StitchLayout";
 import { ChainMapPanel } from "../components/ChainMapPanel";
+import { StatusBadge } from "../components/StatusBadge";
 import {
   api,
   type ChainMapResponse,
@@ -17,6 +19,8 @@ export function ConnectionsPage() {
   const [snap, setSnap] = useState<ConnectionsSnapshot | null>(null);
   const [chainMap, setChainMap] = useState<ChainMapResponse | null>(null);
   const [connErr, setConnErr] = useState("");
+  const [startErr, setStartErr] = useState("");
+  const [copied, setCopied] = useState(false);
 
   const refresh = useCallback(async () => {
     setStatus(await api.status());
@@ -51,7 +55,7 @@ export function ConnectionsPage() {
     return () => clearInterval(t);
   }, [status?.core.controller_alive, refreshConnections]);
 
-  const alive = status?.core.controller_alive;
+  const alive = !!status?.core.controller_alive;
   const delay = checkOut ? formatDelayLabel(checkOut) : null;
   const egressIp = checkOut?.egress_ip;
 
@@ -74,6 +78,27 @@ export function ConnectionsPage() {
     }
   }
 
+  async function startCore() {
+    setBusy(true);
+    setStartErr("");
+    try {
+      await api.start();
+      setConnErr("");
+      await refresh();
+    } catch (e) {
+      setStartErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyProxyURL() {
+    const url = await api.proxyURL();
+    await navigator.clipboard.writeText(url);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  }
+
   const rows = snap?.connections ?? [];
 
   return (
@@ -81,7 +106,7 @@ export function ConnectionsPage() {
       <StitchLayout
         icon="device_hub"
         title="连接"
-        subtitle="本机 mixed 端口、实时活动连接（mihomo）与出口检测。"
+        subtitle="本机 mixed 端口、实时活动连接与出口检测。"
       />
 
       <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
@@ -103,43 +128,24 @@ export function ConnectionsPage() {
               {formatCoreVersion(status?.core.version) || "—"} · 用户 {status?.user ?? "—"}
             </p>
           </div>
-          <span
-            className={[
-              "rounded-full px-3 py-1 font-label-md text-label-md",
-              alive ? "bg-accent/15 text-accent" : "bg-surface-container text-outline",
-            ].join(" ")}
-          >
-            {alive ? "核心运行中" : "已停止"}
-          </span>
+          <StatusBadge tone={alive ? "ok" : "idle"} label={alive ? "核心运行中" : "已停止"} />
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
           {alive && (
             <button
               type="button"
               className="rounded-lg bg-primary-container px-4 py-2 font-label-md text-label-md text-on-primary"
-              onClick={() =>
-                void (async () => {
-                  const url = await api.proxyURL();
-                  await navigator.clipboard.writeText(url);
-                })()
-              }
+              onClick={() => void copyProxyURL()}
             >
-              复制 socks5h URL
+              {copied ? "已复制" : "复制 socks5h URL"}
             </button>
           )}
           {!alive ? (
             <button
               type="button"
-              className="rounded-lg border border-outline-variant px-4 py-2 font-label-md text-label-md hover:bg-surface-container-high"
-              onClick={() =>
-                void api
-                  .start()
-                  .then(() => {
-                    setConnErr("");
-                    return refresh();
-                  })
-                  .catch((e) => setConnErr(e instanceof Error ? e.message : String(e)))
-              }
+              disabled={busy}
+              className="rounded-lg border border-outline-variant px-4 py-2 font-label-md text-label-md hover:bg-surface-container-high disabled:opacity-40"
+              onClick={() => void startCore()}
             >
               启动核心
             </button>
@@ -153,6 +159,9 @@ export function ConnectionsPage() {
             </button>
           )}
         </div>
+        {startErr && (
+          <p className="mt-3 whitespace-pre-line break-words font-body-sm text-body-sm text-danger">{startErr}</p>
+        )}
       </section>
 
       <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
@@ -182,15 +191,64 @@ export function ConnectionsPage() {
             )}
           </div>
         </div>
+
         {!alive && (
-          <p className="font-body-sm text-body-sm text-on-surface-variant">核心未运行</p>
+          <div className="rounded-lg border border-outline-variant bg-surface p-4">
+            <p className="font-body-md text-body-md font-medium">核心未运行</p>
+            <p className="mt-2 font-body-sm text-body-sm text-on-surface-variant">
+              混合端口尚未监听，活动连接表为空。先启动核心，再把应用流量发到本机 mixed 端口。无链路时出站保持 REJECT，不会改走直连。
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                className="rounded-lg bg-secondary px-3 py-1.5 font-label-md text-label-md text-on-secondary disabled:opacity-40"
+                onClick={() => void startCore()}
+              >
+                启动核心
+              </button>
+              <Link
+                to="/overview"
+                className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+              >
+                前往概览
+              </Link>
+            </div>
+          </div>
         )}
-        {connErr && (
-          <p className="mb-3 whitespace-pre-line break-words font-body-sm text-body-sm text-danger">{connErr}</p>
+
+        {alive && connErr && (
+          <div className="mb-3 rounded-lg border border-danger/30 bg-danger/5 p-4">
+            <p className="font-body-md text-body-md font-medium text-danger">加载失败</p>
+            <p className="mt-2 whitespace-pre-line break-words font-body-sm text-body-sm text-danger">{connErr}</p>
+            <button
+              type="button"
+              className="mt-3 rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+              onClick={() => void refreshConnections()}
+            >
+              重试
+            </button>
+          </div>
         )}
+
         {alive && rows.length === 0 && !connErr && (
-          <p className="font-body-sm text-body-sm text-on-surface-variant">暂无活动连接</p>
+          <div className="rounded-lg border border-outline-variant bg-surface p-4">
+            <p className="font-body-md text-body-md font-medium">暂无活动连接</p>
+            <p className="mt-2 font-body-sm text-body-sm text-on-surface-variant">
+              把浏览器或应用的 SOCKS5 / HTTP 代理设为 127.0.0.1:{status?.port ?? "—"}，流量才会出现在此表。需要带认证的地址时，点击复制代理地址；凭据只在这次显式点击后返回。
+            </p>
+            {alive && (
+              <button
+                type="button"
+                className="mt-3 rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+                onClick={() => void copyProxyURL()}
+              >
+                {copied ? "已复制代理地址" : "复制代理地址"}
+              </button>
+            )}
+          </div>
         )}
+
         {rows.length > 0 && (
           <div className="overflow-x-auto rounded-lg border border-outline-variant">
             <table className="w-full min-w-[640px] text-left font-body-sm text-body-sm">

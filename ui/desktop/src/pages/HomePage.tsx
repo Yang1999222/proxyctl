@@ -7,9 +7,18 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { api, type Status } from "../api";
-import { HomeCardGrid, PowerCard } from "../components/HomeCards";
-import { PropertyRow, StitchLayout } from "../components/StitchLayout";
+import { PowerCard } from "../components/HomeCards";
+import { StitchLayout } from "../components/StitchLayout";
+import { StatusBadge } from "../components/StatusBadge";
 import { formatCoreVersion } from "../lib/format";
+
+const SETUP_STEPS: { id: string; title: string; href: string; done: (s: Status | null, checkMs: string) => boolean }[] = [
+  { id: "core", title: "启动核心", href: "/overview", done: (s) => !!s?.core.controller_alive },
+  { id: "sources", title: "添加来源", href: "/sources", done: (s) => (s?.sources ?? 0) > 0 },
+  { id: "nodes", title: "选择节点", href: "/nodes", done: (s) => !!s?.selected },
+  { id: "proxy", title: "复制代理", href: "/connections", done: (s) => !!s?.core.controller_alive && !!s?.selected },
+  { id: "verify", title: "验证连通", href: "/diagnostics", done: (_s, checkMs) => !!checkMs },
+];
 
 export function HomePage() {
   const [setup, setSetup] = useState<Awaited<ReturnType<typeof api.desktopSetup>> | null>(null);
@@ -129,60 +138,125 @@ export function HomePage() {
         onStop={() => void run("停止", api.stop)}
       />
 
-      <HomeCardGrid
-        status={status}
-        sourceCount={status?.sources ?? 0}
-        onCopyProxyURL={() =>
-          void run("复制", async () => {
-            await navigator.clipboard.writeText(await api.proxyURL());
-          })
-        }
-        checkMs={checkMs}
-        busy={!!busy}
-        alive={!!alive}
-        onTest={() =>
-          void run("测试", async () => {
-            const r = await api.check();
-            setCheckMs(String(r.delay_body ?? "已测试"));
-          })
-        }
-        onApply={() => void run("应用", api.apply)}
-      />
+      {status?.selected && !alive && (
+        <Banner
+          kind="warn"
+          action={
+            <GhostButton disabled={!!busy} onClick={() => void run("应用", api.apply)}>
+              应用配置
+            </GhostButton>
+          }
+        >
+          已选出口尚未生效。先应用配置，再启动核心。
+        </Banner>
+      )}
 
-      <section className="mb-10 divide-y divide-outline-variant/60 border-y border-outline-variant/60">
-        <PropertyRow icon="memory" label="核心">
-          <div className="flex flex-wrap items-center gap-2 font-body-md text-body-md text-on-surface">
-            <span className={`inline-flex items-center gap-1.5 font-medium ${alive ? "text-secondary" : "text-outline"}`}>
-              <span className={`h-2 w-2 rounded-full ${alive ? "bg-secondary" : "bg-outline"}`} />
-              {status?.core.message ?? "—"}
-            </span>
-            {verLabel && (
-              <>
-                <span className="text-outline">·</span>
-                <span className="font-mono-md text-mono-md">{verLabel}</span>
-              </>
-            )}
-          </div>
-        </PropertyRow>
+      <section className="mb-8 overflow-hidden rounded-xl border border-outline-variant">
+        <div className="border-b border-outline-variant bg-surface-container px-4 py-2.5">
+          <h2 className="font-body-md text-body-md font-medium">配置状态</h2>
+        </div>
+        <table className="w-full text-left font-body-sm text-body-sm">
+          <tbody className="divide-y divide-outline-variant">
+            <tr>
+              <td className="w-32 px-4 py-2.5 text-on-surface-variant">核心</td>
+              <td className="px-4 py-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge tone={alive ? "ok" : "idle"} label={alive ? "运行中" : "已停止"} />
+                  <span>{status?.core.message ?? "—"}</span>
+                  {verLabel ? <span className="font-mono-sm text-mono-sm">{verLabel}</span> : null}
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td className="px-4 py-2.5 text-on-surface-variant">出口</td>
+              <td className="px-4 py-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>{status?.selected_node?.name ?? "未选择"}</span>
+                  {status?.selected_node?.type ? (
+                    <span className="rounded-lg bg-surface-container px-1.5 py-0.5 font-mono-sm text-mono-sm">
+                      {status.selected_node.type}
+                    </span>
+                  ) : null}
+                  <Link className="text-secondary underline" to="/nodes">
+                    更换
+                  </Link>
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td className="px-4 py-2.5 text-on-surface-variant">来源</td>
+              <td className="px-4 py-2.5">
+                {status?.sources ?? 0} 个
+                <Link className="ml-2 text-secondary underline" to="/sources">
+                  管理
+                </Link>
+              </td>
+            </tr>
+            <tr>
+              <td className="px-4 py-2.5 text-on-surface-variant">SOCKS5 / HTTP</td>
+              <td className="px-4 py-2.5">
+                <code className="font-mono-md text-mono-md">127.0.0.1:{status?.port ?? "—"}</code>
+                <span className="ml-2 text-on-surface-variant">凭据仅在点击复制时获取</span>
+                {alive && (
+                  <GhostButton
+                    onClick={() =>
+                      void run("复制", async () => {
+                        await navigator.clipboard.writeText(await api.proxyURL());
+                      })
+                    }
+                  >
+                    复制代理地址
+                  </GhostButton>
+                )}
+              </td>
+            </tr>
+            <tr>
+              <td className="px-4 py-2.5 text-on-surface-variant">连通</td>
+              <td className="px-4 py-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>{checkMs || "未测"}</span>
+                  <GhostButton
+                    disabled={!!busy || !alive}
+                    onClick={() =>
+                      void run("测试", async () => {
+                        const r = await api.check();
+                        setCheckMs(String(r.delay_body ?? "已测试"));
+                      })
+                    }
+                  >
+                    延迟测试
+                  </GhostButton>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
 
-        <PropertyRow icon="logout" label="出口">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-body-sm text-body-sm text-on-surface-variant">
-              凭据仅在点击复制时通过 POST 获取，不会在后台轮询
-            </span>
-            {alive && (
-              <GhostButton
-                onClick={() =>
-                  void run("复制", async () => {
-                    await navigator.clipboard.writeText(await api.proxyURL());
-                  })
-                }
-              >
-                复制 socks5h URL
-              </GhostButton>
-            )}
-          </div>
-        </PropertyRow>
+      <section className="mb-8">
+        <h2 className="mb-3 font-headline-sm text-headline-sm">首次使用</h2>
+        <ol className="grid gap-2 sm:grid-cols-5">
+          {SETUP_STEPS.map((step, i) => {
+            const done = step.done(status, checkMs);
+            return (
+              <li key={step.id}>
+                <Link
+                  to={step.href}
+                  className={[
+                    "flex h-full flex-col rounded-xl border px-3 py-3",
+                    done
+                      ? "border-secondary/30 bg-secondary-container/20"
+                      : "border-outline-variant bg-surface-container-low hover:bg-surface-container",
+                  ].join(" ")}
+                >
+                  <span className="font-label-sm text-label-sm text-outline">0{i + 1}</span>
+                  <span className="mt-1 font-body-sm text-body-sm font-medium">{step.title}</span>
+                  <StatusBadge tone={done ? "ok" : "idle"} label={done ? "完成" : "未完成"} />
+                </Link>
+              </li>
+            );
+          })}
+        </ol>
       </section>
 
       <section className="mb-10">

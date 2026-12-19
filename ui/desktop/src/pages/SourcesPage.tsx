@@ -1,5 +1,6 @@
 import { FormEvent, forwardRef, useEffect, useId, useRef, useState } from "react";
 import { PageHeader, StitchLayout } from "../components/StitchLayout";
+import { StatusBadge, type StatusTone } from "../components/StatusBadge";
 import { api, type Source } from "../api";
 import { formatSkipSummary, summarizeIssues } from "../lib/skipSummary";
 
@@ -28,17 +29,27 @@ function formatUpdated(at?: string): string {
   });
 }
 
-function sourceSummaryLine(s: Source): string {
-  const parts = [
-    s.name,
-    formatKind(s.kind),
-    `${s.nodes.length} 个节点`,
-  ];
-  const skipped = formatSkipSummary(summarizeIssues(s.skipped));
-  if (skipped) parts.push(skipped);
-  parts.push(formatFetchVia(s.fetch_via));
-  parts.push(formatUpdated(s.updated_at));
-  return parts.join(" · ");
+function sourceStatus(
+  s: Source,
+  updating: boolean,
+): { tone: StatusTone; label: string; detail?: string } {
+  if (updating) return { tone: "busy", label: "刷新中" };
+  if (s.error) {
+    return {
+      tone: "fail",
+      label: "刷新失败",
+      detail: s.nodes.length > 0 ? `已保留上次 ${s.nodes.length} 个节点。${s.error}` : s.error,
+    };
+  }
+  const skipped = s.skipped?.length ?? 0;
+  if (skipped > 0) {
+    return {
+      tone: "warn",
+      label: "部分跳过",
+      detail: formatSkipSummary(summarizeIssues(s.skipped)) || `跳过 ${skipped} 个`,
+    };
+  }
+  return { tone: "ok", label: "已同步" };
 }
 
 export function SourcesPage() {
@@ -52,6 +63,7 @@ export function SourcesPage() {
   const [addInterval, setAddInterval] = useState(0);
   const [uriName, setUriName] = useState("");
   const [uri, setUri] = useState("");
+  const [updating, setUpdating] = useState<Record<string, boolean>>({});
 
   const addPanelRef = useRef<HTMLDivElement>(null);
   const addHeadingId = useId();
@@ -101,7 +113,7 @@ export function SourcesPage() {
       <StitchLayout
         icon="dns"
         title="来源"
-        subtitle="订阅 URL、本地配置与代理链接；抓取结果以 Notion 数据库行展示（含跳过原因）。"
+        subtitle="订阅、本地文件与代理链接。刷新失败时保留上次节点。"
         actions={
           <button
             type="button"
@@ -119,102 +131,65 @@ export function SourcesPage() {
           </p>
         )}
 
-        <div className="border-t border-outline-variant">
-          {sources.length === 0 ? (
-            <p className="py-6 font-body-sm text-body-sm text-on-surface-variant">
-              还没有来源。点击「添加订阅」或下方表单导入链接。
-            </p>
-          ) : (
-            sources.map((s) => {
-              const skipCount = s.skipped?.length ?? 0;
-              const open = expanded[s.id] ?? false;
-              const canExpand = skipCount > 0;
-              return (
-                <div key={s.id} className="border-b border-outline-variant py-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      className={[
-                        "flex min-w-0 flex-1 items-center gap-2.5 text-left font-body-md text-body-md text-on-surface",
-                        canExpand ? "cursor-pointer" : "cursor-default",
-                      ].join(" ")}
-                      disabled={!canExpand}
-                      onClick={() =>
-                        canExpand &&
-                        setExpanded((prev) => ({ ...prev, [s.id]: !open }))
+        {sources.length === 0 ? (
+          <p className="py-6 font-body-sm text-body-sm text-on-surface-variant">
+            还没有来源。点击「添加订阅」或下方表单导入链接。
+          </p>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-outline-variant">
+            <table className="w-full min-w-[44rem] text-left font-body-sm text-body-sm">
+              <thead className="border-b border-outline-variant bg-surface-container-low font-label-md text-label-md text-on-surface-variant">
+                <tr>
+                  <th className="px-3 py-2">名称</th>
+                  <th className="px-3 py-2">类型</th>
+                  <th className="px-3 py-2">节点</th>
+                  <th className="px-3 py-2">最近刷新</th>
+                  <th className="px-3 py-2">抓取</th>
+                  <th className="px-3 py-2">状态</th>
+                  <th className="px-3 py-2">操作</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-outline-variant">
+                {sources.map((s) => {
+                  const skipCount = s.skipped?.length ?? 0;
+                  const open = expanded[s.id] ?? false;
+                  const canExpand = skipCount > 0 || !!s.error;
+                  const st = sourceStatus(s, !!updating[s.id]);
+                  return (
+                    <SourceTableRows
+                      key={s.id}
+                      source={s}
+                      status={st}
+                      open={open}
+                      canExpand={canExpand}
+                      updating={!!updating[s.id]}
+                      onToggle={() =>
+                        canExpand && setExpanded((prev) => ({ ...prev, [s.id]: !open }))
                       }
-                    >
-                      {canExpand ? (
-                        <span className="material-symbols-outlined text-[16px] text-on-surface-variant">
-                          {open ? "expand_more" : "chevron_right"}
-                        </span>
-                      ) : (
-                        <span className="w-4 shrink-0" aria-hidden />
-                      )}
-                      <span className="min-w-0 break-words">{sourceSummaryLine(s)}</span>
-                    </button>
-                    <div className="flex shrink-0 flex-wrap gap-2">
-                      {s.url && (
-                        <>
-                          <select
-                            className="rounded-lg border border-outline-variant bg-background px-2 py-1 font-label-md"
-                            value={s.interval ?? 0}
-                            onChange={(e) =>
-                              void api
-                                .setSourceInterval(s.id, Number(e.target.value))
-                                .then(load)
-                                .catch((x) => setErr(String(x)))
-                            }
-                            title="自动刷新间隔"
-                          >
-                            <option value={0}>不自动</option>
-                            <option value={3600}>1h</option>
-                            <option value={21600}>6h</option>
-                            <option value={86400}>24h</option>
-                          </select>
-                          <button
-                            type="button"
-                            className="rounded-lg border border-outline-variant px-2 py-1 font-label-md text-label-md hover:bg-surface-container"
-                            onClick={() =>
-                              void api.updateSource(s.id, {}).then(load).catch((e) => setErr(String(e)))
-                            }
-                          >
-                            更新
-                          </button>
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        className="rounded-lg border border-outline-variant px-2 py-1 font-label-md text-label-md text-danger hover:bg-surface-container-high"
-                        onClick={() =>
-                          void api.removeSource(s.id).then(load).catch((e) => setErr(String(e)))
-                        }
-                      >
-                        删除
-                      </button>
-                    </div>
-                  </div>
-                  {s.error && (
-                    <p className="mt-2 pl-6 font-body-sm text-body-sm text-danger">上次更新失败：{s.error}</p>
-                  )}
-                  {open && skipCount > 0 && (
-                    <ul className="mt-2.5 ml-6 flex flex-col gap-1.5 border-l border-outline-variant pl-3">
-                      {s.skipped!.map((issue, i) => (
-                        <li
-                          key={`${s.id}-${issue.index ?? i}`}
-                          className="font-mono-sm text-mono-sm text-on-surface-variant"
-                        >
-                          {issue.name || `#${issue.index ?? i}`}
-                          {issue.type ? ` — ${issue.type}` : ""} — {issue.reason}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
+                      onInterval={(n) =>
+                        void api
+                          .setSourceInterval(s.id, n)
+                          .then(load)
+                          .catch((x) => setErr(String(x)))
+                      }
+                      onUpdate={() => {
+                        setUpdating((p) => ({ ...p, [s.id]: true }));
+                        void api
+                          .updateSource(s.id, {})
+                          .then(load)
+                          .catch((e) => setErr(String(e)))
+                          .finally(() => setUpdating((p) => ({ ...p, [s.id]: false })));
+                      }}
+                      onRemove={() =>
+                        void api.removeSource(s.id).then(load).catch((e) => setErr(String(e)))
+                      }
+                    />
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         <AddFormsPanel
           ref={addPanelRef}
@@ -249,6 +224,112 @@ export function SourcesPage() {
         />
       </StitchLayout>
     </div>
+  );
+}
+
+function SourceTableRows({
+  source: s,
+  status,
+  open,
+  canExpand,
+  updating,
+  onToggle,
+  onInterval,
+  onUpdate,
+  onRemove,
+}: {
+  source: Source;
+  status: { tone: StatusTone; label: string; detail?: string };
+  open: boolean;
+  canExpand: boolean;
+  updating: boolean;
+  onToggle: () => void;
+  onInterval: (n: number) => void;
+  onUpdate: () => void;
+  onRemove: () => void;
+}) {
+  const skipCount = s.skipped?.length ?? 0;
+  return (
+    <>
+      <tr className="hover:bg-surface-container-low/80">
+        <td className="px-3 py-2">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 text-left font-medium"
+            disabled={!canExpand}
+            onClick={onToggle}
+          >
+            {canExpand ? (
+              <span className="material-symbols-outlined text-[16px] text-on-surface-variant">
+                {open ? "expand_more" : "chevron_right"}
+              </span>
+            ) : null}
+            {s.name}
+          </button>
+        </td>
+        <td className="px-3 py-2">{formatKind(s.kind)}</td>
+        <td className="px-3 py-2">{s.nodes.length}</td>
+        <td className="px-3 py-2 font-mono-sm text-mono-sm">{formatUpdated(s.updated_at)}</td>
+        <td className="px-3 py-2">{formatFetchVia(s.fetch_via)}</td>
+        <td className="px-3 py-2">
+          <StatusBadge tone={status.tone} label={status.label} />
+          {status.detail ? (
+            <p className="mt-1 max-w-[16rem] text-on-surface-variant">{status.detail}</p>
+          ) : null}
+        </td>
+        <td className="px-3 py-2">
+          <div className="flex flex-wrap gap-2">
+            {s.url && (
+              <>
+                <select
+                  className="rounded-lg border border-outline-variant bg-background px-2 py-1 font-label-md"
+                  value={s.interval ?? 0}
+                  onChange={(e) => onInterval(Number(e.target.value))}
+                  title="自动刷新间隔"
+                >
+                  <option value={0}>不自动</option>
+                  <option value={3600}>1h</option>
+                  <option value={21600}>6h</option>
+                  <option value={86400}>24h</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={updating}
+                  className="rounded-lg border border-outline-variant px-2 py-1 font-label-md text-label-md hover:bg-surface-container disabled:opacity-40"
+                  onClick={onUpdate}
+                >
+                  更新
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="rounded-lg border border-outline-variant px-2 py-1 font-label-md text-label-md text-danger hover:bg-surface-container-high"
+              onClick={onRemove}
+            >
+              删除
+            </button>
+          </div>
+        </td>
+      </tr>
+      {open && skipCount > 0 && (
+        <tr>
+          <td colSpan={7} className="bg-surface-container-low px-6 py-2">
+            <ul className="flex flex-col gap-1.5">
+              {s.skipped!.map((issue, i) => (
+                <li
+                  key={`${s.id}-${issue.index ?? i}`}
+                  className="font-mono-sm text-mono-sm text-on-surface-variant"
+                >
+                  {issue.name || `#${issue.index ?? i}`}
+                  {issue.type ? ` — ${issue.type}` : ""} — {issue.reason}
+                </li>
+              ))}
+            </ul>
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
 
