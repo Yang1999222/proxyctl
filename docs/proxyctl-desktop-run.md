@@ -19,6 +19,20 @@
 
 从源码构建时，在仓库根目录依次使用 PowerShell 7 运行 `./scripts/build-windows.ps1` 与 `./scripts/package-windows.ps1`，打包使用 Inno Setup 6.7.1。安装程序位于 `desktop/build/installer/`。免安装版需将 `proxyctl.exe` 和 `core.lock` 放在一起，并自行准备匹配的 `core/mihomo.exe`。
 
+### 免安装 zip 与发布
+
+`./scripts/package-windows-zip.ps1 -Version 0.1.0-beta.2 -OutDir <仓库外目录>`（PowerShell 5.1 或 7 均可）在本地生成与 Release 相同的 `proxyctl-windows-amd64-<版本>.zip` 和 `SHA256SUMS`：构建 UI 与带版本号的 `proxyctl-desktop.exe`，下载官方 Mihomo 并按 `desktop/windows/mihomo.json`、`desktop/windows/core.lock` 校验（不符即失败），附带 `core.lock`、许可证和 `packaging/README-快速上手.txt`。zip 内时间戳取自当前提交，同一提交重复打包结果一致。
+
+发布：在 main 上推送 `v*` 标签即触发 `.github/workflows/release.yml`。标签含 `-`（如 `v0.1.0-beta.2`）时创建/更新预发布；不含 `-` 时创建草稿，需手动发布。
+
+```powershell
+git checkout main; git pull --ff-only
+git tag -a v0.1.0-beta.2 -m "proxyctl v0.1.0-beta.2"
+git push origin v0.1.0-beta.2
+```
+
+只验证打包、不发布：`gh workflow run release.yml --ref main -f version=0.1.0-dryrun`，产物在该次运行的 Artifacts 中。
+
 | 操作 | 结果 |
 | --- | --- |
 | 点击窗口右上角 × | 托盘可用时隐藏窗口，核心继续运行。若无法创建托盘图标，按原流程退出 |
