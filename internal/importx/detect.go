@@ -15,15 +15,16 @@ import (
 // Candidate is a local Clash-family config that may contain importable nodes.
 // It never carries node secrets or subscription URLs.
 type Candidate struct {
-	ID           string `json:"id"`
-	Label        string `json:"label"`
-	Name         string `json:"name"`
-	Path         string `json:"path"`
-	NodeCount    int    `json:"node_count"`
-	SkippedCount int    `json:"skipped_count,omitempty"`
-	Location     string `json:"location"`
-	Supported    bool   `json:"supported"`
-	Unavailable  string `json:"unavailable_reason,omitempty"`
+	ID           string       `json:"id"`
+	Label        string       `json:"label"`
+	Name         string       `json:"name"`
+	Path         string       `json:"path"`
+	NodeCount    int          `json:"node_count"`
+	SkippedCount int          `json:"skipped_count,omitempty"`
+	Skip         *SkipSummary `json:"skip,omitempty"`
+	Location     string       `json:"location"`
+	Supported    bool         `json:"supported"`
+	Unavailable  string       `json:"unavailable_reason,omitempty"`
 }
 
 type layoutKind int
@@ -311,6 +312,7 @@ func inspectFile(app, name, path string) (Candidate, string) {
 	c.Supported = true
 	c.NodeCount = len(res.Source.Nodes)
 	c.SkippedCount = len(res.Source.Skipped)
+	c.Skip = SummarizeSkips(res.Source.Skipped)
 	c.Location = "本地副本"
 	return c, ""
 }

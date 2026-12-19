@@ -122,12 +122,14 @@ func ParseYAML(data []byte, name, kind, rawURL, fetchVia, sourceID string) (Resu
 		if typeSupported(typ) {
 			issue.Type = typ
 		}
+		issue.Kind = store.IssueInvalid
 		switch {
 		case strings.TrimSpace(nname) == "" || len(nname) > 240:
 			issue.Reason = "节点名称为空或过长"
 		case !typeSupported(typ):
 			issue.Reason = "节点协议暂不支持"
 			issue.Type = typ
+			issue.Kind = store.IssueUnsupported
 		case strings.TrimSpace(server) == "" || len(server) > 253:
 			issue.Reason = "节点服务器缺失或过长"
 		case port < 1 || port > 65535:
@@ -143,6 +145,7 @@ func ParseYAML(data []byte, name, kind, rawURL, fetchVia, sourceID string) (Resu
 		}
 		id := store.NodeID(typ, server, port, p)
 		if prev, ok := seenID[id]; ok {
+			issue.Kind = store.IssueDuplicate
 			issue.Reason = "与节点 " + prev + " 重复，已去重"
 			skipped = append(skipped, issue)
 			continue

@@ -262,8 +262,8 @@ func cmdImport(args []string) error {
 
 func printImportResult(res importx.Result) {
 	fmt.Printf("已导入来源 %q：%d 个节点", res.Source.Name, len(res.Source.Nodes))
-	if len(res.Source.Skipped) > 0 {
-		fmt.Printf("，跳过 %d 个", len(res.Source.Skipped))
+	if s := importx.SummarizeSkips(res.Source.Skipped); s != nil {
+		fmt.Printf("，已跳过 %s", s)
 	}
 	fmt.Println()
 	for _, w := range res.Warns {

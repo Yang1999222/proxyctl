@@ -106,6 +106,69 @@ func TestImportLocalCFWProfileRedactsAndKeepsName(t *testing.T) {
 	}
 }
 
+func TestImportReportsDuplicateSkipsSeparately(t *testing.T) {
+	setupProfilesTestEnv(t)
+	_, profile := setupFakeCFW(t)
+	dup := "  - {name: t1, type: trojan, server: 192.0.2.10, port: 443, password: " + importFakePass + "}\n"
+	content := "proxies:\n" + strings.Repeat(dup, 7) +
+		"  - {name: w1, type: wireguard, server: 203.0.113.30, port: 51820, private-key: " + importFakePass + "}\n" +
+		"  - {name: p0, type: ss, server: 203.0.113.31, port: 0, cipher: aes-128-gcm, password: " + importFakePass + "}\n"
+	if err := os.WriteFile(profile, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	type skip struct {
+		Duplicate        int            `json:"duplicate"`
+		Unsupported      int            `json:"unsupported"`
+		UnsupportedTypes map[string]int `json:"unsupported_types"`
+		Invalid          int            `json:"invalid"`
+	}
+	check := func(name string, s *skip) {
+		t.Helper()
+		if s == nil || s.Duplicate != 6 || s.Unsupported != 1 || s.UnsupportedTypes["wireguard"] != 1 || s.Invalid != 1 {
+			t.Fatalf("%s skip=%+v", name, s)
+		}
+	}
+	srv := NewInProcessServer()
+
+	rec := httptest.NewRecorder()
+	srv.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/import/candidates", nil))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), importFakePass) {
+		t.Fatalf("candidates status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var cands struct {
+		Candidates []struct {
+			Skip *skip `json:"skip"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cands); err != nil || len(cands.Candidates) != 1 {
+		t.Fatalf("candidates=%+v err=%v", cands, err)
+	}
+	check("candidate", cands.Candidates[0].Skip)
+
+	payload, _ := json.Marshal(map[string]string{"path": profile})
+	rec = httptest.NewRecorder()
+	srv.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/import/local", strings.NewReader(string(payload))))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), importFakePass) {
+		t.Fatalf("import status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var imp struct {
+		Skip   *skip `json:"skip"`
+		Source struct {
+			Nodes   []struct{} `json:"nodes"`
+			Skipped []struct {
+				Kind string `json:"kind"`
+			} `json:"skipped"`
+		} `json:"source"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &imp); err != nil {
+		t.Fatal(err)
+	}
+	check("import", imp.Skip)
+	if len(imp.Source.Nodes) != 1 || len(imp.Source.Skipped) != 8 || imp.Source.Skipped[0].Kind != "duplicate" {
+		t.Fatalf("source=%+v", imp.Source)
+	}
+}
+
 func TestImportLocalRejectsOutsideHome(t *testing.T) {
 	setupProfilesTestEnv(t)
 	setupFakeCFW(t)

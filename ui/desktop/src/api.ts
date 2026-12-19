@@ -188,14 +188,14 @@ export const api = {
     insecure_http?: boolean;
     interval?: number;
   }) =>
-    req("/api/sources", { method: "POST", body: JSON.stringify(body) }),
+    req<ImportResult>("/api/sources", { method: "POST", body: JSON.stringify(body) }),
   setSourceInterval: (id: string, interval: number) =>
     req(`/api/sources/${encodeURIComponent(id)}/interval`, {
       method: "POST",
       body: JSON.stringify({ interval }),
     }),
   updateSource: (id: string, body: { direct?: boolean }) =>
-    req(`/api/sources/${encodeURIComponent(id)}/update`, {
+    req<ImportResult>(`/api/sources/${encodeURIComponent(id)}/update`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
@@ -293,11 +293,11 @@ export const api = {
       (r) => r.candidates ?? [],
     ),
   importLocal: (path: string) =>
-    req("/api/import/local", { method: "POST", body: JSON.stringify({ path }) }),
+    req<ImportResult>("/api/import/local", { method: "POST", body: JSON.stringify({ path }) }),
   importYAML: (name: string, content: string) =>
-    req("/api/import/yaml", { method: "POST", body: JSON.stringify({ name, content }) }),
+    req<ImportResult>("/api/import/yaml", { method: "POST", body: JSON.stringify({ name, content }) }),
   importURI: (name: string, uri: string) =>
-    req("/api/import/uri", { method: "POST", body: JSON.stringify({ name, uri }) }),
+    req<ImportResult>("/api/import/uri", { method: "POST", body: JSON.stringify({ name, uri }) }),
   tunCapabilities: () => req<TunCapabilities>("/api/tun/capabilities"),
   diagnostics: () => req<DiagnosticsPrefs>("/api/diagnostics"),
   saveDiagnostics: (body: DiagnosticsPrefs) =>
@@ -769,6 +769,7 @@ export type ImportCandidate = {
   path: string;
   node_count: number;
   skipped_count?: number;
+  skip?: SkipSummary;
   location: string;
   supported: boolean;
   unavailable_reason?: string;
@@ -778,7 +779,21 @@ export type NodeIssue = {
   index?: number;
   name?: string;
   type?: string;
+  kind?: "duplicate" | "unsupported" | "invalid";
   reason: string;
+};
+
+export type SkipSummary = {
+  duplicate: number;
+  unsupported: number;
+  unsupported_types?: Record<string, number>;
+  invalid: number;
+};
+
+export type ImportResult = {
+  source: Source;
+  warnings?: string[] | null;
+  skip?: SkipSummary | null;
 };
 
 export type Source = {

@@ -12,6 +12,7 @@ import {
 } from "../lib/unlockMeta";
 import { formatRouteHopLabel, routeHasRelay } from "../lib/route";
 import { REGION_RULES, regionForNodeName } from "../lib/region";
+import { formatImportResult, skipSummaryParts } from "../lib/skipSummary";
 
 export function NodesWorkspace() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -57,13 +58,13 @@ export function NodesWorkspace() {
     }
   }, []);
 
-  async function importLocal(path: string) {
+  async function importLocal(path: string): Promise<string> {
     try {
-      await api.importLocal(path);
+      return formatImportResult(await api.importLocal(path));
     } catch (e) {
       if (!(e instanceof Error && e.message.includes("尚未初始化"))) throw e;
       await api.init(true);
-      await api.importLocal(path);
+      return formatImportResult(await api.importLocal(path));
     }
   }
 
@@ -91,8 +92,8 @@ export function NodesWorkspace() {
     setMsg("");
     setErr("");
     try {
-      await fn();
-      setMsg(`${label} 完成`);
+      const result = await fn();
+      setMsg(typeof result === "string" && result ? result : `${label} 完成`);
       await refresh();
       await detect();
     } catch (e) {
@@ -268,12 +269,12 @@ export function NodesWorkspace() {
                   {c.supported ? (
                     <>
                       <span className="text-on-surface">{c.node_count} 个可导入节点</span>
-                      {!!c.skipped_count && (
-                        <>
+                      {skipSummaryParts(c.skip).map((part, i) => (
+                        <span key={part}>
                           <span className="mx-1.5">·</span>
-                          {c.skipped_count} 个跳过（协议不支持或无效）
-                        </>
-                      )}
+                          {i === 0 ? `已跳过 ${part}` : part}
+                        </span>
+                      ))}
                       <span className="mx-1.5">·</span>
                       {c.location}
                     </>
