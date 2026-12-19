@@ -206,7 +206,13 @@ const success = await renderApp(false);
 try {
   await waitFor(() => {
     const text = document.body.textContent || "";
-    return text.includes("api.example.com:443") && text.includes("传输") && text.includes("时长");
+    return (
+      text.includes("api.example.com:443") &&
+      text.includes("传输") &&
+      text.includes("时长") &&
+      text.includes("会话 ID") &&
+      text.includes("conn-demo-01")
+    );
   });
 
   const beforeSearch = document.body.textContent || "";

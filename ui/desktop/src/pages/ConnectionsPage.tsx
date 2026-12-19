@@ -79,17 +79,11 @@ export function ConnectionsPage() {
     [rows, query],
   );
 
-  useEffect(() => {
-    if (filtered.length === 0) {
-      setSelectedId(null);
-      return;
-    }
-    if (!selectedId || !filtered.some((c) => c.id === selectedId)) {
-      setSelectedId(filtered[0].id);
-    }
-  }, [filtered, selectedId]);
-
-  const selected: ConnectionRow | undefined = filtered.find((c) => c.id === selectedId);
+  const selectedIdInView =
+    selectedId && filtered.some((c) => c.id === selectedId)
+      ? selectedId
+      : (filtered[0]?.id ?? null);
+  const selected: ConnectionRow | undefined = filtered.find((c) => c.id === selectedIdInView);
 
   async function closeConn(id: string) {
     setBusy(true);
@@ -269,12 +263,10 @@ export function ConnectionsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-outline-variant">
-                  {filtered.map((c) => {
-                    const active = c.id === selectedId;
-                    return (
+                  {filtered.map((c) => (
                       <tr
                         key={c.id}
-                        className={`cursor-pointer hover:bg-surface-container-low ${active ? "bg-surface-container-low" : ""}`}
+                        className={`cursor-pointer hover:bg-surface-container-low ${c.id === selectedIdInView ? "bg-surface-container-low" : ""}`}
                         onClick={() => setSelectedId(c.id)}
                       >
                         <td className="max-w-[220px] truncate px-3 py-2 font-mono-md text-mono-md">
@@ -318,8 +310,7 @@ export function ConnectionsPage() {
                           </div>
                         </td>
                       </tr>
-                    );
-                  })}
+                  ))}
                 </tbody>
               </table>
             </div>
