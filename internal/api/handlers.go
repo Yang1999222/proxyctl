@@ -153,6 +153,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/proxy-url", s.handleProxyURLMethodNotAllowed)
 	s.mux.HandleFunc("POST /api/check", s.handleCheck)
 	s.mux.HandleFunc("POST /api/nodes/{id}/delay", s.handleNodeDelay)
+	s.mux.HandleFunc("POST /api/nodes/{id}/bandwidth", s.handleNodeBandwidth)
 	s.mux.HandleFunc("GET /api/nodes/{id}/unlock", s.handleNodeUnlockGet)
 	s.mux.HandleFunc("PUT /api/nodes/{id}/unlock", s.handleNodeUnlockPut)
 	s.mux.HandleFunc("POST /api/nodes/delay-batch", s.handleNodesDelayBatch)
