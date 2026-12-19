@@ -35,6 +35,19 @@ export type Status = {
   selected_node?: { id: string; name: string; type: string; config: Record<string, unknown> };
   transit_node?: { id: string; name: string; type: string; config: Record<string, unknown> };
   diagnostics?: DiagnosticsPrefs;
+  pending_apply?: boolean;
+  applied_selected?: string;
+  applied_hops?: AppliedHop[];
+  masked_socks_url?: string;
+  masked_http_url?: string;
+};
+
+export type AppliedHop = {
+  id?: string;
+  name: string;
+  type?: string;
+  source_name?: string;
+  role?: string;
 };
 
 export type HopFilter = {
@@ -269,9 +282,11 @@ export const api = {
   start: () => req("/api/start", { method: "POST", body: "{}" }),
   stop: () => req("/api/stop", { method: "POST", body: "{}" }),
   proxyURL: () =>
-    req<{ proxy_url: string }>("/api/proxy-url", { method: "POST", body: "{}" }).then(
+    req<{ proxy_url: string; http_proxy_url?: string }>("/api/proxy-url", { method: "POST", body: "{}" }).then(
       (r) => r.proxy_url,
     ),
+  proxyURLs: () =>
+    req<{ proxy_url: string; http_proxy_url: string }>("/api/proxy-url", { method: "POST", body: "{}" }),
   check: (url?: string) =>
     req<DelayResult>(
       `/api/check${url ? `?url=${encodeURIComponent(url)}` : ""}`,

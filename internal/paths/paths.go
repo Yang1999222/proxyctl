@@ -135,6 +135,9 @@ func LockPath(configRoot string) string  { return filepath.Join(ProxyDir(configR
 
 func RuntimeDir(stateRoot string) string { return filepath.Join(stateRoot, "runtime") }
 func ConfigYAML(stateRoot string) string { return filepath.Join(RuntimeDir(stateRoot), "config.yaml") }
+func AppliedRoute(stateRoot string) string {
+	return filepath.Join(RuntimeDir(stateRoot), "applied-route.json")
+}
 func ConfigBackup(stateRoot string) string {
 	return filepath.Join(RuntimeDir(stateRoot), "config.yaml.bak")
 }

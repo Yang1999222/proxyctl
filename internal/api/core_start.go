@@ -28,6 +28,7 @@ func startCoreEnv(e env) error {
 		if err := store.WriteBytes(e.configYAML, yamlBytes); err != nil {
 			return err
 		}
+		e.recordApplied(st)
 	}
 	resolved, err := core.ResolveCore("", paths.DefaultCore(e.dataRoot))
 	if err != nil {

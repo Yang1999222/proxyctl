@@ -37,10 +37,12 @@ func (e env) applyStoreConfig(st store.Store) (reloaded bool, err error) {
 			return false, err
 		}
 		_, _ = core.FlushConnectionsAfterReload(ctx, ctrl, st.Diagnostics.FlushConnectionsAfterReload)
+		e.recordApplied(st)
 		return true, nil
 	}
 	if err := store.WriteBytes(e.configYAML, yamlBytes); err != nil {
 		return false, err
 	}
+	e.recordApplied(st)
 	return false, nil
 }

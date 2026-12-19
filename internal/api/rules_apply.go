@@ -13,12 +13,12 @@ import (
 )
 
 type rulesApplyBody struct {
-	DNSPolicy                   string           `json:"dns_policy,omitempty"`
-	FlushConnectionsAfterReload *bool            `json:"flush_connections_after_reload,omitempty"`
-	DirectDomains               []string         `json:"direct_domains,omitempty"`
-	RouteDomains                []string         `json:"route_domains,omitempty"`
+	DNSPolicy                   string             `json:"dns_policy,omitempty"`
+	FlushConnectionsAfterReload *bool              `json:"flush_connections_after_reload,omitempty"`
+	DirectDomains               []string           `json:"direct_domains,omitempty"`
+	RouteDomains                []string           `json:"route_domains,omitempty"`
 	RulePresets                 *store.RulePresets `json:"rule_presets,omitempty"`
-	Apply                       *bool            `json:"apply,omitempty"`
+	Apply                       *bool              `json:"apply,omitempty"`
 }
 
 func (s *Server) handleDiagnosticsRulesApply(w http.ResponseWriter, r *http.Request) {
@@ -97,6 +97,7 @@ func (s *Server) handleDiagnosticsRulesApply(w http.ResponseWriter, r *http.Requ
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
+		e.recordApplied(st)
 		reloadMS = time.Since(t0).Milliseconds()
 	}
 
@@ -106,11 +107,11 @@ func (s *Server) handleDiagnosticsRulesApply(w http.ResponseWriter, r *http.Requ
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"diagnostics":           st.Diagnostics,
-		"revision":              st.Revision,
-		"reloaded":              reloaded,
-		"reload_ms":             reloadMS,
-		"connections_closed":    connectionsClosed,
+		"diagnostics":            st.Diagnostics,
+		"revision":               st.Revision,
+		"reloaded":               reloaded,
+		"reload_ms":              reloadMS,
+		"connections_closed":     connectionsClosed,
 		"route_domains_expanded": mustExpandRouteDomains(st.Diagnostics),
 	})
 }

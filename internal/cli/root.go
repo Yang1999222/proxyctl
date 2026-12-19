@@ -616,6 +616,7 @@ func cmdApply(args []string) error {
 		if err := s.Save(e.storePath, e.lockPath, expected); err != nil {
 			return err
 		}
+		_ = store.SaveAppliedRuntime(paths.AppliedRoute(e.stateRoot), s)
 		if closed > 0 {
 			fmt.Printf("已应用并热重载：%s（已关闭 %d 条连接）\n", e.configYAML, closed)
 		} else {
@@ -630,6 +631,7 @@ func cmdApply(args []string) error {
 	if err := s.Save(e.storePath, e.lockPath, expected); err != nil {
 		return err
 	}
+	_ = store.SaveAppliedRuntime(paths.AppliedRoute(e.stateRoot), s)
 	fmt.Printf("已写入运行时配置：%s\n提示：核心未运行，执行 proxyctl start\n", e.configYAML)
 	return nil
 }
@@ -659,6 +661,7 @@ func cmdStart(args []string) error {
 		if err := store.WriteBytes(e.configYAML, yamlBytes); err != nil {
 			return err
 		}
+		_ = store.SaveAppliedRuntime(paths.AppliedRoute(e.stateRoot), s)
 	}
 	resolved, err := core.ResolveCore(*corePath, paths.DefaultCore(e.dataRoot))
 	if err != nil {

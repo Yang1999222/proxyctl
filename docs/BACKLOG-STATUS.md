@@ -130,6 +130,12 @@
 - P8 全栈验证报告：[P8-VERIFICATION-REPORT.md](./P8-VERIFICATION-REPORT.md)
 - 桌面 UI：[UI-STITCH.md](./UI-STITCH.md)、[UI-DARK-CAGE.md](./UI-DARK-CAGE.md)、[UI-CHANGELOG.md](./UI-CHANGELOG.md)
 
+## 最新 Stitch 前端（2026-12-20 用户确认）
+
+| 事项 | 状态 | 范围 |
+|---|---|---|
+| A1 概览对齐终稿 | ✅ 已实现，待合并 | 分开显示实际运行链路与已选目标节点；待应用横幅与立即应用；SOCKS5 / HTTP 脱敏地址；5 步文案贴近稿；保留 Windows 首次设置。不做 P10-01 仪表盘。明文只走显式复制。 |
+
 ## 来源编辑（2026-12-20 用户确认）
 
 | 事项 | 状态 | 范围 |

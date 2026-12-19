@@ -224,3 +224,13 @@ func (s Store) ProxyURLH() string {
 	}
 	return u.String()
 }
+
+// HTTPProxyURL returns http://user:pass@127.0.0.1:<mixed-port> for the mixed listener.
+func (s Store) HTTPProxyURL() string {
+	u := url.URL{
+		Scheme: "http",
+		User:   url.UserPassword(s.Auth.Username, s.Auth.Password),
+		Host:   fmt.Sprintf("127.0.0.1:%d", s.Port),
+	}
+	return u.String()
+}
