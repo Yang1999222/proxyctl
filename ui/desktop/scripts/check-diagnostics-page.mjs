@@ -82,16 +82,28 @@ function installDom() {
   return window;
 }
 
+function buttonText(el) {
+  return (el.textContent || "").replace(/\s+/g, "");
+}
+
 function clickButton(label) {
   const buttons = [...document.querySelectorAll("button")];
-  const btn = buttons.find((b) => (b.textContent || "").trim() === label);
-  if (!btn) throw new Error(`button not found: ${label}`);
+  const btn = buttons.find((b) => {
+    const text = buttonText(b);
+    const aria = (b.getAttribute("aria-label") || "").trim();
+    return text === label || text.endsWith(label) || aria === label;
+  });
+  if (!btn) throw new Error(`button not found: ${label}; have ${buttons.map(buttonText).join(" | ")}`);
   btn.click();
   return btn;
 }
 
 function buttonLabels() {
-  return [...document.querySelectorAll("button")].map((b) => (b.textContent || "").trim());
+  return [...document.querySelectorAll("button")].map((b) => buttonText(b));
+}
+
+function hasButton(label) {
+  return buttonLabels().some((text) => text === label || text.endsWith(label));
 }
 
 async function waitFor(predicate, timeoutMs = 5000, label = "condition") {
@@ -194,6 +206,7 @@ function mockFetch() {
       return jsonResponse({
         core: {
           controller_alive: state.coreAlive,
+          version: state.coreAlive ? "v1.19.34" : "",
           message: state.coreAlive ? "mihomo 控制接口就绪" : "mihomo 未运行",
         },
         selected: "",
@@ -267,14 +280,30 @@ try {
 
   await waitFor(() => (document.body.textContent || "").includes("复制诊断摘要"), 5000, "diagnostics page");
   const text0 = document.body.textContent || "";
-  for (const keep of ["症状排查", "高级功能", "开始诊断"]) {
+  for (const keep of [
+    "围绕本机 Mihomo 核心、连通性与当前出口链路的分步检查",
+    "症状排查",
+    "系统代理提示",
+    "高级功能",
+    "开始诊断",
+    "无法连接",
+    "异常时链路默认 REJECT 阻断",
+  ]) {
     if (!text0.includes(keep)) throw new Error(`missing ${keep}`);
   }
   if (text0.includes("启用 TUN")) throw new Error("TUN visible while advanced is off");
+  if (text0.includes("直连模式") || text0.includes("MATCH,DIRECT")) {
+    throw new Error("diagnostics page must not offer a direct mode");
+  }
 
   state.hangStatus = true;
   clickButton("开始诊断");
-  await waitFor(() => buttonLabels().includes("停止检查"), 3000, "stop button");
+  await waitFor(() => hasButton("停止检查"), 3000, "stop button");
+  const mid = document.body.textContent || "";
+  if (!mid.includes("检查进行中")) throw new Error("expected in-progress copy");
+  if (!mid.includes("等待前置连通性检查完成后执行")) {
+    throw new Error("later steps should wait while the current step runs");
+  }
   clickButton("停止检查");
   await waitFor(() => (document.body.textContent || "").includes("检查已停止"), 3000, "stopped state");
   state.hangStatus = false;
@@ -284,25 +313,35 @@ try {
   clickButton("开始诊断");
   await waitFor(
     () =>
-      buttonLabels().includes("开始诊断") &&
-      buttonLabels().includes("重试此项") &&
-      (document.body.textContent || "").includes("完成步骤 4/4"),
+      hasButton("开始诊断") &&
+      hasButton("重试此项") &&
+      (document.body.textContent || "").includes("已完成 4 / 4"),
     5000,
     "failed retry",
   );
   const afterFail = document.body.textContent || "";
   if (!afterFail.includes("失败")) throw new Error("expected a failed step");
+  if (!afterFail.includes("REJECT")) throw new Error("failed steps must mention REJECT");
+  if (!afterFail.includes("前往「链路」排查")) throw new Error("failed chain step should offer 前往「链路」排查");
+  assertNoSecrets(afterFail.replaceAll("127.0.0.1", ""), "failed diagnostics page");
 
   const statusBeforeRetry = state.statusCalls;
   const checkBeforeRetry = state.checkCalls;
   state.coreAlive = true;
-  const retryButtons = [...document.querySelectorAll("button")].filter((b) => (b.textContent || "").trim() === "重试此项");
+  const retryButtons = [...document.querySelectorAll("button")].filter((b) => buttonText(b).endsWith("重试此项"));
   if (!retryButtons.length) throw new Error("retry button missing");
   retryButtons[0].click();
   await waitFor(() => state.statusCalls > statusBeforeRetry, 4000, "retry status call");
   await waitFor(() => !(document.body.textContent || "").includes("检查中"), 4000, "retry finished");
   if (state.checkCalls !== checkBeforeRetry) {
     throw new Error(`retrying core should not rerun egress check: before=${checkBeforeRetry} after=${state.checkCalls}`);
+  }
+  const afterCoreRetry = document.body.textContent || "";
+  if (!afterCoreRetry.includes("仅回环监听 · 127.0.0.1:17890")) {
+    throw new Error(`core success should show the loopback listen address: ${afterCoreRetry.slice(0, 500)}`);
+  }
+  if (afterCoreRetry.includes("127.0.0.0/24")) {
+    throw new Error("loopback listen address was masked on the diagnostics page");
   }
 
   state.leakOnCheck = true;
@@ -318,10 +357,14 @@ try {
   }
 
   const pageText = document.body.textContent || "";
-  if (!pageText.includes("症状排查") || !pageText.includes("高级功能")) {
-    throw new Error("symptom or advanced sections missing after checks");
+  if (!pageText.includes("症状排查") || !pageText.includes("高级功能") || !pageText.includes("系统代理提示")) {
+    throw new Error("symptom, proxy hint, or advanced sections missing after checks");
   }
   if (pageText.includes("启用 TUN")) throw new Error("TUN expanded on diagnostics page");
+  assertNoSecrets(pageText.replaceAll("127.0.0.1", ""), "diagnostics page after leaky check");
+  if (pageText.includes("socks5://diag-user")) {
+    throw new Error(`proxy userinfo leaked on page: ${pageText}`);
+  }
 
   console.log("diagnostics page stop/copy/retry and summary redaction passed");
 } catch (err) {
