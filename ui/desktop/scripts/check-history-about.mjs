@@ -190,18 +190,41 @@ try {
     "本机桌面控制面",
     "核心引擎",
     "Mihomo",
+    "v1.19.34",
+    "windows",
+    "amd64",
     "检查更新",
     "开始菜单快捷方式",
-    "待确认",
+    "仅回环监听",
+    "allow-lan=false",
+    "强制认证与本地存储",
+    "Fail-Closed",
     "MATCH,REJECT",
     "127.0.0.1",
+    "控制面隔离",
+    "named pipe",
+    "开源协议",
+    "MIT",
+    "https://github.com/Yang1999222/proxyctl",
+    "问题反馈方式",
+    "待确认",
+    "复制版本信息",
   ]) {
     if (!aboutText.includes(needle)) {
       throw new Error(`about page missing ${JSON.stringify(needle)}: ${aboutText.slice(0, 500)}`);
     }
   }
-  if (aboutText.includes("password") || /[A-Za-z]:\\/.test(aboutText)) {
+  if (
+    aboutText.includes("password") ||
+    aboutText.includes("socks5://") ||
+    /[A-Za-z]:\\/.test(aboutText) ||
+    aboutText.includes("AppData") ||
+    aboutText.includes("Program Files")
+  ) {
     throw new Error("about page leaked credential or local path");
+  }
+  if (aboutText.includes("兼容核心")) {
+    throw new Error("about page still shows the old core compatibility badge");
   }
   console.log("history and about pages rendered A10 copy");
 } catch (err) {

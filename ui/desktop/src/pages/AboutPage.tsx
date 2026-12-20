@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { StitchLayout } from "../components/StitchLayout";
 import { StatusBadge } from "../components/StatusBadge";
 import {
   api,
@@ -13,37 +12,89 @@ import { formatCoreVersion } from "../lib/format";
 
 const FALLBACK_CORE_COMPAT = "v1.19.x";
 const PENDING = "待确认";
+const REPO_URL = "https://github.com/Yang1999222/proxyctl";
+
+const headerBtn =
+  "inline-flex items-center gap-1.5 rounded-md border border-outline-variant bg-surface-container-lowest px-2.5 py-1.5 font-label-md text-label-md text-on-surface hover:bg-surface-container disabled:opacity-50";
 
 function dash(v?: string | null): string {
   const t = v?.trim();
   return t ? t : "—";
 }
 
-function pendingOr(v?: string | null): string {
-  const t = v?.trim();
-  return t ? t : PENDING;
+function displayVersion(v?: string | null): string {
+  const t = dash(v);
+  if (t === "—") return t;
+  return t.startsWith("v") || t.startsWith("V") ? t : `v${t}`;
 }
 
 function versionCopyText(app: DesktopAppInfo | null, core: string): string {
-  const version = dash(app?.app_version);
-  const os = dash(app?.goos);
-  const arch = dash(app?.goarch);
   return [
     `proxyctl 桌面版`,
-    `版本: ${version}`,
-    `系统: ${os}`,
-    `架构: ${arch}`,
+    `版本: ${displayVersion(app?.app_version)}`,
+    `系统: ${dash(app?.goos)}`,
+    `架构: ${dash(app?.goarch)}`,
     `核心: ${core}`,
   ].join("\n");
 }
 
 function coreEngineLabel(app: DesktopAppInfo | null, status: Status | null): string {
   const live = formatCoreVersion(status?.core.version);
-  if (live) return live.startsWith("mihomo") || live.startsWith("Mihomo") ? live : `Mihomo ${live}`;
+  if (live) return live.toLowerCase().startsWith("mihomo") ? live.replace(/^mihomo/i, "Mihomo") : `Mihomo ${live}`;
   const locked = app?.core_compat?.trim();
-  if (locked) return `Mihomo ${locked}`;
+  if (locked) return locked.toLowerCase().startsWith("mihomo") ? locked : `Mihomo ${locked}`;
   return `Mihomo ${FALLBACK_CORE_COMPAT}`;
 }
+
+function InfoTable({ rows }: { rows: { label: string; value: string; href?: string; pending?: boolean; mono?: boolean }[] }) {
+  return (
+    <div className="overflow-hidden rounded-xl border border-outline-variant bg-surface-container-lowest">
+      <table className="w-full text-left font-body-sm text-body-sm">
+        <tbody className="divide-y divide-outline-variant">
+          {rows.map((row) => (
+            <tr key={row.label}>
+              <td className="w-40 px-4 py-3 text-on-surface-variant">{row.label}</td>
+              <td className="px-4 py-3 text-on-surface">
+                {row.pending ? (
+                  <span className="text-on-surface-variant">{row.value}</span>
+                ) : row.href ? (
+                  <a className="text-primary underline" href={row.href} target="_blank" rel="noopener noreferrer">
+                    {row.value}
+                  </a>
+                ) : (
+                  <span className={row.mono ? "font-mono-sm text-mono-sm" : undefined}>{row.value}</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const SECURITY_ITEMS: { icon: string; title: string; detail: string }[] = [
+  {
+    icon: "verified_user",
+    title: "仅回环监听",
+    detail: "仅监听 127.0.0.1，allow-lan=false，不向局域网或公网暴露代理端口",
+  },
+  {
+    icon: "folder_open",
+    title: "强制认证与本地存储",
+    detail: "本地代理启用强制认证，配置仅保存在本地。本页不展示本地路径",
+  },
+  {
+    icon: "gpp_maybe",
+    title: "Fail-Closed 断链保护",
+    detail: "异常或无可用链路时默认 MATCH,REJECT，不回退直连",
+  },
+  {
+    icon: "security",
+    title: "控制面隔离",
+    detail: "控制面使用 named pipe / Unix socket，不暴露 TCP external-controller。API 响应脱敏凭据",
+  },
+];
 
 export function AboutPage() {
   const [app, setApp] = useState<DesktopAppInfo | null>(null);
@@ -107,6 +158,8 @@ export function AboutPage() {
 
   const coreLabel = coreEngineLabel(app, status);
   const alive = !!status?.core.controller_alive;
+  const shortcutReady = !!shortcut?.windows;
+  const shortcutDisabled = shortcutBusy || !shortcutReady || !!shortcut?.conflict;
 
   async function copyVersion() {
     setCopied("");
@@ -119,233 +172,167 @@ export function AboutPage() {
     }
   }
 
-  const appRows: [string, string][] = [
-    ["应用名称", "proxyctl"],
-    ["运行模式", "本机桌面控制面 · 非云服务"],
-    ["软件版本", dash(app?.app_version)],
-    ["核心引擎", coreLabel],
-    ["系统", dash(app?.goos)],
-    ["架构", dash(app?.goarch)],
+  function onShortcutClick() {
+    if (!shortcutReady || shortcut?.conflict) return;
+    void updateShortcut(shortcut.owned ? "remove" : "create");
+  }
+
+  const appRows = [
+    { label: "应用名称", value: "proxyctl" },
+    { label: "运行模式", value: "本机桌面控制面 · 非云服务" },
+    { label: "软件版本", value: displayVersion(app?.app_version), mono: true },
+    { label: "核心引擎", value: coreLabel, mono: true },
+    { label: "系统", value: dash(app?.goos), mono: true },
+    { label: "架构", value: dash(app?.goarch), mono: true },
   ];
 
-  const projectRows: { label: string; value: string; pending?: boolean }[] = [
-    { label: "开源协议", value: "MIT License" },
-    { label: "项目仓库", value: "https://github.com/Yang1999222/proxyctl" },
-    { label: "问题反馈", value: pendingOr(""), pending: true },
+  const projectRows = [
+    { label: "开源协议", value: "MIT" },
+    { label: "项目仓库地址", value: REPO_URL, href: REPO_URL },
+    { label: "问题反馈方式", value: PENDING, pending: true },
   ];
 
   return (
-    <StitchLayout
-      icon="info"
-      title="关于"
-      subtitle="以 Mihomo 为核心的本机代理管理工具。桌面版不会静默安装或覆盖当前二进制。"
-      actions={<StatusBadge tone={alive ? "ok" : "idle"} label={alive ? "本机运行" : "已停止"} />}
-    >
-      {copied && <p className="mb-4 font-body-sm text-body-sm text-secondary">{copied}</p>}
+    <div>
+      <header className="mb-8 border-b border-outline-variant pb-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="font-headline-lg text-headline-lg text-on-surface">关于</h1>
+              <StatusBadge tone={alive ? "ok" : "idle"} label={alive ? "本机运行" : "已停止"} />
+            </div>
+            <p className="mt-2 max-w-2xl font-body-sm text-body-sm text-on-surface-variant">
+              以 Mihomo 为核心的本机代理管理工具
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button type="button" disabled={busy} className={headerBtn} onClick={() => void runCheck()}>
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                download
+              </span>
+              {busy ? "检查中…" : "检查更新"}
+            </button>
+            <button
+              type="button"
+              disabled={shortcutDisabled}
+              className={headerBtn}
+              title={
+                !shortcutReady
+                  ? "开始菜单快捷方式仅在 Windows 可用"
+                  : shortcut?.conflict
+                    ? "同名快捷方式指向其他路径，未覆盖"
+                    : shortcut?.owned
+                      ? "从开始菜单移除"
+                      : "添加到开始菜单"
+              }
+              onClick={onShortcutClick}
+            >
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                bookmark
+              </span>
+              开始菜单快捷方式
+            </button>
+          </div>
+        </div>
+      </header>
+
       {err && <p className="mb-4 text-sm text-error">{err}</p>}
+      {shortcutMsg && <p className="mb-4 font-body-sm text-body-sm text-secondary">{shortcutMsg}</p>}
+      {shortcut?.conflict && (
+        <p className="mb-4 font-body-sm text-body-sm text-on-surface-variant">
+          同名快捷方式指向其他路径，未覆盖。本页不展示本地路径。
+        </p>
+      )}
 
-      <section className="mb-6 overflow-hidden rounded-xl border border-outline-variant">
-        <div className="border-b border-outline-variant bg-surface-container px-4 py-2.5">
-          <h2 className="font-body-md text-body-md font-medium">应用信息</h2>
-        </div>
-        <table className="w-full text-left font-body-sm text-body-sm">
-          <tbody className="divide-y divide-outline-variant">
-            {appRows.map(([label, value]) => (
-              <tr key={label}>
-                <td className="w-32 px-4 py-2.5 text-on-surface-variant">{label}</td>
-                <td className="px-4 py-2.5">
-                  {label === "核心引擎" ? (
-                    <span className="inline-flex flex-wrap items-center gap-2">
-                      <span className="font-mono-sm text-mono-sm">{value}</span>
-                      <StatusBadge tone="ok" label="兼容核心" />
-                    </span>
-                  ) : (
-                    <span className={label === "软件版本" ? "font-mono-sm text-mono-sm" : undefined}>{value}</span>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-
-      <section className="mb-6 overflow-hidden rounded-xl border border-outline-variant">
-        <div className="border-b border-outline-variant bg-surface-container px-4 py-2.5">
-          <h2 className="font-body-md text-body-md font-medium">运行与安全边界</h2>
-        </div>
-        <div className="space-y-4 px-4 py-4">
-          <div>
-            <p className="font-body-md text-body-md font-medium text-on-surface">本机回环监听</p>
-            <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-              控制面与本地代理端口默认绑定 127.0.0.1，仅响应本机回环请求，不向局域网或公网暴露管理端口。代理强制认证，allow-lan=false。
-            </p>
-          </div>
-          <div>
-            <p className="font-body-md text-body-md font-medium text-on-surface">本地配置存储</p>
-            <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-              订阅来源、节点配置与运行时状态均持久化在本地文件系统，不依赖远端账号体系或云端同步服务。本页不展示本地配置路径。
-            </p>
-          </div>
-          <div>
-            <p className="font-body-md text-body-md font-medium text-on-surface">Fail-Closed 断链保护</p>
-            <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-              无链路或链路失败时 MATCH,REJECT，不回退 DIRECT。控制面只用 named pipe / Unix socket，不开 TCP external-controller。API 响应脱敏凭据；明文只走显式「复制代理地址」。
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section className="mb-6 overflow-hidden rounded-xl border border-outline-variant">
-        <div className="border-b border-outline-variant bg-surface-container px-4 py-2.5">
-          <h2 className="font-body-md text-body-md font-medium">项目资料与许可</h2>
-        </div>
-        <table className="w-full text-left font-body-sm text-body-sm">
-          <tbody className="divide-y divide-outline-variant">
-            {projectRows.map((row) => (
-              <tr key={row.label}>
-                <td className="w-32 px-4 py-2.5 text-on-surface-variant">{row.label}</td>
-                <td className="px-4 py-2.5">
-                  {row.pending ? (
-                    <span className="rounded-md bg-surface-container px-1.5 py-0.5 font-label-sm text-label-sm text-on-surface-variant">
-                      {row.value}
-                    </span>
-                  ) : row.label === "项目仓库" ? (
-                    <a
-                      className="text-primary underline"
-                      href={row.value}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {row.value}
-                    </a>
-                  ) : (
-                    row.value
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-
-      {shortcut?.windows && (
-        <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-4">
-          <h2 className="font-headline-sm text-headline-sm text-on-surface">开始菜单快捷方式</h2>
-          <p className="mt-2 font-body-sm text-body-sm text-on-surface-variant">
-            写入当前用户开始菜单，指向正在运行的程序，无需管理员权限。安装向导已创建同名快捷方式时不会重复添加；若同名项指向其他路径，程序拒绝覆盖。
+      {check && (
+        <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-lowest px-4 py-3">
+          <p className="font-body-sm text-body-sm text-on-surface">
+            最新：<span className="font-mono-sm text-mono-sm">{check.latest_version}</span>
+            {" · "}
+            当前：<span className="font-mono-sm text-mono-sm">{check.current_version}</span>
           </p>
-          <p className="mt-2 font-body-sm text-body-sm">
-            {shortcut.owned ? "已指向当前程序。" : shortcut.conflict ? "同名快捷方式指向其他路径，未覆盖。" : "尚未添加。"}
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {!shortcut.owned && !shortcut.conflict && (
-              <button
-                type="button"
-                disabled={shortcutBusy}
-                className="rounded-lg bg-primary px-4 py-2 font-label-md text-label-md text-on-primary disabled:opacity-50"
-                onClick={() => void updateShortcut("create")}
-              >
-                {shortcutBusy ? "处理中…" : "添加到开始菜单"}
-              </button>
-            )}
-            {shortcut.owned && (
-              <button
-                type="button"
-                disabled={shortcutBusy}
-                className="rounded-lg border border-outline-variant px-4 py-2 font-label-md text-label-md hover:bg-surface-container-high disabled:opacity-50"
-                onClick={() => void updateShortcut("remove")}
-              >
-                {shortcutBusy ? "处理中…" : "从开始菜单移除"}
-              </button>
-            )}
-          </div>
-          {shortcutMsg && <p className="mt-2 text-sm text-secondary">{shortcutMsg}</p>}
+          {check.update_available ? (
+            <p className="mt-1 font-body-sm text-body-sm text-secondary">
+              有新版本可用。请从发布页手动下载并验证后安装，桌面版不会静默安装或覆盖当前二进制。
+            </p>
+          ) : (
+            <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">已是最新（或清单版本不高于当前）。</p>
+          )}
+          {check.release_page && (
+            <p className="mt-2">
+              <a className="text-primary underline" href={check.release_page} target="_blank" rel="noopener noreferrer">
+                打开发布说明
+              </a>
+            </p>
+          )}
+          {check.release_notes && (
+            <p className="mt-2 font-body-sm text-body-sm text-on-surface-variant">{check.release_notes}</p>
+          )}
+          {check.assets && check.assets.length > 0 && (
+            <ul className="mt-2 list-disc pl-5 font-body-sm text-body-sm">
+              {check.assets.map((a) => (
+                <li key={a.url}>
+                  <a className="text-primary underline" href={a.url} target="_blank" rel="noopener noreferrer">
+                    {a.name}
+                  </a>
+                  {a.sha256 ? <span className="text-outline"> · sha256 见清单</span> : null}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 
-      <section className="mt-4 rounded-xl border border-outline-variant bg-surface-container-low p-4">
-        <h2 className="font-headline-sm text-headline-sm text-on-surface">检查更新</h2>
-        <p className="mt-2 font-body-sm text-body-sm text-on-surface-variant">
-          更新检查仅在您点击按钮时发起 HTTPS 请求；下载与安装由您在浏览器或包管理器中手动完成。
-        </p>
-        <button
-          type="button"
-          disabled={busy}
-          className="mt-3 rounded-lg bg-primary px-4 py-2 font-label-md text-label-md text-on-primary disabled:opacity-50"
-          onClick={() => void runCheck()}
-        >
-          {busy ? "检查中…" : "检查更新"}
-        </button>
-        {check && (
-          <div className="mt-4 space-y-2 font-body-sm text-body-sm text-on-surface">
-            <p>
-              最新：<span className="font-mono">{check.latest_version}</span> · 当前：
-              <span className="font-mono"> {check.current_version}</span>
-            </p>
-            {check.update_available ? (
-              <p className="text-secondary">有新版本可用。请从发布页或下方链接手动下载并验证后安装。</p>
-            ) : (
-              <p className="text-outline">已是最新（或清单版本不高于当前）。</p>
-            )}
-            {check.release_page && (
-              <p>
-                <a
-                  className="text-primary underline"
-                  href={check.release_page}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  打开发布说明
-                </a>
-              </p>
-            )}
-            {check.release_notes && <p className="text-on-surface-variant">{check.release_notes}</p>}
-            {check.assets && check.assets.length > 0 && (
-              <ul className="list-disc pl-5">
-                {check.assets.map((a) => (
-                  <li key={a.url}>
-                    <a
-                      className="text-primary underline"
-                      href={a.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {a.name}
-                    </a>
-                    {a.sha256 ? <span className="text-outline"> · sha256 见清单</span> : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
+      <section className="mb-8">
+        <h2 className="mb-2 font-body-md text-body-md font-medium text-on-surface">应用信息</h2>
+        <InfoTable rows={appRows} />
       </section>
 
-      <section className="mt-4 rounded-xl border border-outline-variant bg-surface-container-low p-4">
-        <h2 className="font-headline-sm text-headline-sm text-on-surface">启动提醒（可选）</h2>
-        <label className="mt-3 flex cursor-pointer items-center gap-2 font-body-md text-body-md">
-          <input
-            type="checkbox"
-            checked={!!session?.update_reminders}
-            onChange={(e) => void toggleReminders(e.target.checked)}
-          />
-          在概览页显示「可到关于页检查更新」提示（不会自动联网）
-        </label>
-        {saved && <p className="mt-2 text-sm text-secondary">{saved}</p>}
+      <section className="mb-8">
+        <h2 className="mb-2 font-body-md text-body-md font-medium text-on-surface">运行与安全边界</h2>
+        <div className="overflow-hidden rounded-xl border border-outline-variant bg-surface-container-lowest">
+          <ul className="divide-y divide-outline-variant">
+            {SECURITY_ITEMS.map((item) => (
+              <li key={item.title} className="flex gap-3 px-4 py-3.5">
+                <span className="material-symbols-outlined mt-0.5 text-[20px] text-on-surface-variant" aria-hidden="true">
+                  {item.icon}
+                </span>
+                <div>
+                  <p className="font-body-md text-body-md font-medium text-on-surface">{item.title}</p>
+                  <p className="mt-0.5 font-body-sm text-body-sm text-on-surface-variant">{item.detail}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
       </section>
 
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-        <p className="font-body-sm text-body-sm text-on-surface-variant">
-          用于本地排障与环境核对时，可复制当前版本摘要。
+      <section className="mb-8">
+        <h2 className="mb-2 font-body-md text-body-md font-medium text-on-surface">项目资料与许可</h2>
+        <InfoTable rows={projectRows} />
+      </section>
+
+      <label className="mb-8 flex cursor-pointer items-center gap-2 font-body-sm text-body-sm text-on-surface-variant">
+        <input
+          type="checkbox"
+          checked={!!session?.update_reminders}
+          onChange={(e) => void toggleReminders(e.target.checked)}
+        />
+        启动时在概览页提示可到关于页检查更新（不会自动联网）
+      </label>
+      {saved && <p className="-mt-6 mb-8 text-sm text-secondary">{saved}</p>}
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant pt-4">
+        <p className={`font-body-sm text-body-sm ${copied ? "text-secondary" : "text-on-surface-variant"}`}>
+          {copied || "用于本地排障与环境核对时，可复制当前版本摘要。"}
         </p>
-        <button
-          type="button"
-          className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
-          onClick={() => void copyVersion()}
-        >
-          复制版本信息
+        <button type="button" className={headerBtn} onClick={() => void copyVersion()}>
+          <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+            {copied ? "check" : "content_copy"}
+          </span>
+          {copied ? "已复制" : "复制版本信息"}
         </button>
       </div>
-    </StitchLayout>
+    </div>
   );
 }
