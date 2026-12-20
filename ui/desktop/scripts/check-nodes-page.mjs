@@ -169,7 +169,7 @@ try {
 
   await waitFor(() => {
     const text = document.body.textContent || "";
-    return text.includes("节点") && text.includes("当前出口") && text.includes("从 Clash 导入");
+    return text.includes("节点") && text.includes("当前出口") && text.includes("从 Clash 导入") && text.includes("全部节点");
   });
   // The crash happens after GET /api/nodes resolves, not on first paint.
   await new Promise((r) => setTimeout(r, 400));

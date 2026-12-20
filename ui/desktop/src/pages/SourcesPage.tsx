@@ -1,6 +1,8 @@
 import { FormEvent, forwardRef, useEffect, useId, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { PageHeader, StitchLayout } from "../components/StitchLayout";
 import { SecretLinkField } from "../components/SecretLinkField";
+import { StatusBadge } from "../components/StatusBadge";
 import { api, type Source } from "../api";
 import { formatSkipSummary, groupSkipDetails, summarizeIssues } from "../lib/skipSummary";
 
@@ -11,7 +13,7 @@ function formatFetchVia(v?: string): string {
 }
 
 function formatKind(kind: string): string {
-  if (kind === "subscription" || kind === "url") return "订阅地址";
+  if (kind === "subscription" || kind === "url") return "订阅 · 已脱敏";
   if (kind === "local" || kind === "file") return "本地文件";
   return kind;
 }
@@ -52,32 +54,34 @@ function shortenError(error: string): string {
 function sourceStatus(
   s: Source,
   updating: boolean,
-): { tone: "ok" | "warn" | "busy" | "fail"; icon: string; label: string } {
-  if (updating) return { tone: "busy", icon: "progress_activity", label: "刷新中" };
+): { tone: "ok" | "warn" | "busy" | "fail"; label: string } {
+  if (updating) return { tone: "busy", label: "刷新中" };
   if (s.error) {
     const keep = s.nodes.length > 0 ? "保留上次缓存，" : "";
     return {
       tone: "fail",
-      icon: "cancel",
       label: `刷新失败：${shortenError(s.error)}，${keep}不回退直连`,
     };
   }
   const skipped = s.skipped?.length ?? 0;
   if (skipped > 0) {
-    return { tone: "warn", icon: "warning", label: `部分跳过：${skipped} 个节点已跳过` };
+    return { tone: "warn", label: `部分跳过 ${skipped}` };
   }
   if (s.nodes.length === 0) {
-    return { tone: "warn", icon: "warning", label: "格式不支持：未检测到有效节点" };
+    return { tone: "warn", label: "格式不支持：未检测到有效节点" };
   }
-  return { tone: "ok", icon: "check_circle", label: "已导入" };
+  return { tone: "ok", label: "已导入" };
 }
 
-const STATUS_CLASS: Record<"ok" | "warn" | "busy" | "fail", string> = {
-  ok: "text-secondary",
-  warn: "text-amber-700 dark:text-amber-300",
-  busy: "text-on-surface-variant",
-  fail: "text-danger",
-};
+function skipTotals(sources: Source[]): { skipped: number; duplicate: number } {
+  let skipped = 0;
+  let duplicate = 0;
+  for (const s of sources) {
+    skipped += s.skipped?.length ?? 0;
+    duplicate += summarizeIssues(s.skipped)?.duplicate ?? 0;
+  }
+  return { skipped, duplicate };
+}
 
 const rowActionClass =
   "font-label-md text-label-md text-on-surface-variant transition-colors hover:text-on-surface disabled:opacity-40";
@@ -218,13 +222,20 @@ export function SourcesPage() {
   }
 
   const nodeTotal = sources.reduce((sum, s) => sum + s.nodes.length, 0);
+  const skips = skipTotals(sources);
+  const skipPhrase =
+    skips.duplicate > 0
+      ? `跳过 ${skips.duplicate} 个重复项`
+      : skips.skipped > 0
+        ? `跳过 ${skips.skipped} 个`
+        : "";
 
   return (
     <div>
       <StitchLayout
         icon="dns"
         title="来源"
-        subtitle={`${sources.length} 个来源 · 共 ${nodeTotal} 个可用节点`}
+        subtitle={`已导入 ${nodeTotal} 个节点${skipPhrase ? `，${skipPhrase}` : ""} · ${sources.length} 个来源 · 共 ${nodeTotal} 个可用节点`}
         actions={
           <>
             <button
@@ -264,10 +275,10 @@ export function SourcesPage() {
                 <tr>
                   <th className="px-4 py-2.5 font-medium">名称</th>
                   <th className="px-3 py-2.5 font-medium">类型</th>
-                  <th className="px-3 py-2.5 font-medium">节点数</th>
+                  <th className="px-3 py-2.5 font-medium">节点</th>
                   <th className="px-3 py-2.5 font-medium">最近刷新</th>
                   <th className="px-3 py-2.5 font-medium">状态</th>
-                  <th className="px-4 py-2.5 text-right font-medium">行操作</th>
+                  <th className="px-4 py-2.5 text-right font-medium">操作</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-outline-variant">
@@ -304,7 +315,10 @@ export function SourcesPage() {
           <span className="material-symbols-outlined mt-0.5 text-[16px] text-on-surface-variant">info</span>
           <span>
             点击「添加订阅」导入订阅地址、本地 YAML 或代理链接。所有订阅地址默认脱敏展示，仅保存在本地。
-            订阅抓取失败时保留上次节点，不会自动改用直连。
+            刷新失败时保留上次可用节点，不会自动改用直连。{" "}
+            <Link className="text-secondary underline" to="/nodes">
+              前往节点
+            </Link>
           </span>
         </p>
 
@@ -380,7 +394,7 @@ function SourceTableRows({
   onRemove,
 }: {
   source: Source;
-  status: { tone: "ok" | "warn" | "busy" | "fail"; icon: string; label: string };
+  status: { tone: "ok" | "warn" | "busy" | "fail"; label: string };
   open: boolean;
   canExpand: boolean;
   updating: boolean;
@@ -412,7 +426,7 @@ function SourceTableRows({
           </p>
         </td>
         <td className="whitespace-nowrap px-3 py-3">
-          <span className="inline-flex rounded-full border border-outline-variant bg-surface-container-low px-2 py-0.5 font-label-sm text-label-sm text-on-surface-variant">
+          <span className="inline-flex rounded-md bg-surface-container px-2 py-0.5 font-label-sm text-label-sm text-on-surface-variant">
             {formatKind(s.kind)}
           </span>
         </td>
@@ -421,13 +435,15 @@ function SourceTableRows({
           {formatUpdated(s.updated_at)}
         </td>
         <td className="min-w-[14rem] px-3 py-3">
-          <span className={`inline-flex items-start gap-1.5 ${STATUS_CLASS[status.tone]}`}>
-            <span className="material-symbols-outlined mt-0.5 shrink-0 text-[16px]">{status.icon}</span>
-            <span>{status.label}</span>
-          </span>
+          <StatusBadge tone={status.tone} label={status.label} />
         </td>
         <td className="whitespace-nowrap px-4 py-3">
           <div className="flex flex-nowrap justify-end gap-3">
+            {canExpand ? (
+              <button type="button" className={rowActionClass} onClick={onToggle}>
+                查看明细
+              </button>
+            ) : null}
             {s.kind === "url" && (
               <button type="button" disabled={updating} className={rowActionClass} onClick={onUpdate}>
                 {s.error ? "重试" : "刷新"}

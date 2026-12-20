@@ -22,10 +22,14 @@ import { formatRouteHopLabel, routeHasRelay } from "../lib/route";
 import { REGION_RULES, regionForNodeName } from "../lib/region";
 import { formatImportResult, skipSummaryParts } from "../lib/skipSummary";
 
-function sourceRegionLabel(row: NodeRow): string {
+function regionCode(row: NodeRow): string {
   const region = regionForNodeName(row.node.name);
-  const regionLabel = region.key === "OTHER" ? "未标记地区" : `${region.label}（人工标记）`;
-  return `${row.source_name} · ${regionLabel}`;
+  return region.key === "OTHER" ? "—" : region.key;
+}
+
+function regionManualLabel(row: NodeRow): string {
+  const region = regionForNodeName(row.node.name);
+  return region.key === "OTHER" ? "未标记地区" : `${region.label}（人工标记）`;
 }
 
 function delayCell(latency: string | undefined, testing: boolean): { text: string; fail: boolean } {
@@ -289,6 +293,7 @@ export function NodesWorkspace() {
       <StitchLayout
         icon="hub"
         title="节点"
+        subtitle={`全部节点 · ${nodes.length}`}
         actions={
           <>
             <OutlineBtn disabled={!!busy} onClick={() => void run("应用", api.apply)}>
@@ -718,18 +723,17 @@ export function NodesWorkspace() {
         <table className="w-full min-w-[44rem] text-left font-body-sm text-body-sm">
           <thead className="border-b border-outline-variant bg-surface-container-low font-label-md text-label-md text-on-surface-variant">
             <tr>
-              <th className="px-3 py-2">节点名称</th>
-              <th className="px-3 py-2">来源 / 地区标记</th>
-              <th className="px-3 py-2">协议</th>
+              <th className="px-3 py-2">节点</th>
+              <th className="px-3 py-2">地区</th>
               <th className="px-3 py-2">延迟</th>
               <th className="px-3 py-2">状态</th>
-              <th className="px-3 py-2">操作</th>
+              <th className="px-3 py-2 text-right">操作</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-outline-variant/60">
             {sorted.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-3 py-8 text-center text-outline">
+                <td colSpan={5} className="px-3 py-8 text-center text-outline">
                   {nodes.length === 0
                     ? "暂无节点。请先在来源页导入订阅，或从 Clash 导入。"
                     : "没有符合筛选条件的节点。"}
@@ -754,32 +758,37 @@ export function NodesWorkspace() {
                 >
                   <td className="px-3 py-2.5">
                     <div className="font-medium text-on-surface">{row.node.name}</div>
-                    {unlockChips.length > 0 || unlockProbeEnabled ? (
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                        {unlockChips.map((chip) => (
-                          <span
-                            key={chip}
-                            className="rounded-full border border-outline-variant bg-surface-container-low px-2 py-0.5 font-label-sm text-label-sm text-secondary"
-                          >
-                            {chip}
-                          </span>
-                        ))}
-                        <button
-                          type="button"
-                          disabled={listBusy}
-                          className="rounded-full border border-dashed border-outline-variant px-2 py-0.5 font-label-sm text-label-sm text-on-surface-variant hover:bg-surface-container-high"
-                          title="点击切换 Netflix 解锁标注（未解锁→已解锁→封禁→清除）"
-                          onClick={() =>
-                            void run("解锁标注", () => cycleNodeUnlock(row.node.id, "netflix", row.node.meta))
-                          }
+                    <div className="mt-0.5 font-body-sm text-body-sm text-on-surface-variant">
+                      {row.source_name}
+                      <span className="mx-1.5">·</span>
+                      <span className="font-mono-sm text-mono-sm">{row.node.type}</span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      {unlockChips.map((chip) => (
+                        <span
+                          key={chip}
+                          className="rounded-full border border-outline-variant bg-surface-container-low px-2 py-0.5 font-label-sm text-label-sm text-secondary"
                         >
-                          NF±
-                        </button>
-                      </div>
-                    ) : null}
+                          {chip}
+                        </span>
+                      ))}
+                      <button
+                        type="button"
+                        disabled={listBusy}
+                        className="rounded-full border border-dashed border-outline-variant px-2 py-0.5 font-label-sm text-label-sm text-on-surface-variant hover:bg-surface-container-high"
+                        title="点击切换 Netflix 解锁标注（未解锁→已解锁→封禁→清除）"
+                        onClick={() =>
+                          void run("解锁标注", () => cycleNodeUnlock(row.node.id, "netflix", row.node.meta))
+                        }
+                      >
+                        NF±
+                      </button>
+                    </div>
                   </td>
-                  <td className="px-3 py-2.5 text-on-surface-variant">{sourceRegionLabel(row)}</td>
-                  <td className="px-3 py-2.5 font-mono-sm text-mono-sm">{row.node.type}</td>
+                  <td className="px-3 py-2.5 text-on-surface-variant">
+                    <div className="font-mono-sm text-mono-sm text-on-surface">{regionCode(row)}</div>
+                    <div className="mt-0.5 font-label-sm text-label-sm">{regionManualLabel(row)}</div>
+                  </td>
                   <td className={["px-3 py-2.5 font-mono-sm text-mono-sm", delay.fail ? "text-danger" : ""].join(" ")}>
                     {delay.text}
                   </td>
@@ -792,7 +801,7 @@ export function NodesWorkspace() {
                     ) : null}
                   </td>
                   <td className="px-3 py-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
                       {chainMode && (
                         <button
                           type="button"
@@ -868,9 +877,14 @@ export function NodesWorkspace() {
         </table>
       </div>
 
-      <p className="mt-4 font-body-sm text-body-sm text-on-surface-variant">
-        提示：地区标签为来源自带或人工标记，不代表实测出口位置；切换节点后需在顶部或概览「应用配置」才可生效。无链路时默认
-        MATCH,REJECT，失败不回退直连。
+      <p className="mt-4 flex items-start gap-2 rounded-xl border border-outline-variant bg-surface-container-low px-3 py-2.5 font-body-sm text-body-sm text-on-surface-variant">
+        <span className="material-symbols-outlined mt-0.5 text-[16px]" aria-hidden>
+          info
+        </span>
+        <span>
+          选择节点会保存出口选择，不会在测速时切换当前出口。地区标签为来源自带或人工标记，不代表实测出口位置；切换节点后需在顶部或概览「应用配置」才可生效。无链路时默认
+          MATCH,REJECT，失败不回退直连。不展示节点服务器完整 IP。
+        </span>
       </p>
     </div>
   );
