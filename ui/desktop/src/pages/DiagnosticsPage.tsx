@@ -11,6 +11,7 @@ import {
   type Status,
 } from "../api";
 import { useAdvanced } from "../lib/advanced";
+import { coreShaLabel, formatDiagnosticChain } from "../lib/diagnosticChain";
 import { buildDiagnosticSummary, redactDiagnosticText } from "../lib/diagnosticSummary";
 import { formatCoreVersion, formatDelayLabel } from "../lib/format";
 
@@ -270,6 +271,7 @@ export function DiagnosticsPage() {
   const [stepBusy, setStepBusy] = useState(false);
   const [copyHint, setCopyHint] = useState("");
   const [liveStatus, setLiveStatus] = useState<Status | null>(null);
+  const [coreSetup, setCoreSetup] = useState<string>("");
   const ready = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const runGen = useRef(0);
@@ -286,6 +288,10 @@ export function DiagnosticsPage() {
         setLiveStatus(s);
       })
       .catch(() => {});
+    void api
+      .desktopSetup()
+      .then((s) => setCoreSetup(s.core ?? ""))
+      .catch(() => setCoreSetup(""));
   }, []);
 
   useEffect(() => {
@@ -677,9 +683,11 @@ export function DiagnosticsPage() {
         title: "结账失败 / checkout",
         steps: [
           {
-            title: "规则与住宅出口",
+            title: advanced ? "规则与住宅出口" : "规则与固定落地",
             ok: true,
-            detail: "占位：检查 route_domains 预设与活跃住宅槽（P5.2 一键修复）",
+            detail: advanced
+              ? "占位：检查 route_domains 预设与活跃住宅槽（P5.2 一键修复）"
+              : "占位：检查 route_domains 预设与当前固定落地（P5.2 一键修复）",
           },
         ],
         summary: "静态症状芯片；完整排障待 benchmark + 规则片 API。",
@@ -715,6 +723,15 @@ export function DiagnosticsPage() {
   const stepFailed = steps.filter((s) => s.state === "fail").length;
   const progressPct = Math.round((stepDone / 4) * 100);
   const listen = listenLabel(liveStatus);
+  const coreAlive = !!liveStatus?.core.controller_alive;
+  const chainLabel = formatDiagnosticChain(liveStatus?.applied_hops, advanced, coreAlive);
+  const dnsStep = steps.find((s) => s.id === "dns");
+  const dnsPathValue =
+    dnsStep && (dnsStep.state === "ok" || dnsStep.state === "fail")
+      ? dnsStep.detail
+      : dns === "关闭 (P0)"
+        ? "未检查"
+        : dns;
   const progressLead = stepBusy
     ? "检查进行中"
     : stepDone === 0
@@ -728,7 +745,7 @@ export function DiagnosticsPage() {
       <StitchLayout
         icon="stethoscope"
         title="诊断"
-        subtitle="围绕本机 Mihomo 核心、连通性与当前出口链路的分步检查"
+        subtitle="本机核心、认证监听与当前链路。失败不回退直连。"
         actions={
           <>
             <button
@@ -746,7 +763,7 @@ export function DiagnosticsPage() {
               onClick={() => void runStepCheck()}
             >
               <span className="material-symbols-outlined text-[16px]">play_arrow</span>
-              开始诊断
+              {steps.some((s) => s.state !== "idle") ? "重新检查" : "开始检查"}
             </button>
           </>
         }
@@ -756,6 +773,43 @@ export function DiagnosticsPage() {
           {copyHint || syncHint}
         </p>
       )}
+
+      <section aria-label="本机与环境" className="mb-6">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-title-lg text-title-lg text-on-surface">本机与环境</h2>
+        </div>
+        <dl className="divide-y divide-outline-variant/60 border-y border-outline-variant/60">
+          <DiagRow label="本机核心" value={coreAlive ? "运行中" : "未运行"} />
+          <DiagRow label="认证监听" value={coreAlive ? listen : "未监听"} />
+          <DiagRow label="随包核心 SHA-256" value={coreShaLabel(coreSetup)} />
+          <DiagRow label="未匹配流量" value="MATCH,REJECT" />
+          <DiagRow label="链路" value={chainLabel} />
+          <DiagRow label="DNS 路径" value={dnsPathValue} />
+          <DiagRow label="高级功能" value={advanced ? "已开启" : "已关闭"} />
+        </dl>
+        <aside className="mt-4 flex items-start gap-2 rounded-lg border border-outline-variant/60 bg-surface-container-low px-3 py-2.5">
+          <span className="material-symbols-outlined mt-0.5 text-[18px] text-on-surface-variant" aria-hidden>
+            info
+          </span>
+          <p className="font-body-sm text-body-sm text-on-surface-variant">
+            出口与已确认值不一致时会阻止本次启动，不会回退直连。
+          </p>
+        </aside>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Link
+            to="/profiles"
+            className="inline-flex rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+          >
+            查看环境
+          </Link>
+          <Link
+            to="/rules-dns"
+            className="inline-flex rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+          >
+            规则与 DNS
+          </Link>
+        </div>
+      </section>
 
       <section
         aria-label="诊断进度概览"
@@ -1158,6 +1212,15 @@ export function DiagnosticsPage() {
           </select>
         </div>
       </section>
+    </div>
+  );
+}
+
+function DiagRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between gap-4 py-3">
+      <dt className="font-body-sm text-body-sm text-on-surface-variant">{label}</dt>
+      <dd className="max-w-[70%] truncate text-right font-body-sm text-body-sm font-medium text-on-surface">{value}</dd>
     </div>
   );
 }

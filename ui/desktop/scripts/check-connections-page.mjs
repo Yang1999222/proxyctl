@@ -1,5 +1,5 @@
 /**
- * UI regression: /connections search, transport, duration, details, and redaction.
+ * UI regression: /connections table, refresh, disconnect, empty states, and redaction.
  */
 import { createServer } from "vite";
 import { Window } from "happy-dom";
@@ -13,6 +13,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const FULL_IP = "203.0.113.45";
 const PROCESS_PATH = "C:\\\\Program Files\\\\Secret Browser\\\\browser.exe";
 const USERNAME = "proxy-user-must-not-render";
+const LOCAL_UNIX_PATH = "/home/secret-user/.config/browser";
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -75,10 +76,21 @@ function installDom() {
   return window;
 }
 
+function buttonText(el) {
+  return (el.textContent || "").replace(/\s+/g, "");
+}
+
+const closed = [];
+
 function mockFetch({ failConnections = false, coreAlive = true } = {}) {
   const started = new Date(Date.now() - 125000).toISOString();
-  const fetchImpl = async (input) => {
+  const fetchImpl = async (input, init = {}) => {
     const url = String(input);
+    const method = (init.method || "GET").toUpperCase();
+    if (url.includes("/api/connections") && method === "DELETE") {
+      closed.push(url);
+      return jsonResponse({ ok: true });
+    }
     if (url.includes("/api/connections") && !url.includes("/api/chain-map")) {
       if (!coreAlive) {
         return jsonResponse({ error: "core not running" }, 400);
@@ -118,6 +130,19 @@ function mockFetch({ failConnections = false, coreAlive = true } = {}) {
               host: FULL_IP,
               network: "udp",
               destinationPort: "53",
+            },
+          },
+          {
+            id: "conn-demo-03",
+            upload: 8,
+            download: 8,
+            start: started,
+            chains: [LOCAL_UNIX_PATH],
+            metadata: {
+              host: PROCESS_PATH.replaceAll("\\\\", "\\"),
+              network: "tcp",
+              destinationPort: "443",
+              processPath: PROCESS_PATH,
             },
           },
         ],
@@ -205,83 +230,73 @@ async function cleanup(ctx) {
   ctx.window.close();
 }
 
+closed.length = 0;
 const success = await renderApp({ failConnections: false, coreAlive: true });
 try {
   await waitFor(() => {
     const text = document.body.textContent || "";
-    return (
-      text.includes("api.example.com:443") &&
-      text.includes("传输") &&
-      text.includes("时长") &&
-      text.includes("会话 ID") &&
-      text.includes("conn-demo-01")
-    );
+    return text.includes("api.example.com:443") && text.includes("协议") && text.includes("链路");
   });
 
-  const beforeSearch = document.body.textContent || "";
+  const before = document.body.textContent || "";
   for (const need of [
-    "TCP",
-    "UDP",
-    "会话 ID",
-    "conn-demo-01",
-    "实际出口链路",
+    "活跃连接 · 3",
     "目标",
-    "规则与出口",
-    "geosite:openai",
-    "match → REJECT",
-    "127.0.0.1:50390",
+    "协议",
+    "链路",
+    "HTTPS",
+    "UDP",
+    "新加坡 01",
+    "REJECT",
+    "刷新",
     "断开全部",
+    "检查连接",
+    "127.0.0.1:50390",
   ]) {
-    if (!beforeSearch.includes(need)) {
-      throw new Error(`missing ${need} in ${JSON.stringify(beforeSearch.slice(0, 600))}`);
+    if (!before.includes(need)) {
+      throw new Error(`missing ${need} in ${JSON.stringify(before.slice(0, 600))}`);
     }
   }
-  if (!/00:02:\d{2}/.test(beforeSearch)) {
-    throw new Error(`missing duration column: ${JSON.stringify(beforeSearch.slice(0, 400))}`);
+  const headers = [...document.querySelectorAll("th")].map((th) => (th.textContent || "").trim());
+  if (headers.join("|") !== "目标|协议|链路|操作") {
+    throw new Error(`unexpected table headers: ${headers.join("|")}`);
   }
-  for (const leak of [FULL_IP, "Secret Browser", "browser.exe", USERNAME, "DIRECT", "processPath", "来源进程"]) {
-    if (beforeSearch.includes(leak)) {
+  for (const leak of [
+    FULL_IP,
+    "Secret Browser",
+    "browser.exe",
+    USERNAME,
+    "DIRECT",
+    "processPath",
+    "来源进程",
+    "secret-user",
+    LOCAL_UNIX_PATH,
+    PROCESS_PATH,
+  ]) {
+    if (before.includes(leak)) {
       throw new Error(`connections page leaked ${leak}`);
     }
   }
-  if (beforeSearch.includes(PROCESS_PATH)) {
-    throw new Error("connections page leaked process path");
-  }
-  if (!beforeSearch.includes("203.0.113.0/24")) {
+  if (!before.includes("203.0.113.0/24")) {
     throw new Error("expected masked destination IP in table");
   }
-  const search = document.querySelector('input[type="search"]');
-  if (!search) throw new Error("missing search box");
-  if ((search.getAttribute("placeholder") || "").includes("进程")) {
-    throw new Error("search placeholder must not invite process-path lookup");
+  if (!before.includes("[redacted-path]")) {
+    throw new Error("expected local path to be masked");
   }
 
-  const detailBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "详情");
-  if (!detailBtn) throw new Error("missing details button");
-  detailBtn.click();
-  await waitFor(() => (document.body.textContent || "").includes("连接详情"));
-  const afterDetail = document.body.textContent || "";
-  for (const leak of [FULL_IP, "Secret Browser", "browser.exe", USERNAME, PROCESS_PATH]) {
-    if (afterDetail.includes(leak)) {
-      throw new Error(`connection detail leaked ${leak}`);
-    }
-  }
+  const refresh = [...document.querySelectorAll("button")].find((b) => buttonText(b).endsWith("刷新"));
+  if (!refresh) throw new Error("missing refresh button");
 
-  const valueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
-  if (!valueSetter) throw new Error("missing input value setter");
-  valueSetter.call(search, "openai");
-  const propsKey = Object.keys(search).find((k) => k.startsWith("__reactProps"));
-  const props = propsKey ? search[propsKey] : null;
-  if (props?.onChange) {
-    props.onChange({ target: search, currentTarget: search });
-  } else {
-    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  const disconnect = [...document.querySelectorAll("button")].find((b) => buttonText(b) === "断开");
+  if (!disconnect) throw new Error("missing per-row disconnect");
+  disconnect.click();
+  await waitFor(() => closed.some((u) => u.includes("/api/connections/")));
+
+  const check = [...document.querySelectorAll("a")].find((a) => (a.textContent || "").includes("检查连接"));
+  if (!check || check.getAttribute("href") !== "/diagnostics") {
+    throw new Error("检查连接 must link to diagnostics");
   }
-  await waitFor(() => {
-    const text = document.body.textContent || "";
-    return text.includes("当前 1 条活跃连接") && text.includes("api.example.com:443") && !text.includes("203.0.113.0/24");
-  });
-  console.log("connections page rendered search, transport, duration, and details");
+  console.log("connections page rendered table, refresh, disconnect, and redaction");
 } catch (err) {
   console.error(err);
   process.exitCode = 1;

@@ -17,6 +17,9 @@ const SECRET_TOKEN = "diag-token-must-not-leak";
 const FULL_IPV4 = "203.0.113.77";
 const FULL_IPV6 = "2001:db8:abcd:12:3456:789a:bcde:f012";
 const LOOPBACK = "127.0.0.1";
+const RESIDENTIAL_HOP = "美国住宅 A";
+const ENTRY_HOP = "香港 01";
+const LOCAL_CORE_PATH = "C:\\\\Program Files\\\\proxyctl\\\\mihomo.exe";
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -141,6 +144,7 @@ const state = {
   coreAlive: false,
   hangStatus: false,
   leakOnCheck: false,
+  advanced: false,
   statusCalls: 0,
   checkCalls: 0,
 };
@@ -168,10 +172,10 @@ function mockFetch() {
       });
 
     if (url.includes("/api/desktop/session")) {
-      return jsonResponse({ restore_core_on_launch: false, advanced_features: false });
+      return jsonResponse({ restore_core_on_launch: false, advanced_features: !!state.advanced });
     }
     if (url.includes("/api/desktop/setup")) {
-      return jsonResponse({ windows: true, needs_init: false, core: "missing" });
+      return jsonResponse({ windows: true, needs_init: false, core: "verified" });
     }
     if (url.includes("/api/desktop/shortcut")) {
       return jsonResponse({ windows: true, present: false });
@@ -213,6 +217,12 @@ function mockFetch() {
         port: 17890,
         revision: 1,
         sources: 0,
+        applied_hops: state.coreAlive
+          ? [
+              { name: ENTRY_HOP, type: "ss", role: "transit" },
+              { name: RESIDENTIAL_HOP, type: "socks5", role: "exit" },
+            ]
+          : [],
       });
     }
     if (url.includes("/api/check")) {
@@ -281,13 +291,19 @@ try {
   await waitFor(() => (document.body.textContent || "").includes("复制诊断摘要"), 5000, "diagnostics page");
   const text0 = document.body.textContent || "";
   for (const keep of [
-    "围绕本机 Mihomo 核心、连通性与当前出口链路的分步检查",
+    "本机与环境",
+    "本机核心",
+    "认证监听",
+    "随包核心 SHA-256",
+    "MATCH,REJECT",
+    "DNS 路径",
     "症状排查",
     "系统代理提示",
     "高级功能",
-    "开始诊断",
+    "开始检查",
     "无法连接",
     "异常时链路默认 REJECT 阻断",
+    "不会回退直连",
   ]) {
     if (!text0.includes(keep)) throw new Error(`missing ${keep}`);
   }
@@ -295,9 +311,20 @@ try {
   if (text0.includes("直连模式") || text0.includes("MATCH,DIRECT")) {
     throw new Error("diagnostics page must not offer a direct mode");
   }
+  if (text0.includes(RESIDENTIAL_HOP)) {
+    throw new Error("residential hop name visible while advanced is off");
+  }
+  if (text0.includes(LOCAL_CORE_PATH) || text0.includes("mihomo.exe") || text0.includes("Program Files")) {
+    throw new Error("diagnostics page leaked a local core path");
+  }
+
+  function clickCheck() {
+    if (hasButton("开始检查")) return clickButton("开始检查");
+    return clickButton("重新检查");
+  }
 
   state.hangStatus = true;
-  clickButton("开始诊断");
+  clickCheck();
   await waitFor(() => hasButton("停止检查"), 3000, "stop button");
   const mid = document.body.textContent || "";
   if (!mid.includes("检查进行中")) throw new Error("expected in-progress copy");
@@ -310,10 +337,10 @@ try {
 
   state.coreAlive = false;
   state.leakOnCheck = false;
-  clickButton("开始诊断");
+  clickCheck();
   await waitFor(
     () =>
-      hasButton("开始诊断") &&
+      (hasButton("开始检查") || hasButton("重新检查")) &&
       hasButton("重试此项") &&
       (document.body.textContent || "").includes("已完成 4 / 4"),
     5000,
@@ -346,7 +373,7 @@ try {
 
   state.leakOnCheck = true;
   state.coreAlive = true;
-  clickButton("开始诊断");
+  clickCheck();
   await waitFor(() => (document.body.textContent || "").includes("失败"), 5000, "leaky check failed");
   copied = "";
   clickButton("复制诊断摘要");
@@ -365,8 +392,40 @@ try {
   if (pageText.includes("socks5://diag-user")) {
     throw new Error(`proxy userinfo leaked on page: ${pageText}`);
   }
+  if (pageText.includes(RESIDENTIAL_HOP)) {
+    throw new Error("residential hop name visible after checks while advanced is off");
+  }
+  if (!pageText.includes("住宅落地") || !pageText.includes(ENTRY_HOP)) {
+    throw new Error("advanced-off chain should hide the residential hop name and keep the entry hop");
+  }
 
   console.log("diagnostics page stop/copy/retry and summary redaction passed");
+
+  try {
+    reactRoot?.unmount();
+  } catch {}
+  document.body.innerHTML = '<div id="root"></div>';
+  state.coreAlive = true;
+  state.advanced = true;
+  state.leakOnCheck = false;
+  reactRoot = createRoot(document.getElementById("root"));
+  reactRoot.render(
+    React.createElement(
+      React.StrictMode,
+      null,
+      React.createElement(
+        MemoryRouter,
+        { initialEntries: ["/diagnostics"] },
+        React.createElement(ThemeProvider, null, React.createElement(App)),
+      ),
+    ),
+  );
+  await waitFor(() => (document.body.textContent || "").includes(RESIDENTIAL_HOP), 5000, "advanced-on hop name");
+  const advancedText = document.body.textContent || "";
+  if (!advancedText.includes(ENTRY_HOP) || !advancedText.includes("已开启")) {
+    throw new Error("advanced-on diagnostics should show the applied chain and enabled advanced flag");
+  }
+  console.log("diagnostics shows residential hop names when advanced is on");
 } catch (err) {
   console.error(err);
   process.exitCode = 1;
