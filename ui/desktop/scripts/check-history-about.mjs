@@ -157,6 +157,12 @@ try {
   history = await renderPath(vite, "/history");
   await waitFor(() => (document.body.textContent || "").includes("当前安装版本"));
   await waitFor(() => (document.body.textContent || "").includes("新增"));
+  // App info arrives after the first paint. "当前安装版本" is already on screen
+  // with "—" and the v1.19.x fallback, so wait for the mocked /api/desktop/app values.
+  await waitFor(() => {
+    const text = document.body.textContent || "";
+    return text.includes("0.0.0-dev") && text.includes("v1.19.34");
+  });
   const historyText = document.body.textContent || "";
   for (const needle of [
     "更新记录",
@@ -195,6 +201,12 @@ try {
 
   about = await renderPath(vite, "/about");
   await waitFor(() => (document.body.textContent || "").includes("应用名称"));
+  // "应用名称" is static. Core compat, OS, and arch stay on the fallback until
+  // /api/desktop/app resolves (core shows Mihomo v1.19.x, version/OS/arch show "—").
+  await waitFor(() => {
+    const text = document.body.textContent || "";
+    return text.includes("v1.19.34") && text.includes("windows") && text.includes("amd64");
+  });
   const aboutText = document.body.textContent || "";
   for (const needle of [
     "关于",
