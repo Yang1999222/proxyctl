@@ -40,16 +40,12 @@ export function statusBadge(account: AIAccountView): { tone: StatusTone; label: 
     case "blocked":
       return { tone: "fail", label: "已拦截" };
     case "pending_client":
-      return { tone: "warn", label: account.launch_method === "claude_code" ? "待适配" : "待验证" };
+      return { tone: "warn", label: account.launch_method === "claude_code" ? "客户端待适配" : "客户端待验证" };
     case "unbound":
       return { tone: "warn", label: "待配置" };
     default:
       return { tone: "idle", label: "待启动" };
   }
-}
-
-export function needsAttention(account: AIAccountView): boolean {
-  return account.status === "blocked" || account.status === "unbound" || account.status === "pending_client";
 }
 
 export const STATUS_FILTERS: { value: string; label: string }[] = [
@@ -61,6 +57,26 @@ export const STATUS_FILTERS: { value: string; label: string }[] = [
   { value: "pending_client", label: "待验证" },
   { value: "unbound", label: "待配置" },
 ];
+
+export function accountTitle(account: AIAccountView): string {
+  return `${account.name} · ${platformLabel(account.platform)}`;
+}
+
+export type AccountPrimaryAction = {
+  id: "launch" | "compat" | "bind" | "view" | "blocked" | "browser";
+  label: string;
+};
+
+export function primaryAction(account: AIAccountView): AccountPrimaryAction {
+  if (account.status === "running") return { id: "view", label: "查看" };
+  if (account.status === "unbound" || !account.profile_bound) return { id: "bind", label: "去绑定" };
+  if (account.status === "pending_client" || account.launch_method !== "browser") {
+    return { id: "compat", label: "检查兼容性" };
+  }
+  if (account.status === "blocked") return { id: "blocked", label: "查看原因" };
+  if (account.launch_ready) return { id: "launch", label: "启动" };
+  return { id: "browser", label: "改用独立浏览器" };
+}
 
 export type AccountForm = {
   name: string;
