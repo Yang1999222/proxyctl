@@ -401,7 +401,11 @@ try {
       text.includes("运行环境") &&
       text.includes("端口") &&
       text.includes("env-work-us") &&
-      text.includes("env-shop-jp")
+      text.includes("env-shop-jp") &&
+      text.includes("工作主账号") &&
+      text.includes("出口国家") &&
+      text.includes("固定 IPv4") &&
+      text.includes("审计")
     );
   });
 
@@ -451,7 +455,8 @@ try {
   if (!pageText.includes("分级确认与影响说明") || !pageText.includes("删除环境（高危确认）")) {
     throw new Error("graded confirmation notes missing");
   }
-  if (!pageText.includes("出口国家") || !pageText.includes("固定 IPv4")) {
+  const readyText = document.body.textContent || "";
+  if (!readyText.includes("出口国家") || !readyText.includes("固定 IPv4")) {
     throw new Error("country/IP policy summary missing");
   }
 
