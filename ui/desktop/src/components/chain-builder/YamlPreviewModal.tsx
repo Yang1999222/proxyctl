@@ -48,7 +48,7 @@ export function YamlPreviewModal({ open, yaml, onClose }: YamlPreviewModalProps)
         <div className="mb-3 flex items-center justify-between gap-3">
           <div>
             <h3 id="yaml-preview-title" className="font-title-lg text-title-lg text-on-surface">
-              完整 YAML 预览
+              配置摘要
             </h3>
             <p className="mt-0.5 font-label-sm text-label-sm text-on-surface-variant">
               仅展示脱敏后的结构化配置片段（已隐藏密码、UUID 与订阅密钥）

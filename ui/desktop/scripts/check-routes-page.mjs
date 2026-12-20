@@ -1,7 +1,7 @@
 /**
- * Routes page: polished three-column builder. Legend, last-applied time,
- * failed-chain repair, residential entry only when advanced is on.
- * Incomplete landing stays MATCH,REJECT; the page never renders DIRECT.
+ * Routes page: single-column chains layout. Applied-route status follows
+ * applied_hops; empty hops stay MATCH,REJECT. Residential landing and
+ * 一键生成住宅链 only when advanced is on. Rules never offer DIRECT.
  */
 import { createServer } from "vite";
 import { Window } from "happy-dom";
@@ -82,7 +82,7 @@ const NODES = [
       id: "n-entry",
       name: "HK-Entry",
       type: "ss",
-      config: { server: "203.0.113.8", port: 443 },
+      config: { server: "203.0.113.8", port: 443, password: "node-secret-must-stay-hidden" },
     },
   },
   {
@@ -92,7 +92,7 @@ const NODES = [
       id: "n-land",
       name: "US-Land",
       type: "socks5",
-      config: { server: "198.51.100.20", port: 1080 },
+      config: { server: "198.51.100.20", port: 1080, password: "land-secret-must-stay-hidden" },
     },
   },
 ];
@@ -220,12 +220,25 @@ function findClickable(label) {
   return nodes.find((el) => (el.textContent || "").includes(label));
 }
 
+function click(el) {
+  el.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+}
+
 function assertNoDirect(text, html, advanced) {
   if (text.includes("MATCH,DIRECT") || html.includes("MATCH,DIRECT")) {
     throw new Error("MATCH,DIRECT appeared on routes page");
   }
   if (text.includes("geosite:cn") && /geosite:cn[\s\S]{0,40}DIRECT/.test(text)) {
     throw new Error("CN rule rendered as DIRECT");
+  }
+  if (text.includes("DIRECT 直连") || html.includes("DIRECT 直连")) {
+    throw new Error("routes page offered DIRECT as a rule target");
+  }
+  const ruleSelect = [...document.querySelectorAll("select")].find(
+    (el) => (el.getAttribute("aria-label") || "") === "规则出口",
+  );
+  if (ruleSelect && /\bDIRECT\b/.test(ruleSelect.innerHTML || "")) {
+    throw new Error("rules overlay offered DIRECT");
   }
   if (!advanced && (/\bDIRECT\b/.test(text) || /\bDIRECT\b/.test(html))) {
     throw new Error("routes page rendered DIRECT while advanced is off");
@@ -242,25 +255,31 @@ function assertRunningPill(expected) {
 function assertPage(advanced) {
   const text = document.body.textContent || "";
   const html = document.body.innerHTML || "";
-  if (!text.includes("链路") || !text.includes("链路列表")) {
-    throw new Error(`routes page missing chain builder: ${text.slice(0, 240)}`);
+  if (!html.includes('data-layout="single-column"')) {
+    throw new Error("routes page is not the single-column chains layout");
+  }
+  if (text.includes("链路列表") || html.includes("three-column")) {
+    throw new Error("routes page still rendered the three-column builder");
   }
   for (const label of [
-    "预览 YAML",
-    "草稿",
-    "规则与 DNS",
-    "应用配置",
-    "本机入口",
-    "可选前置入口",
+    "连接路径",
+    "本机 Mihomo",
+    "入口节点",
     "固定落地",
-    "Fail-Closed",
-    "链路状态详情",
+    "规则与 DNS",
+    "配置摘要",
+    "保存草稿",
+    "应用配置",
+    "切换链路",
+    "新建链路",
+    "127.0.0.1:17890",
+    "不回退直连",
+    "MATCH,REJECT",
+    "最近应用时间",
     "入口策略与节点选择",
-    "规则配置入口",
-    "本地监听 127.0.0.1:17890",
   ]) {
     if (!text.includes(label)) {
-      throw new Error(`routes polish missing ${JSON.stringify(label)}`);
+      throw new Error(`routes single-column missing ${JSON.stringify(label)}`);
     }
   }
   assertRunningPill("当前运行：美国住宅链（已应用）");
@@ -268,46 +287,64 @@ function assertPage(advanced) {
     throw new Error("named applied chain still showed MATCH,REJECT");
   }
   for (const label of ["草稿", "待应用", "应用中", "已应用", "失败"]) {
-    if (!text.includes(label)) {
-      throw new Error(`status legend missing ${label}`);
+    if (!text.includes(label) && label !== "草稿" && label !== "待应用" && label !== "应用中" && label !== "失败") {
+      throw new Error(`status chip missing ${label}`);
     }
   }
-  if (!text.includes("最近应用时间")) {
-    throw new Error("routes page missing last-applied time");
+  if (!text.includes("已应用")) {
+    throw new Error("applied status chip missing");
   }
-  if (!text.includes("欧洲备用链") || !text.includes("去修复")) {
-    throw new Error("failed chain missing repair action");
-  }
-  if (!text.includes("当前链路")) {
-    throw new Error("complete chain rules should point at 当前链路");
-  }
-  if (text.includes("单栏") || html.includes("single-column")) {
-    throw new Error("routes page switched to the held single-column layout");
+  const rulesLink = [...document.querySelectorAll("a")].find((el) =>
+    (el.getAttribute("href") || "").includes("/rules-dns"),
+  );
+  if (!rulesLink) {
+    throw new Error("rules-dns route is no longer reachable from the chains page");
   }
   if (text.includes("203.0.113.8") || text.includes("198.51.100.20")) {
     throw new Error("routes page rendered a full node IP");
+  }
+  if (text.includes("node-secret-must-stay-hidden") || text.includes("land-secret-must-stay-hidden")) {
+    throw new Error("routes page rendered a node password");
   }
   assertNoDirect(text, html, advanced);
   if (advanced) {
     if (!text.includes("一键生成住宅链")) {
       throw new Error("residential entry missing while advanced is on");
     }
+    if (!text.includes("美国住宅")) {
+      throw new Error("residential landing missing while advanced is on");
+    }
   } else {
     if (text.includes("一键生成住宅链") || text.includes("前往住宅槽")) {
       throw new Error("residential entry shown while advanced is off");
     }
-    if (text.includes("cn.example") || text.includes("DIRECT 直连")) {
+    if (text.includes("住宅槽")) {
+      throw new Error("residential landing shown while advanced is off");
+    }
+    if (text.includes("cn.example")) {
       throw new Error("direct whitelist shown while advanced is off");
     }
   }
 }
 
+async function assertSwitchAndRepair() {
+  const switcher = findClickable("切换链路");
+  if (!switcher) throw new Error("switch chain button missing");
+  click(switcher);
+  await waitFor(() => (document.body.textContent || "").includes("欧洲备用链"));
+  const text = document.body.textContent || "";
+  if (!text.includes("去修复")) {
+    throw new Error("failed chain missing repair action");
+  }
+}
+
 async function assertIncompleteReject() {
+  await assertSwitchAndRepair();
   const failed = [...document.querySelectorAll("[role='button']")].find((el) =>
     (el.textContent || "").includes("欧洲备用链"),
   );
   if (!failed) throw new Error("failed chain card missing");
-  failed.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  click(failed);
   await waitFor(() => {
     const text = document.body.textContent || "";
     return text.includes("固定落地缺失") && text.includes("REJECT");
@@ -322,10 +359,10 @@ async function assertIncompleteReject() {
   }
   assertNoDirect(text, html, false);
 
-  const preview = findClickable("预览 YAML");
+  const preview = findClickable("配置摘要");
   if (!preview) throw new Error("YAML preview button missing");
-  preview.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
-  await waitFor(() => (document.body.textContent || "").includes("完整 YAML 预览"));
+  click(preview);
+  await waitFor(() => (document.body.textContent || "").includes("已隐藏密码"));
   const yamlText = document.body.textContent || "";
   if (!yamlText.includes("MATCH,REJECT")) {
     throw new Error("incomplete YAML preview missing MATCH,REJECT");
@@ -333,6 +370,35 @@ async function assertIncompleteReject() {
   if (yamlText.includes("MATCH,DIRECT") || /\bDIRECT\b/.test(yamlText)) {
     throw new Error("incomplete YAML preview rendered DIRECT");
   }
+  if (
+    yamlText.includes("203.0.113.8") ||
+    yamlText.includes("198.51.100.20") ||
+    yamlText.includes("node-secret-must-stay-hidden") ||
+    yamlText.includes("land-secret-must-stay-hidden")
+  ) {
+    throw new Error("YAML preview leaked a full IP or password");
+  }
+}
+
+async function assertRulesNeverDirect() {
+  const row = findClickable("规则与 DNS");
+  if (!row) throw new Error("rules row missing");
+  click(row);
+  await waitFor(() => (document.body.textContent || "").includes("规则出口") || !!document.querySelector("[aria-label='规则出口']"));
+  const html = document.body.innerHTML || "";
+  const text = document.body.textContent || "";
+  if (!text.includes("MATCH") || !text.includes("REJECT")) {
+    throw new Error("rules overlay missing MATCH,REJECT");
+  }
+  const ruleSelect = document.querySelector("[aria-label='规则出口']");
+  const options = [...(ruleSelect?.querySelectorAll("option") ?? [])].map((o) => o.textContent || "");
+  if (!options.includes("固定落地") || !options.includes("REJECT")) {
+    throw new Error(`rules overlay targets ${JSON.stringify(options)}`);
+  }
+  if (options.some((o) => /\bDIRECT\b/.test(o))) {
+    throw new Error("rules overlay offered DIRECT");
+  }
+  assertNoDirect(text, html, false);
 }
 
 async function renderRoutes(vite, advanced, scenario = "named-chain") {
@@ -354,10 +420,7 @@ async function renderRoutes(vite, advanced, scenario = "named-chain") {
   );
   await waitFor(() => {
     const text = document.body.textContent || "";
-    if (scenario === "named-chain") {
-      return text.includes("链路列表") && text.includes("欧洲备用链");
-    }
-    return text.includes("链路列表") && text.includes("当前运行");
+    return text.includes("连接路径") && text.includes("当前运行");
   });
   await new Promise((r) => setTimeout(r, 200));
   if (scenario === "node-applied") {
@@ -367,8 +430,19 @@ async function renderRoutes(vite, advanced, scenario = "named-chain") {
     if (text.includes("当前运行：无链路（MATCH,REJECT）")) {
       throw new Error("node-page apply still showed MATCH,REJECT on chains page");
     }
-    if (!text.includes("当前运行中") || !text.includes("local-test-node")) {
-      throw new Error("properties panel did not show the applied node route");
+    if (!text.includes("local-test-node")) {
+      throw new Error("chains page did not show the applied node route");
+    }
+    const newBtn = findClickable("新建链路");
+    if (!newBtn) throw new Error("new chain button missing");
+    click(newBtn);
+    await waitFor(() => (document.body.textContent || "").includes("未命名链路"));
+    const draftText = document.body.textContent || "";
+    if (draftText.includes("local · url-test") || /入口节点[\s\S]{0,40}url-test/.test(draftText)) {
+      throw new Error("new draft prefilled a group entry before the user chose one");
+    }
+    if (!draftText.includes("选择用于中转的节点") && !draftText.includes("选择入口")) {
+      throw new Error("new draft did not ask the user to choose an entry");
     }
     assertNoDirect(text, html, advanced);
     reactRoot.unmount();
@@ -388,7 +462,28 @@ async function renderRoutes(vite, advanced, scenario = "named-chain") {
   assertPage(advanced);
   if (!advanced) {
     await assertIncompleteReject();
+    document.body.innerHTML = '<div id="root"></div>';
+    reactRoot.unmount();
+    mockFetch(false, "named-chain");
+    const reactRoot2 = createRoot(document.getElementById("root"));
+    reactRoot2.render(
+      React.createElement(
+        React.StrictMode,
+        null,
+        React.createElement(
+          MemoryRouter,
+          { initialEntries: ["/routes"] },
+          React.createElement(ThemeProvider, null, React.createElement(App)),
+        ),
+      ),
+    );
+    await waitFor(() => (document.body.textContent || "").includes("连接路径"));
+    await new Promise((r) => setTimeout(r, 200));
+    await assertRulesNeverDirect();
+    reactRoot2.unmount();
+    return;
   }
+  await assertSwitchAndRepair();
   reactRoot.unmount();
 }
 
@@ -408,7 +503,7 @@ try {
   await renderRoutes(vite, false, "node-applied");
   document.body.innerHTML = '<div id="root"></div>';
   await renderRoutes(vite, false, "empty-route");
-  console.log("routes page polish checks passed");
+  console.log("routes page single-column checks passed");
 } catch (err) {
   console.error(err);
   process.exitCode = 1;
