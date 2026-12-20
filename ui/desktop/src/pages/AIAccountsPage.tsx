@@ -1,83 +1,37 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { StitchLayout } from "../components/StitchLayout";
-import { StatusBadge, type StatusTone } from "../components/StatusBadge";
+import { StatusBadge } from "../components/StatusBadge";
+import { AddAccountWizard } from "../components/ai-accounts/AddAccountWizard";
+import { AccountDetailDrawer } from "../components/ai-accounts/AccountDetailDrawer";
+import {
+  LaunchBlockedDialog,
+  fallbackLaunchSteps,
+  stepsFromErrorData,
+} from "../components/ai-accounts/LaunchBlockedDialog";
+import {
+  STATUS_FILTERS,
+  emptyAccountForm,
+  formFromAccount,
+  launchLabel,
+  needsAttention,
+  platformLabel,
+  statusBadge,
+  type AccountForm,
+} from "../components/ai-accounts/labels";
 import {
   ApiError,
   api,
   type AIAccountInput,
+  type AIAccountLaunchStep,
   type AIAccountView,
   type BrowserProfileView,
 } from "../api";
 
 const POLL_INTERVAL_MS = 5000;
 
-type AccountForm = {
-  name: string;
-  platform: string;
-  plan: string;
-  notes: string;
-  profile_id: string;
-  launch_method: string;
-};
-
-const emptyForm = (): AccountForm => ({
-  name: "",
-  platform: "claude",
-  plan: "",
-  notes: "",
-  profile_id: "",
-  launch_method: "browser",
-});
-
-function platformLabel(platform: string): string {
-  switch (platform) {
-    case "claude":
-      return "Claude";
-    case "chatgpt":
-      return "ChatGPT";
-    case "gemini":
-      return "Gemini";
-    case "cursor":
-      return "Cursor";
-    default:
-      return "其他";
-  }
-}
-
-function launchLabel(method: string): string {
-  switch (method) {
-    case "claude_desktop":
-      return "Claude Desktop";
-    case "claude_code":
-      return "Claude Code";
-    default:
-      return "独立浏览器";
-  }
-}
-
-function statusBadge(account: AIAccountView): { tone: StatusTone; label: string } {
-  switch (account.status) {
-    case "running":
-      return { tone: "ok", label: "运行中" };
-    case "precheck_ok":
-      return { tone: "ok", label: "预检通过" };
-    case "blocked":
-      return { tone: "fail", label: "已拦截" };
-    case "pending_client":
-      return { tone: "warn", label: account.launch_method === "claude_code" ? "待适配" : "待验证" };
-    case "unbound":
-      return { tone: "warn", label: "待配置" };
-    default:
-      return { tone: "idle", label: "待启动" };
-  }
-}
-
-function needsAttention(account: AIAccountView): boolean {
-  return account.status === "blocked" || account.status === "unbound" || account.status === "pending_client";
-}
-
 export function AIAccountsPage() {
+  const navigate = useNavigate();
   const [accounts, setAccounts] = useState<AIAccountView[]>([]);
   const [profiles, setProfiles] = useState<BrowserProfileView[]>([]);
   const [coreAlive, setCoreAlive] = useState<boolean | null>(null);
@@ -87,15 +41,24 @@ export function AIAccountsPage() {
   const [notice, setNotice] = useState("");
   const [query, setQuery] = useState("");
   const [platformFilter, setPlatformFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [tab, setTab] = useState<"all" | "running" | "attention">("all");
   const [busyById, setBusyById] = useState<Record<string, string>>({});
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<AIAccountView | null>(null);
-  const [form, setForm] = useState<AccountForm>(emptyForm);
+  const [form, setForm] = useState<AccountForm>(emptyAccountForm);
   const [formErr, setFormErr] = useState("");
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AIAccountView | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState<{
+    title: string;
+    subtitle: string;
+    reason: string;
+    steps: AIAccountLaunchStep[];
+    accountId: string;
+  } | null>(null);
 
   const fetchAll = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setRefreshing(true);
@@ -144,14 +107,16 @@ export function AIAccountsPage() {
       if (tab === "running" && a.status !== "running") return false;
       if (tab === "attention" && !needsAttention(a)) return false;
       if (platformFilter !== "all" && a.platform !== platformFilter) return false;
+      if (statusFilter !== "all" && a.status !== statusFilter) return false;
       if (!q) return true;
-      const hay = `${a.name} ${a.platform} ${a.plan ?? ""} ${a.profile_name ?? ""}`.toLowerCase();
+      const hay = `${a.name} ${a.platform} ${a.plan ?? ""} ${a.profile_name ?? ""} ${a.chain_name ?? ""}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [accounts, query, platformFilter, tab]);
+  }, [accounts, query, platformFilter, statusFilter, tab]);
 
   const runningCount = accounts.filter((a) => a.status === "running").length;
   const attentionCount = accounts.filter(needsAttention).length;
+  const detail = accounts.find((a) => a.id === detailId) ?? null;
 
   function setBusy(id: string, action: string) {
     setBusyById((prev) => {
@@ -166,21 +131,14 @@ export function AIAccountsPage() {
 
   function openCreate() {
     setEditing(null);
-    setForm(emptyForm());
+    setForm(emptyAccountForm());
     setFormErr("");
     setModalOpen(true);
   }
 
   function openEdit(account: AIAccountView) {
     setEditing(account);
-    setForm({
-      name: account.name,
-      platform: account.platform || "other",
-      plan: account.plan ?? "",
-      notes: account.notes ?? "",
-      profile_id: account.profile_id ?? "",
-      launch_method: account.launch_method || "browser",
-    });
+    setForm(formFromAccount(account));
     setFormErr("");
     setModalOpen(true);
   }
@@ -228,11 +186,30 @@ export function AIAccountsPage() {
       if (res.gate.allowed) {
         setNotice(`「${account.name}」网络与出口预检通过。预检只代表网络路径，请在对应应用内确认登录账号。`);
       } else {
-        setErr(res.gate.reason || "网络与出口预检未通过");
+        setBlocked({
+          title: "预检未通过",
+          subtitle: `${account.name} / ${account.profile_name || "未绑定"} / ${launchLabel(account.launch_method)}`,
+          reason: res.gate.reason || "网络与出口预检未通过",
+          steps: res.steps && res.steps.length > 0 ? res.steps : fallbackLaunchSteps(res.gate.reason || "网络与出口预检未通过"),
+          accountId: account.id,
+        });
       }
       await fetchAll({ silent: true });
     } catch (ex) {
-      setErr(ex instanceof Error ? ex.message : String(ex));
+      const steps = ex instanceof ApiError ? stepsFromErrorData(ex.data) : [];
+      const msg = ex instanceof Error ? ex.message : String(ex);
+      if (steps.length > 0) {
+        setBlocked({
+          title: "预检未通过",
+          subtitle: `${account.name} / ${account.profile_name || "未绑定"} / ${launchLabel(account.launch_method)}`,
+          reason: msg,
+          steps,
+          accountId: account.id,
+        });
+      } else {
+        setErr(msg);
+      }
+      await fetchAll({ silent: true });
     } finally {
       setBusy(account.id, "");
     }
@@ -248,11 +225,18 @@ export function AIAccountsPage() {
       await fetchAll({ silent: true });
     } catch (ex) {
       const msg = ex instanceof Error ? ex.message : String(ex);
+      const steps = ex instanceof ApiError ? stepsFromErrorData(ex.data) : [];
       const gateReason =
         ex instanceof ApiError && ex.data.gate && typeof ex.data.gate === "object"
           ? String((ex.data.gate as { reason?: string }).reason ?? "")
           : "";
-      setErr(gateReason || msg);
+      setBlocked({
+        title: "已阻止启动",
+        subtitle: `${account.name} / ${account.profile_name || "未绑定"} / ${launchLabel(account.launch_method)}`,
+        reason: gateReason || msg,
+        steps: steps.length > 0 ? steps : fallbackLaunchSteps(gateReason || msg),
+        accountId: account.id,
+      });
       await fetchAll({ silent: true });
     } finally {
       setBusy(account.id, "");
@@ -281,6 +265,7 @@ export function AIAccountsPage() {
     try {
       await api.deleteAIAccount(deleteTarget.id);
       setNotice(`已移除账号「${deleteTarget.name}」。绑定的环境仍保留。`);
+      if (detailId === deleteTarget.id) setDetailId(null);
       setDeleteTarget(null);
       await fetchAll({ silent: true });
     } catch (ex) {
@@ -383,6 +368,18 @@ export function AIAccountsPage() {
             <option value="cursor">Cursor</option>
             <option value="other">其他</option>
           </select>
+          <select
+            value={statusFilter}
+            aria-label="全部状态"
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-body-sm text-body-sm"
+          >
+            {STATUS_FILTERS.map((item) => (
+              <option key={item.value} value={item.value}>
+                {item.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         {!loaded ? (
@@ -391,7 +388,7 @@ export function AIAccountsPage() {
           <section className="rounded-xl border border-dashed border-outline-variant bg-surface-container-lowest p-8 text-center">
             <h2 className="font-title-lg text-title-lg text-on-surface">还没有 AI 账号</h2>
             <p className="mx-auto mt-1.5 max-w-md font-body-sm text-body-sm text-on-surface-variant">
-              添加本地账号标识并绑定隔离环境后，启动时会自动执行网络与出口预检。请勿在此输入密码或 API Key。
+              按平台、资料、环境和启动方式分步添加。请勿在此输入密码、令牌或邮箱。
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -427,7 +424,7 @@ export function AIAccountsPage() {
                   const busy = busyById[account.id] ?? "";
                   const running = account.status === "running";
                   return (
-                    <tr key={account.id}>
+                    <tr key={account.id} className="cursor-pointer hover:bg-surface-container-low" onClick={() => setDetailId(account.id)}>
                       <td className="px-3 py-2">
                         <div className="font-medium text-on-surface">{account.name}</div>
                         <div className="font-label-sm text-label-sm text-outline">
@@ -436,11 +433,7 @@ export function AIAccountsPage() {
                         </div>
                       </td>
                       <td className="px-3 py-2">
-                        {account.profile_bound ? (
-                          account.profile_name || account.profile_id
-                        ) : (
-                          <span className="text-outline">未绑定</span>
-                        )}
+                        {account.profile_bound ? account.profile_name || "已绑定" : <span className="text-outline">未绑定</span>}
                       </td>
                       <td className="px-3 py-2">{launchLabel(account.launch_method)}</td>
                       <td className="px-3 py-2">
@@ -449,7 +442,7 @@ export function AIAccountsPage() {
                           <div className="mt-1 font-label-sm text-label-sm text-outline">{account.reason}</div>
                         ) : null}
                       </td>
-                      <td className="px-3 py-2">
+                      <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
                         <div className="flex flex-wrap gap-1.5">
                           {running ? (
                             <button
@@ -482,12 +475,23 @@ export function AIAccountsPage() {
                           ) : (
                             <button
                               type="button"
-                              onClick={() => openEdit(account)}
+                              onClick={() => (account.status === "blocked" ? void handleLaunch(account) : openEdit(account))}
                               className="rounded-lg border border-outline-variant px-2.5 py-1 font-label-md text-label-md hover:bg-surface-container"
                             >
-                              {account.status === "unbound" ? "绑定环境" : "改用独立浏览器"}
+                              {account.status === "unbound"
+                                ? "绑定环境"
+                                : account.status === "blocked"
+                                  ? "查看原因"
+                                  : "改用独立浏览器"}
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => setDetailId(account.id)}
+                            className="rounded-lg border border-outline-variant px-2.5 py-1 font-label-md text-label-md hover:bg-surface-container"
+                          >
+                            详情
+                          </button>
                           <button
                             type="button"
                             onClick={() => openEdit(account)}
@@ -529,139 +533,41 @@ export function AIAccountsPage() {
         </section>
       </StitchLayout>
 
-      {modalOpen ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/25 p-4 backdrop-blur-[2px]"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="ai-account-modal-title"
-          onClick={() => !saving && setModalOpen(false)}
-        >
-          <div
-            className="flex max-h-[88vh] w-full max-w-lg flex-col rounded-xl border border-outline-variant bg-surface-container-lowest shadow-lg"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3 border-b border-outline-variant px-5 py-4">
-              <div>
-                <h3 id="ai-account-modal-title" className="font-title-lg text-title-lg text-on-surface">
-                  {editing ? `编辑账号 · ${editing.name}` : "添加账号"}
-                </h3>
-                <p className="mt-0.5 font-label-sm text-label-sm text-on-surface-variant">
-                  仅保存本地识别信息，请勿在此输入密码或 API Key。
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="关闭弹窗"
-                onClick={() => !saving && setModalOpen(false)}
-                className="rounded-lg p-1 text-on-surface-variant hover:bg-surface-container-low"
-              >
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
-            </div>
-            <form onSubmit={(e) => void handleSave(e)} className="flex min-h-0 flex-1 flex-col">
-              <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
-                {formErr ? (
-                  <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 font-body-sm text-body-sm text-danger">
-                    {formErr}
-                  </p>
-                ) : null}
-                <label className="block font-label-md text-label-md text-on-surface-variant">
-                  账号名称
-                  <input
-                    value={form.name}
-                    onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-body-sm text-body-sm text-on-surface"
-                  />
-                </label>
-                <label className="block font-label-md text-label-md text-on-surface-variant">
-                  平台
-                  <select
-                    value={form.platform}
-                    onChange={(e) => setForm({ ...form, platform: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-body-sm text-body-sm"
-                  >
-                    <option value="claude">Claude</option>
-                    <option value="chatgpt">ChatGPT</option>
-                    <option value="gemini">Gemini</option>
-                    <option value="cursor">Cursor</option>
-                    <option value="other">其他</option>
-                  </select>
-                </label>
-                <label className="block font-label-md text-label-md text-on-surface-variant">
-                  订阅套餐（选填）
-                  <input
-                    value={form.plan}
-                    onChange={(e) => setForm({ ...form, plan: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-body-sm text-body-sm text-on-surface"
-                  />
-                </label>
-                <label className="block font-label-md text-label-md text-on-surface-variant">
-                  运行环境
-                  <select
-                    value={form.profile_id}
-                    onChange={(e) => setForm({ ...form, profile_id: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-body-sm text-body-sm"
-                  >
-                    <option value="">未绑定</option>
-                    {profiles.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {profiles.length === 0 ? (
-                  <p className="font-label-sm text-label-sm text-outline">
-                    还没有隔离环境。可先保存账号，再到{" "}
-                    <Link to="/profiles" className="underline">
-                      环境
-                    </Link>{" "}
-                    页创建后回来绑定。
-                  </p>
-                ) : null}
-                <label className="block font-label-md text-label-md text-on-surface-variant">
-                  启动方式
-                  <select
-                    value={form.launch_method}
-                    onChange={(e) => setForm({ ...form, launch_method: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-body-sm text-body-sm"
-                  >
-                    <option value="browser">独立浏览器（可用）</option>
-                    <option value="claude_desktop">Claude Desktop（待验证）</option>
-                    <option value="claude_code">Claude Code（待适配）</option>
-                  </select>
-                </label>
-                <label className="block font-label-md text-label-md text-on-surface-variant">
-                  备注（选填）
-                  <textarea
-                    value={form.notes}
-                    onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                    rows={3}
-                    className="mt-1 w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-body-sm text-body-sm text-on-surface"
-                  />
-                </label>
-              </div>
-              <div className="flex justify-end gap-2 border-t border-outline-variant px-5 py-3">
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => setModalOpen(false)}
-                  className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="rounded-lg bg-primary-container px-3 py-1.5 font-label-md text-label-md text-on-primary disabled:opacity-50"
-                >
-                  {saving ? "保存中…" : "保存"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      <AddAccountWizard
+        open={modalOpen}
+        editingName={editing?.name ?? null}
+        form={form}
+        profiles={profiles}
+        formErr={formErr}
+        saving={saving}
+        onChange={setForm}
+        onClose={() => !saving && setModalOpen(false)}
+        onSubmit={(e) => void handleSave(e)}
+      />
+
+      <AccountDetailDrawer
+        account={detail}
+        busy={detail ? busyById[detail.id] ?? "" : ""}
+        onClose={() => setDetailId(null)}
+        onEdit={() => detail && openEdit(detail)}
+        onPreflight={() => detail && void handlePreflight(detail)}
+        onLaunch={() => detail && void handleLaunch(detail)}
+        onStop={() => detail && void handleStop(detail)}
+        onDelete={() => detail && setDeleteTarget(detail)}
+      />
+
+      {blocked ? (
+        <LaunchBlockedDialog
+          title={blocked.title}
+          subtitle={blocked.subtitle}
+          steps={blocked.steps}
+          reason={blocked.reason}
+          onClose={() => setBlocked(null)}
+          onCheckEnv={() => {
+            setBlocked(null);
+            navigate("/profiles");
+          }}
+        />
       ) : null}
 
       {deleteTarget ? (

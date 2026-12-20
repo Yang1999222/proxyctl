@@ -742,8 +742,12 @@ export type AIAccountView = {
   profile_id?: string;
   profile_name?: string;
   profile_bound: boolean;
+  chain_id?: string;
+  chain_name?: string;
+  chain_valid?: boolean;
   launch_method: AIAccountLaunchMethod | string;
   launch_ready: boolean;
+  login_status?: string;
   created_at: string;
   updated_at: string;
   runtime?: BrowserRuntimeStatus;
@@ -770,10 +774,18 @@ export type AIAccountMutationResponse = {
   account: AIAccountView;
 };
 
+export type AIAccountLaunchStep = {
+  id: string;
+  label: string;
+  status: "ok" | "blocked" | "skipped" | string;
+  detail?: string;
+};
+
 export type AIAccountPreflightResponse = {
   account_id?: string;
   profile_id?: string;
   gate: ExitGateResult;
+  steps?: AIAccountLaunchStep[];
   scope?: string;
 };
 
@@ -782,6 +794,7 @@ export type AIAccountLaunchResponse = {
   profile_id?: string;
   runtime: BrowserRuntimeStatus;
   gate?: ExitGateResult;
+  steps?: AIAccountLaunchStep[];
   scope?: string;
 };
 

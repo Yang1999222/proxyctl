@@ -19,7 +19,14 @@ var aiAccountForbiddenFields = []string{
 	"cookie", "cookies", "authorization", "auth", "credential",
 	"credentials", "login", "email", "session", "access_token",
 	"refresh_token", "proxy_url", "http_proxy_url",
+	"browser_dir", "data_dir", "user_data_dir", "profile_path", "path",
 }
+
+const (
+	aiStepOK      = "ok"
+	aiStepBlocked = "blocked"
+	aiStepSkipped = "skipped"
+)
 
 type aiAccountInputBody struct {
 	Name         string `json:"name"`
@@ -28,6 +35,13 @@ type aiAccountInputBody struct {
 	Notes        string `json:"notes"`
 	ProfileID    string `json:"profile_id"`
 	LaunchMethod string `json:"launch_method"`
+}
+
+type aiAccountStep struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
 }
 
 type aiAccountView struct {
@@ -50,7 +64,7 @@ func decodeAIAccountBody(r *http.Request) (aiAccountInputBody, error) {
 	for existing := range keys {
 		for _, k := range aiAccountForbiddenFields {
 			if strings.EqualFold(existing, k) {
-				return aiAccountInputBody{}, fmt.Errorf("拒绝保存登录凭据字段 %q；proxyctl 不读取或托管官方登录令牌", existing)
+				return aiAccountInputBody{}, fmt.Errorf("拒绝保存登录凭据或本地路径字段 %q；proxyctl 不读取或托管官方登录令牌", existing)
 			}
 		}
 	}
@@ -59,6 +73,26 @@ func decodeAIAccountBody(r *http.Request) (aiAccountInputBody, error) {
 		return aiAccountInputBody{}, err
 	}
 	return body, nil
+}
+
+func redactAIAccountRuntime(rt browserlaunch.RuntimeStatus) browserlaunch.RuntimeStatus {
+	// last_error may contain local browser or profile paths; never return them.
+	rt.LastError = ""
+	return rt
+}
+
+func redactAIAccountGate(g *exitgate.GateResult) *exitgate.GateResult {
+	if g == nil {
+		return nil
+	}
+	copyGate := *g
+	copyGate.Probe.EgressIP = ""
+	copyGate.Probe.SecondaryIPs = nil
+	return &copyGate
+}
+
+func newAIStep(id, label, status, detail string) aiAccountStep {
+	return aiAccountStep{ID: id, Label: label, Status: status, Detail: detail}
 }
 
 func (s *Server) accountViewOf(a store.AIAccount, st store.Store, statuses map[string]browserlaunch.RuntimeStatus) aiAccountView {
@@ -79,8 +113,9 @@ func (s *Server) accountViewOf(a store.AIAccount, st store.Store, statuses map[s
 	if !hasRT {
 		rt = browserlaunch.RuntimeStatus{ProfileID: p.ID}
 	}
+	rt = redactAIAccountRuntime(rt)
 	view.Runtime = &rt
-	view.LastGate = s.profiles.getLastGate(p.ID)
+	view.LastGate = redactAIAccountGate(s.profiles.getLastGate(p.ID))
 	if p.IsCircuitBroken() {
 		view.Status = "blocked"
 		view.Reason = "出口熔断已激活"
@@ -240,25 +275,33 @@ func (s *Server) handleAIAccountDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted.ID})
 }
 
-func (s *Server) loadBoundAccount(w http.ResponseWriter, r *http.Request) (env, store.Store, store.AIAccount, store.BrowserProfile, bool) {
+func (s *Server) loadAIAccount(w http.ResponseWriter, r *http.Request) (env, store.Store, store.AIAccount, bool) {
 	id := r.PathValue("id")
 	if !store.ValidAIAccountID(id) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("无效的账号 ID：%q", id))
-		return env{}, store.Store{}, store.AIAccount{}, store.BrowserProfile{}, false
+		return env{}, store.Store{}, store.AIAccount{}, false
 	}
 	e, err := openEnv()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
-		return env{}, store.Store{}, store.AIAccount{}, store.BrowserProfile{}, false
+		return env{}, store.Store{}, store.AIAccount{}, false
 	}
 	st, err := e.loadStore()
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
-		return env{}, store.Store{}, store.AIAccount{}, store.BrowserProfile{}, false
+		return env{}, store.Store{}, store.AIAccount{}, false
 	}
 	a, _, ok := st.FindAIAccount(id)
 	if !ok {
 		writeErr(w, http.StatusNotFound, fmt.Errorf("AI 账号不存在：%s", id))
+		return env{}, store.Store{}, store.AIAccount{}, false
+	}
+	return e, st, a, true
+}
+
+func (s *Server) loadBoundAccount(w http.ResponseWriter, r *http.Request) (env, store.Store, store.AIAccount, store.BrowserProfile, bool) {
+	e, st, a, ok := s.loadAIAccount(w, r)
+	if !ok {
 		return env{}, store.Store{}, store.AIAccount{}, store.BrowserProfile{}, false
 	}
 	if strings.TrimSpace(a.ProfileID) == "" {
@@ -273,87 +316,273 @@ func (s *Server) loadBoundAccount(w http.ResponseWriter, r *http.Request) (env, 
 	return e, st, a, p, true
 }
 
+func (s *Server) evaluateAILaunchSteps(e env, st store.Store, a store.AIAccount, p store.BrowserProfile, forLaunch bool) (steps []aiAccountStep, blockedStatus int, blockedReason string) {
+	byID := map[string]aiAccountStep{
+		"environment":   newAIStep("environment", "运行环境", "", ""),
+		"launch_method": newAIStep("launch_method", "启动方式", "", ""),
+		"browser":       newAIStep("browser", "浏览器", "", ""),
+		"core":          newAIStep("core", "代理核心", "", ""),
+		"chain":         newAIStep("chain", "绑定链路", "", ""),
+		"exit":          newAIStep("exit", "出口校验", "", ""),
+		"process":       newAIStep("process", "浏览器进程", "", ""),
+	}
+	order := []string{"environment", "launch_method", "browser", "core", "chain", "exit", "process"}
+	if !forLaunch {
+		order = []string{"environment", "browser", "core", "chain", "exit", "process"}
+	}
+	finish := func(status int, reason string) ([]aiAccountStep, int, string) {
+		out := make([]aiAccountStep, 0, len(order))
+		for _, id := range order {
+			step := byID[id]
+			if step.Status == "" {
+				step.Status = aiStepSkipped
+				if step.Detail == "" {
+					step.Detail = "尚未执行"
+				}
+			}
+			out = append(out, step)
+		}
+		return out, status, reason
+	}
+
+	if strings.TrimSpace(a.ProfileID) == "" {
+		byID["environment"] = newAIStep("environment", "运行环境", aiStepBlocked, "未绑定运行环境")
+		return finish(http.StatusBadRequest, "账号未绑定运行环境")
+	}
+	if p.ID == "" {
+		byID["environment"] = newAIStep("environment", "运行环境", aiStepBlocked, "绑定的环境不存在")
+		return finish(http.StatusBadRequest, "账号绑定的环境不存在")
+	}
+	byID["environment"] = newAIStep("environment", "运行环境", aiStepOK, p.Name)
+
+	if forLaunch {
+		if a.LaunchMethod != store.AIAccountLaunchBrowser {
+			detail := "该启动方式尚未完成独立代理与会话隔离验证，拒绝启动。可改用独立浏览器"
+			byID["launch_method"] = newAIStep("launch_method", "启动方式", aiStepBlocked, detail)
+			return finish(http.StatusConflict, detail)
+		}
+		byID["launch_method"] = newAIStep("launch_method", "启动方式", aiStepOK, "独立浏览器")
+	}
+
+	coreDownReason := "核心未运行，请先启动核心"
+	if forLaunch {
+		coreDownReason = "核心未运行，拒绝启动"
+	}
+	if !s.profiles.isCoreAlive(e) {
+		byID["core"] = newAIStep("core", "代理核心", aiStepBlocked, "核心未运行")
+		return finish(http.StatusBadRequest, coreDownReason)
+	}
+	byID["core"] = newAIStep("core", "代理核心", aiStepOK, "运行中")
+
+	if _, _, err := st.ResolveProfileChainHops(p.ChainID); err != nil {
+		byID["chain"] = newAIStep("chain", "绑定链路", aiStepBlocked, "环境绑定的链路无效")
+		reason := "环境绑定的链路无效"
+		if forLaunch {
+			reason = "环境绑定的链路无效，拒绝启动"
+		}
+		return finish(http.StatusBadRequest, reason)
+	}
+	chainName := p.ChainID
+	if _, ch, err := st.ResolveProfileChainHops(p.ChainID); err == nil && strings.TrimSpace(ch.Name) != "" {
+		chainName = ch.Name
+	}
+	byID["chain"] = newAIStep("chain", "绑定链路", aiStepOK, chainName)
+
+	if err := ensureProfilePortReady(e, st, p.Port); err != nil {
+		byID["exit"] = newAIStep("exit", "出口校验", aiStepBlocked, "环境代理端口未就绪")
+		return finish(http.StatusBadRequest, "环境代理端口未就绪")
+	}
+	if p.IsCircuitBroken() {
+		byID["exit"] = newAIStep("exit", "出口校验", aiStepBlocked, "出口熔断已激活")
+		reason := "出口熔断已激活，拒绝预检"
+		if forLaunch {
+			reason = "出口熔断已激活，拒绝启动"
+		}
+		return finish(http.StatusForbidden, reason)
+	}
+
+	byID["browser"] = newAIStep("browser", "浏览器", "", "")
+	byID["exit"] = newAIStep("exit", "出口校验", "", "")
+	byID["process"] = newAIStep("process", "浏览器进程", "", "")
+	out := make([]aiAccountStep, 0, len(order))
+	for _, id := range order {
+		out = append(out, byID[id])
+	}
+	return out, 0, ""
+}
+
+func applyAIExitStep(steps []aiAccountStep, gate exitgate.GateResult) []aiAccountStep {
+	for i := range steps {
+		if steps[i].ID != "exit" {
+			continue
+		}
+		if gate.Allowed {
+			detail := "预检通过"
+			if gate.Probe.Country != "" {
+				detail = "预检通过 · " + gate.Probe.Country
+			}
+			steps[i] = newAIStep("exit", "出口校验", aiStepOK, detail)
+		} else {
+			reason := strings.TrimSpace(gate.Reason)
+			if reason == "" {
+				reason = "网络与出口预检未通过"
+			}
+			steps[i] = newAIStep("exit", "出口校验", aiStepBlocked, reason)
+		}
+		return steps
+	}
+	return steps
+}
+
+func markAIProcessStep(steps []aiAccountStep, status, detail string) []aiAccountStep {
+	for i := range steps {
+		if steps[i].ID == "process" {
+			steps[i] = newAIStep("process", "浏览器进程", status, detail)
+			return steps
+		}
+	}
+	return steps
+}
+
+func writeAIAccountLaunchResult(w http.ResponseWriter, status int, payload map[string]any) {
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	writeJSON(w, status, payload)
+}
+
 func (s *Server) handleAIAccountPreflight(w http.ResponseWriter, r *http.Request) {
-	e, st, a, p, ok := s.loadBoundAccount(w, r)
+	e, st, a, ok := s.loadAIAccount(w, r)
 	if !ok {
 		return
 	}
-	if !s.profiles.isCoreAlive(e) {
-		writeErr(w, http.StatusBadRequest, errors.New("核心未运行，请先启动核心"))
-		return
+	var p store.BrowserProfile
+	if strings.TrimSpace(a.ProfileID) != "" {
+		p, _, _ = st.FindProfile(a.ProfileID)
 	}
-	if _, _, err := st.ResolveProfileChainHops(p.ChainID); err != nil {
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("环境绑定的链路无效：%w", err))
-		return
-	}
-	if err := ensureProfilePortReady(e, st, p.Port); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	if p.IsCircuitBroken() {
-		writeJSON(w, http.StatusForbidden, map[string]any{
-			"error":      "出口熔断已激活，拒绝预检",
+	steps, blockedStatus, blockedReason := s.evaluateAILaunchSteps(e, st, a, p, false)
+	if blockedStatus != 0 {
+		writeAIAccountLaunchResult(w, blockedStatus, map[string]any{
+			"error":      blockedReason,
 			"account_id": a.ID,
 			"profile_id": p.ID,
+			"steps":      steps,
 		})
 		return
 	}
+	if _, err := browserlaunch.ResolveBrowser(p.Browser); err != nil {
+		for i := range steps {
+			if steps[i].ID == "browser" {
+				steps[i] = newAIStep("browser", "浏览器", aiStepSkipped, "预检不启动浏览器")
+			}
+		}
+	} else {
+		for i := range steps {
+			if steps[i].ID == "browser" {
+				steps[i] = newAIStep("browser", "浏览器", aiStepOK, "已找到")
+			}
+		}
+	}
 	gate := exitgate.CheckAccountNetworkPath(r.Context(), p, s.profiles.probeOpts)
 	s.profiles.setLastGate(p.ID, gate)
+	steps = applyAIExitStep(steps, gate)
+	steps = markAIProcessStep(steps, aiStepSkipped, "预检不启动浏览器")
+	redacted := redactAIAccountGate(&gate)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"account_id": a.ID,
 		"profile_id": p.ID,
-		"gate":       gate,
+		"gate":       redacted,
+		"steps":      steps,
 		"scope":      "network_path",
 	})
 }
 
 func (s *Server) handleAIAccountLaunch(w http.ResponseWriter, r *http.Request) {
-	e, st, a, p, ok := s.loadBoundAccount(w, r)
+	e, st, a, ok := s.loadAIAccount(w, r)
 	if !ok {
 		return
 	}
-	if a.LaunchMethod != store.AIAccountLaunchBrowser {
-		writeErr(w, http.StatusConflict, errors.New("该启动方式尚未完成独立代理与会话隔离验证，拒绝启动。可改用独立浏览器"))
+	var p store.BrowserProfile
+	if strings.TrimSpace(a.ProfileID) != "" {
+		p, _, _ = st.FindProfile(a.ProfileID)
+	}
+	steps, blockedStatus, blockedReason := s.evaluateAILaunchSteps(e, st, a, p, true)
+	if blockedStatus != 0 {
+		writeAIAccountLaunchResult(w, blockedStatus, map[string]any{
+			"error":      blockedReason,
+			"account_id": a.ID,
+			"profile_id": p.ID,
+			"steps":      steps,
+		})
 		return
 	}
 	if s.profiles.mgr.IsRunning(p.ID) {
-		writeErr(w, http.StatusConflict, browserlaunch.ErrAlreadyRunning)
-		return
-	}
-	if !s.profiles.isCoreAlive(e) {
-		writeErr(w, http.StatusBadRequest, errors.New("核心未运行，拒绝启动"))
-		return
-	}
-	if _, _, err := st.ResolveProfileChainHops(p.ChainID); err != nil {
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("环境绑定的链路无效，拒绝启动：%w", err))
-		return
-	}
-	if err := ensureProfilePortReady(e, st, p.Port); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	if p.IsCircuitBroken() {
-		writeJSON(w, http.StatusForbidden, map[string]any{
-			"error":      "出口熔断已激活，拒绝启动",
+		steps = applyAIExitStep(steps, exitgate.GateResult{Allowed: true})
+		if last := s.profiles.getLastGate(p.ID); last != nil {
+			steps = applyAIExitStep(steps, *last)
+		} else {
+			for i := range steps {
+				if steps[i].ID == "exit" {
+					steps[i] = newAIStep("exit", "出口校验", aiStepSkipped, "浏览器已在运行")
+				}
+			}
+		}
+		steps = markAIProcessStep(steps, aiStepBlocked, "该隔离浏览器已在运行中")
+		writeAIAccountLaunchResult(w, http.StatusConflict, map[string]any{
+			"error":      browserlaunch.ErrAlreadyRunning.Error(),
 			"account_id": a.ID,
 			"profile_id": p.ID,
+			"steps":      steps,
 		})
 		return
 	}
 
+	if _, err := browserlaunch.ResolveBrowser(p.Browser); err != nil {
+		for i := range steps {
+			if steps[i].ID == "browser" {
+				steps[i] = newAIStep("browser", "浏览器", aiStepBlocked, "未找到可用的独立浏览器")
+			}
+		}
+	} else {
+		for i := range steps {
+			if steps[i].ID == "browser" {
+				steps[i] = newAIStep("browser", "浏览器", aiStepOK, "已找到")
+			}
+		}
+	}
+
 	gate := exitgate.CheckAccountNetworkPath(r.Context(), p, s.profiles.probeOpts)
 	s.profiles.setLastGate(p.ID, gate)
+	steps = applyAIExitStep(steps, gate)
 	if !gate.Allowed {
 		reason := strings.TrimSpace(gate.Reason)
 		if reason == "" {
 			reason = "网络与出口预检未通过，拒绝启动"
 		}
-		writeJSON(w, http.StatusForbidden, map[string]any{
+		steps = markAIProcessStep(steps, aiStepSkipped, "尚未启动")
+		writeAIAccountLaunchResult(w, http.StatusForbidden, map[string]any{
 			"error":      reason,
-			"gate":       gate,
+			"gate":       redactAIAccountGate(&gate),
 			"account_id": a.ID,
 			"profile_id": p.ID,
+			"steps":      steps,
+			"scope":      "network_path",
+		})
+		return
+	}
+
+	if _, err := browserlaunch.ResolveBrowser(p.Browser); err != nil {
+		for i := range steps {
+			if steps[i].ID == "browser" {
+				steps[i] = newAIStep("browser", "浏览器", aiStepBlocked, "未找到可用的独立浏览器")
+			}
+		}
+		steps = markAIProcessStep(steps, aiStepSkipped, "尚未启动")
+		writeAIAccountLaunchResult(w, http.StatusBadRequest, map[string]any{
+			"error":      "未找到可用的独立浏览器",
+			"account_id": a.ID,
+			"profile_id": p.ID,
+			"steps":      steps,
 			"scope":      "network_path",
 		})
 		return
@@ -362,19 +591,29 @@ func (s *Server) handleAIAccountLaunch(w http.ResponseWriter, r *http.Request) {
 	browserDir := paths.ProfileBrowserDir(e.stateRoot, p.ID)
 	rt, err := s.profiles.mgr.Launch(p, browserDir)
 	if err != nil {
+		status := http.StatusBadRequest
 		if errors.Is(err, browserlaunch.ErrAlreadyRunning) {
-			writeErr(w, http.StatusConflict, err)
-			return
+			status = http.StatusConflict
 		}
-		writeErr(w, http.StatusBadRequest, err)
+		steps = markAIProcessStep(steps, aiStepBlocked, "浏览器未能启动")
+		writeAIAccountLaunchResult(w, status, map[string]any{
+			"error":      "浏览器未能启动",
+			"account_id": a.ID,
+			"profile_id": p.ID,
+			"steps":      steps,
+			"scope":      "network_path",
+		})
 		return
 	}
 	s.profiles.supervisorChanged("")
+	rt = redactAIAccountRuntime(rt)
+	steps = markAIProcessStep(steps, aiStepOK, "已启动")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"account_id": a.ID,
 		"profile_id": p.ID,
 		"runtime":    rt,
-		"gate":       gate,
+		"gate":       redactAIAccountGate(&gate),
+		"steps":      steps,
 		"scope":      "network_path",
 	})
 }
@@ -390,6 +629,7 @@ func (s *Server) handleAIAccountStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.profiles.supervisorChanged("")
+	rt = redactAIAccountRuntime(rt)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"account_id": a.ID,
 		"profile_id": p.ID,

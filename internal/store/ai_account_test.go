@@ -33,6 +33,12 @@ func TestAIAccountCRUDAndUnbind(t *testing.T) {
 	if !pub.ProfileBound || pub.ProfileName != "env-a" || !pub.LaunchReady {
 		t.Fatalf("public=%+v", pub)
 	}
+	if pub.ChainID != ch.ID || pub.ChainName != "us-chain" || !pub.ChainValid {
+		t.Fatalf("expected bound chain projection, got %+v", pub)
+	}
+	if pub.LoginStatus != AIAccountLoginStatusClientConfirm {
+		t.Fatalf("login_status=%q", pub.LoginStatus)
+	}
 
 	if _, err := s.CreateAIAccount(AIAccount{Name: "工作主账号", Platform: "claude"}); err == nil {
 		t.Fatal("expected duplicate name rejection")
