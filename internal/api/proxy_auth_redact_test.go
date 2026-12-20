@@ -255,7 +255,7 @@ func TestDesktopUIDoesNotRenderProxyCredentialsWithoutCopy(t *testing.T) {
 			t.Fatal(readErr)
 		}
 		text := string(b)
-		if strings.Contains(text, "clipboard.writeText") && (strings.Contains(text, "proxyURL") || strings.Contains(text, "profileProxyURL") || strings.Contains(text, "proxy_url")) {
+		if strings.Contains(text, "clipboard.writeText") && (strings.Contains(text, "proxyURL") || strings.Contains(text, "proxyURLs") || strings.Contains(text, "profileProxyURL") || strings.Contains(text, "proxy_url")) {
 			continue
 		}
 		t.Errorf("explicit copy-proxy clipboard path missing in %s", path)

@@ -278,15 +278,17 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	ctrl := core.NewController(e.sock)
 	coreSt := core.Inspect(e.pid, ctrl)
 	out := map[string]any{
-		"core":            coreSt,
-		"selected":        st.Selected,
-		"port":            st.Port,
-		"revision":        st.Revision,
-		"sources":         len(st.Sources),
-		"route_hops":      st.RouteHops,
-		"active_chain_id": st.ActiveChainID,
-		"chains":          redactChains(st),
-		"diagnostics":     st.Diagnostics,
+		"core":             coreSt,
+		"selected":         st.Selected,
+		"port":             st.Port,
+		"revision":         st.Revision,
+		"sources":          len(st.Sources),
+		"route_hops":       st.RouteHops,
+		"active_chain_id":  st.ActiveChainID,
+		"chains":           redactChains(st),
+		"diagnostics":      st.Diagnostics,
+		"masked_socks_url": store.MaskedSOCKSURL(st.Port),
+		"masked_http_url":  store.MaskedHTTPURL(st.Port),
 	}
 	if st.Selected != "" {
 		if n, ok := st.Find(st.Selected); ok {
@@ -298,6 +300,10 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 			out["transit_node"] = store.RedactNode(n)
 		}
 	}
+	pending, applied := e.runtimeApplyView(st)
+	out["pending_apply"] = pending
+	out["applied_selected"] = applied.Selected
+	out["applied_hops"] = applied.Hops
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -976,6 +982,7 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
+	e.recordApplied(st)
 	out := map[string]any{
 		"config_path": e.configYAML,
 		"reloaded":    reloaded,
@@ -1033,7 +1040,10 @@ func (s *Server) handleProxyURL(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSONNoStore(w, http.StatusOK, map[string]string{"proxy_url": st.ProxyURLH()})
+	writeJSONNoStore(w, http.StatusOK, map[string]string{
+		"proxy_url":      st.ProxyURLH(),
+		"http_proxy_url": st.HTTPProxyURL(),
+	})
 }
 
 func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
