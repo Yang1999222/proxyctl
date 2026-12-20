@@ -1,8 +1,10 @@
 /**
- * UI regression: /profiles table rows can preflight, start, stop, and reset.
+ * UI regression: /profiles is the 运行环境 table. Rows can preflight, start,
+ * stop, and reset. Port is visible. Bound accounts show without emails.
  * A blocked start shows the reason and a link to /routes. Circuit-break,
- * confirm-anchor, audit, and negative probes stay available. Proxy usernames
- * must not appear on the page. Local browser install paths must not render.
+ * confirm-anchor, audit, browser type, and country/IP policy stay available.
+ * Proxy usernames must not appear. Local browser install paths and profile
+ * data directories must not render.
  */
 import { createServer } from "vite";
 import { Window } from "happy-dom";
@@ -19,6 +21,9 @@ const CHAIN_REASON = "绑定链路无效或缺失。无链路时监听器保持 
 const EDGE_INSTALL_PATH =
   "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
 const CHROME_INSTALL_PATH = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+const PROFILE_DATA_DIR =
+  "C:\\Users\\Docker\\AppData\\Roaming\\proxyctl\\profiles\\env-work-us";
+const BOUND_IPV4 = "203.0.113.10";
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -92,8 +97,9 @@ const runningProfile = {
   port: 17891,
   username: SECRET_USER,
   password: "should-not-render",
-  exit_policy: { enabled: true },
+  exit_policy: { enabled: true, allowed_countries: ["US"], bound_ipv4: BOUND_IPV4 },
   fingerprint: { lang: "en-US" },
+  data_dir: PROFILE_DATA_DIR,
   created_at: "2026-12-20T00:00:00Z",
   updated_at: "2026-12-20T00:00:00Z",
   runtime: { profile_id: "env-work", running: true, pid: 4242, browser: "chrome" },
@@ -226,6 +232,24 @@ function mockFetch() {
         core_alive: true,
       });
     }
+    if (url.includes("/api/ai-accounts") && !url.includes("/api/ai-accounts/")) {
+      return jsonResponse({
+        accounts: [
+          {
+            id: "acc-work",
+            name: "工作主账号",
+            platform: "claude",
+            profile_id: "env-work",
+            profile_name: "env-work-us",
+            profile_bound: true,
+            launch_method: "browser",
+            launch_ready: true,
+            status: "idle",
+          },
+        ],
+        core_alive: true,
+      });
+    }
     if (url.includes("/api/chains")) {
       return jsonResponse({
         chains: [
@@ -308,15 +332,18 @@ function assertNoLocalBrowserPath(stage) {
   const forbidden = [
     EDGE_INSTALL_PATH,
     CHROME_INSTALL_PATH,
+    PROFILE_DATA_DIR,
     "Program Files",
     "msedge.exe",
     "chrome.exe",
     "Microsoft\\Edge",
     "Google\\Chrome",
+    "AppData\\Roaming\\proxyctl",
+    "profiles\\env-work-us",
   ];
   for (const needle of forbidden) {
     if (rendered.includes(needle)) {
-      throw new Error(`profiles page rendered a local browser path at ${stage}: ${needle}`);
+      throw new Error(`profiles page rendered a local path at ${stage}: ${needle}`);
     }
   }
 }
@@ -332,6 +359,9 @@ function assertSourceOmitsBrowserPath() {
     const text = readFileSync(resolve(root, rel), "utf8");
     if (/\bb\.path\b/.test(text) || /title=\{b\.path\}/.test(text) || /\{b\.path\}/.test(text)) {
       throw new Error(`${rel} still renders a local browser path`);
+    }
+    if (/\bdata_dir\b/.test(text) || /\buser_data_dir\b/.test(text) || /\buser-data-dir\b/.test(text)) {
+      throw new Error(`${rel} still renders a local profile data directory`);
     }
   }
 }
@@ -367,7 +397,12 @@ try {
 
   await waitFor(() => {
     const text = document.body.textContent || "";
-    return text.includes("环境名称") && text.includes("env-work-us") && text.includes("env-shop-jp");
+    return (
+      text.includes("运行环境") &&
+      text.includes("端口") &&
+      text.includes("env-work-us") &&
+      text.includes("env-shop-jp")
+    );
   });
 
   const pageText = document.body.textContent || "";
@@ -379,6 +414,34 @@ try {
   }
 
   assertNoLocalBrowserPath("after load");
+  if (pageText.includes(BOUND_IPV4)) {
+    throw new Error("profiles page rendered a full bound IPv4");
+  }
+  const headers = [...document.querySelectorAll("th")].map((el) => (el.textContent || "").trim());
+  for (const need of ["运行环境", "绑定账号", "链路", "端口", "操作"]) {
+    if (!headers.includes(need)) {
+      throw new Error(`runtime table missing column ${need}: ${headers.join(",")}`);
+    }
+  }
+  if (!pageText.includes("独立目录与专属端口")) {
+    throw new Error("page subtitle should match 运行环境 copy");
+  }
+  if (!pageText.includes("同一个环境仅供一个账号绑定") || !pageText.includes("解绑不会清空原目录")) {
+    throw new Error("account binding note missing");
+  }
+  for (const port of ["17891", "17892", "17893"]) {
+    if (!pageText.includes(port)) {
+      throw new Error(`profiles page should show port ${port}`);
+    }
+  }
+  const workRow = rowFor("env-work-us");
+  if (!workRow || !(workRow.textContent || "").includes("工作主账号")) {
+    throw new Error("bound account name missing from running row");
+  }
+  const shopRow = rowFor("env-shop-jp");
+  if (!shopRow || !(shopRow.textContent || "").includes("未绑定")) {
+    throw new Error("unbound account label missing");
+  }
   if (!pageText.includes("本地浏览器内核") || !pageText.includes("已检测到")) {
     throw new Error("kernel strip should report detected browsers without a path");
   }
@@ -387,6 +450,9 @@ try {
   }
   if (!pageText.includes("分级确认与影响说明") || !pageText.includes("删除环境（高危确认）")) {
     throw new Error("graded confirmation notes missing");
+  }
+  if (!pageText.includes("出口国家") || !pageText.includes("固定 IPv4")) {
+    throw new Error("country/IP policy summary missing");
   }
 
   const workActions = rowButtons("env-work-us").map((el) => (el.textContent || "").trim());
@@ -441,6 +507,25 @@ try {
   click(buttonNamed("确认重置"));
   await waitFor(() => calls.reset.includes("env-shop"));
 
+  const editBtn = buttons().find((el) => (el.textContent || "").trim() === "编辑");
+  if (!editBtn) throw new Error("edit button missing");
+  click(editBtn);
+  await waitFor(() => (document.body.textContent || "").includes("编辑运行环境"));
+  const formText = document.body.textContent || "";
+  if (
+    !formText.includes("浏览器内核") ||
+    !formText.includes("允许出口国家") ||
+    !formText.includes("绑定固定 IPv4") ||
+    !formText.includes("出口门禁")
+  ) {
+    throw new Error("browser type, exit gate, or country/IP policy controls disappeared");
+  }
+  const closeBtn = [...document.querySelectorAll("button")].find(
+    (el) => el.getAttribute("aria-label") === "关闭弹窗",
+  );
+  click(closeBtn);
+  await waitFor(() => !(document.body.textContent || "").includes("编辑运行环境"));
+
   const auditBtn = buttons().find((el) => (el.textContent || "").includes("审计"));
   if (!auditBtn) throw new Error("audit button missing");
   click(auditBtn);
@@ -455,7 +540,7 @@ try {
   assertNoLocalBrowserPath("after audit");
   assertSourceOmitsBrowserPath();
 
-  console.log("profiles page table actions, blocked start, retained controls, and path redaction passed");
+  console.log("runtime environments table, ports, retained controls, and path redaction passed");
 } catch (err) {
   console.error(err);
   process.exitCode = 1;

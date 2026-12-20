@@ -21,6 +21,7 @@ import {
 import {
   ApiError,
   api,
+  type AIAccountView,
   type BrowserBinaryInfo,
   type BrowserProfileInput,
   type BrowserProfileView,
@@ -87,10 +88,24 @@ function detectedKernelLabel(loaded: boolean, browsers: BrowserBinaryInfo[]): st
 }
 
 const rowActionClass =
-  "inline-flex items-center rounded-md px-1.5 py-0.5 font-label-sm text-label-sm text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface disabled:opacity-40";
+  "inline-flex items-center rounded-lg border border-outline-variant bg-surface-container-lowest px-2.5 py-1 font-label-md text-label-md text-on-surface transition-colors hover:bg-surface-container disabled:opacity-40";
+
+function boundAccountLabel(profileId: string, accounts: AIAccountView[]): string {
+  const names = accounts
+    .filter((account) => account.profile_bound && account.profile_id === profileId)
+    .map((account) => account.name.trim())
+    .filter(Boolean);
+  if (names.length === 0) return "未绑定";
+  return names.join("、");
+}
+
+function profileHasBoundAccount(profileId: string, accounts: AIAccountView[]): boolean {
+  return accounts.some((account) => account.profile_bound && account.profile_id === profileId);
+}
 
 export function ProfilesPage() {
   const [profiles, setProfiles] = useState<BrowserProfileView[]>([]);
+  const [accounts, setAccounts] = useState<AIAccountView[]>([]);
   const [browsers, setBrowsers] = useState<BrowserBinaryInfo[]>([]);
   const [chains, setChains] = useState<ChainView[]>([]);
   const [activeChainId, setActiveChainId] = useState("");
@@ -127,10 +142,11 @@ export function ProfilesPage() {
 
   const fetchAll = useCallback(async (opts?: { silent?: boolean }) => {
     try {
-      const [profRes, chRes, stRes] = await Promise.allSettled([
+      const [profRes, chRes, stRes, accRes] = await Promise.allSettled([
         api.profiles(),
         api.chains(),
         api.status(),
+        api.aiAccounts(),
       ]);
 
       if (profRes.status === "fulfilled") {
@@ -155,6 +171,12 @@ export function ProfilesPage() {
 
       if (stRes.status === "fulfilled") {
         setCoreAlive(!!stRes.value.core?.controller_alive);
+      }
+
+      if (accRes.status === "fulfilled") {
+        setAccounts(Array.isArray(accRes.value.accounts) ? accRes.value.accounts : []);
+      } else if (!opts?.silent) {
+        setAccounts([]);
       }
     } finally {
       setLoaded(true);
@@ -618,8 +640,8 @@ export function ProfilesPage() {
     <div>
       <StitchLayout
         icon="workspaces"
-        title="环境"
-        subtitle="隔离浏览器环境与出口绑定管理"
+        title="运行环境"
+        subtitle="独立目录与专属端口"
         actions={
           <>
             <button
@@ -705,15 +727,15 @@ export function ProfilesPage() {
 
         {/* Profile table + cards */}
         {!loaded ? (
-          <p className="py-6 font-body-sm text-body-sm text-on-surface-variant">加载环境列表…</p>
+          <p className="py-6 font-body-sm text-body-sm text-on-surface-variant">加载运行环境…</p>
         ) : profiles.length === 0 ? (
           <section className="rounded-xl border border-dashed border-outline-variant bg-surface-container-lowest p-8 text-center">
             <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-surface-container text-on-surface-variant">
               <span className="material-symbols-outlined text-[22px]">workspaces</span>
             </div>
-            <h2 className="font-title-lg text-title-lg text-on-surface">还没有隔离浏览器环境</h2>
+            <h2 className="font-title-lg text-title-lg text-on-surface">还没有运行环境</h2>
             <p className="mx-auto mt-1.5 max-w-md font-body-sm text-body-sm text-on-surface-variant">
-              创建环境后，proxyctl 会为其分配独立的 127.0.0.1 认证端口与隔离 Chrome/Edge 数据目录，启动前自动通过出口门禁校验真实出口 IP 与国家。
+              创建后会分配独立目录与专属 127.0.0.1 认证端口。启动前自动通过出口门禁校验真实出口与国家。本页不展示本地数据目录路径。
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -737,24 +759,18 @@ export function ProfilesPage() {
           </section>
         ) : (
           <>
-          <div className="mb-4 overflow-x-auto rounded-xl border border-outline-variant">
-            <div className="flex items-center justify-between gap-2 border-b border-outline-variant bg-surface-container-low px-3 py-2">
-              <h2 className="font-label-md text-label-md text-on-surface">隔离浏览器环境列表</h2>
-              <span className="font-label-sm text-label-sm text-on-surface-variant">
-                共 {profiles.length} 个环境
-              </span>
-            </div>
+          <div className="mb-4 overflow-x-auto">
             <table className="w-full min-w-[52rem] text-left font-body-sm text-body-sm">
-              <thead className="border-b border-outline-variant bg-surface-container-low font-label-md text-label-md text-on-surface-variant">
+              <thead className="font-label-md text-label-md text-on-surface-variant">
                 <tr>
-                  <th className="px-3 py-2">环境名称</th>
-                  <th className="px-3 py-2">绑定链路</th>
-                  <th className="px-3 py-2">出口预检结果</th>
-                  <th className="px-3 py-2">浏览器运行状态</th>
-                  <th className="px-3 py-2 text-right">操作</th>
+                  <th className="rounded-l-lg bg-surface-container-low px-3 py-2.5 font-medium">运行环境</th>
+                  <th className="bg-surface-container-low px-3 py-2.5 font-medium">绑定账号</th>
+                  <th className="bg-surface-container-low px-3 py-2.5 font-medium">链路</th>
+                  <th className="bg-surface-container-low px-3 py-2.5 font-medium">端口</th>
+                  <th className="rounded-r-lg bg-surface-container-low px-3 py-2.5 text-right font-medium">操作</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-outline-variant">
+              <tbody className="divide-y divide-outline-variant bg-surface-container-lowest">
                 {profiles.map((profile) => {
                   const gate = localGates[profile.id] ?? profile.last_gate;
                   const running = !!profile.runtime?.running;
@@ -766,6 +782,8 @@ export function ProfilesPage() {
                     coreAlive,
                     launchErrors[profile.id],
                   );
+                  const accountLabel = boundAccountLabel(profile.id, accounts);
+                  const hasAccount = profileHasBoundAccount(profile.id, accounts);
                   return (
                     <tr
                       key={profile.id}
@@ -785,19 +803,36 @@ export function ProfilesPage() {
                         });
                       }}
                     >
-                      <td className="px-3 py-2 font-medium">{profile.name}</td>
-                      <td className="px-3 py-2">{profile.chain_name || profile.chain_id || "—"}</td>
-                      <td className="px-3 py-2">
-                        <StatusBadge {...preflightBadge(profile, gate, broken)} />
+                      <td className="px-3 py-3.5">
+                        <div className="font-medium text-on-surface">{profile.name}</div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <StatusBadge {...preflightBadge(profile, gate, broken)} />
+                          <StatusBadge {...runtimeBadge(running, broken, !!block)} />
+                          <span className="font-label-sm text-label-sm text-on-surface-variant">
+                            {formatBrowserKind(profile.browser)}
+                          </span>
+                        </div>
                       </td>
-                      <td className="px-3 py-2">
-                        <StatusBadge {...runtimeBadge(running, broken, !!block)} />
+                      <td className="px-3 py-3.5">
+                        {accountLabel === "未绑定" ? (
+                          <span className="text-outline">未绑定</span>
+                        ) : (
+                          accountLabel
+                        )}
                       </td>
-                      <td className="px-3 py-2">
+                      <td className="px-3 py-3.5">{profile.chain_name || profile.chain_id || "—"}</td>
+                      <td className="px-3 py-3.5 font-mono text-on-surface">{profile.port}</td>
+                      <td className="px-3 py-3.5">
                         <div
-                          className="flex flex-wrap items-center justify-end gap-1"
+                          className="flex flex-wrap items-center justify-end gap-1.5"
                           onClick={(e) => e.stopPropagation()}
                         >
+                          <Link
+                            to="/ai-accounts"
+                            className={rowActionClass}
+                          >
+                            {hasAccount ? "查看账号" : "添加账号"}
+                          </Link>
                           <button
                             type="button"
                             disabled={!!busy}
@@ -930,9 +965,19 @@ export function ProfilesPage() {
           </>
         )}
 
+        <section className="mb-4 rounded-xl border border-outline-variant bg-surface-container-low px-4 py-3">
+          <div className="flex items-start gap-2">
+            <span className="material-symbols-outlined mt-0.5 text-[18px] text-on-surface-variant" aria-hidden="true">
+              info
+            </span>
+            <p className="font-body-sm text-body-sm text-on-surface-variant">
+              同一个环境仅供一个账号绑定。解绑不会清空原目录。本页只显示端口，不展示本地数据目录路径。
+            </p>
+          </div>
+        </section>
         <ProfileImpactNotes />
         <p className="mb-2 font-body-sm text-body-sm text-on-surface-variant">
-          状态说明：若环境列表为空可点击右上角「+ 新建环境」初始化；预检加载中将自动锁定启动操作；若链路异常或预检失败，可通过「前往链路修复」或「重新预检」恢复。
+          状态说明：若列表为空可点击右上角「新建环境」初始化；预检加载中将自动锁定启动操作；若链路异常或预检失败，可通过「前往链路修复」或「重新预检」恢复。
         </p>
       </StitchLayout>
 
