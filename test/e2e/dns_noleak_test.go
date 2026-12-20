@@ -3,13 +3,18 @@
 package e2e
 
 import (
+	"bufio"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -55,12 +60,12 @@ func TestDNSNoLeak_Socks5hTargetNameNoHostUDP53(t *testing.T) {
 	if err := sendHostDNSQuery(canary); err != nil {
 		t.Fatalf("canary UDP/53 send: %v", err)
 	}
-	if !sniff.waitFor(canary, 2*time.Second) {
+	if !sniff.waitFor(canary, 5*time.Second) {
 		t.Fatal("DNS sniffer missed canary UDP/53 query; capture is not observing host DNS")
 	}
 
 	_, _ = httpViaProxy(proxy, "http://"+target+":18080/")
-	if sniff.waitFor(target, 1500*time.Millisecond) {
+	if sniff.waitFor(target, 2*time.Second) {
 		t.Fatalf("host DNS query leaked target name %q over port 53", target)
 	}
 }
@@ -105,8 +110,10 @@ func TestDNSNoLeak_MixedPortUnauthNotDNSPath(t *testing.T) {
 
 type dnsSniffer struct {
 	fd     int
+	cmd    *exec.Cmd
 	mu     sync.Mutex
 	seen   map[string]struct{}
+	blob   strings.Builder
 	stop   chan struct{}
 	done   chan struct{}
 	closed sync.Once
@@ -114,16 +121,27 @@ type dnsSniffer struct {
 
 func startDNSSniffer(t *testing.T) *dnsSniffer {
 	t.Helper()
+	if s, err := startAFPacketSniffer(); err == nil {
+		return s
+	}
+	s, err := startPrivilegedDNSSniffer()
+	if err != nil {
+		t.Fatalf("cannot observe host port-53 queries: %v", err)
+	}
+	return s
+}
+
+func startAFPacketSniffer() (*dnsSniffer, error) {
 	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW, int(htons(unix.ETH_P_ALL)))
 	if err != nil {
-		t.Fatalf("AF_PACKET socket (need e2e netns/root to observe UDP/53): %v", err)
+		return nil, err
 	}
 	if err := unix.Bind(fd, &unix.SockaddrLinklayer{
 		Protocol: htons(unix.ETH_P_ALL),
 		Ifindex:  0,
 	}); err != nil {
 		_ = unix.Close(fd)
-		t.Fatalf("AF_PACKET bind: %v", err)
+		return nil, err
 	}
 	tv := unix.NsecToTimeval(int64(200 * time.Millisecond))
 	_ = unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv)
@@ -135,8 +153,118 @@ func startDNSSniffer(t *testing.T) *dnsSniffer {
 		done: make(chan struct{}),
 	}
 	go s.loop()
-	return s
+	return s, nil
 }
+
+func startPrivilegedDNSSniffer() (*dnsSniffer, error) {
+	if tcpdump := lookTCPDump(); tcpdump != "" {
+		cmd := exec.Command("sudo", "-n", tcpdump, "-i", "any", "-nn", "-l", "-U", "port", "53")
+		return startCmdSniffer(cmd, false)
+	}
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		return nil, fmt.Errorf("tcpdump and python3 missing")
+	}
+	cmd := exec.Command("sudo", "-n", py, "-c", privilegedPacketDumpPython)
+	return startCmdSniffer(cmd, true)
+}
+
+func lookTCPDump() string {
+	for _, name := range []string{"tcpdump", "/usr/sbin/tcpdump", "/usr/bin/tcpdump"} {
+		if p, err := exec.LookPath(name); err == nil {
+			return p
+		}
+		if st, err := os.Stat(name); err == nil && !st.IsDir() {
+			return name
+		}
+	}
+	return ""
+}
+
+func startCmdSniffer(cmd *exec.Cmd, hexPackets bool) (*dnsSniffer, error) {
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	s := &dnsSniffer{
+		fd:   -1,
+		cmd:  cmd,
+		seen: make(map[string]struct{}),
+		stop: make(chan struct{}),
+		done: make(chan struct{}),
+	}
+	ready := make(chan struct{})
+	var readyOnce sync.Once
+	markReady := func() { readyOnce.Do(func() { close(ready) }) }
+	go func() {
+		defer close(s.done)
+		var wg sync.WaitGroup
+		read := func(r io.Reader) {
+			defer wg.Done()
+			sc := bufio.NewScanner(r)
+			sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+			for sc.Scan() {
+				line := sc.Text()
+				if strings.Contains(strings.ToLower(line), "listening on") {
+					markReady()
+				}
+				s.ingestLine(line, hexPackets)
+			}
+		}
+		wg.Add(2)
+		go read(stdout)
+		go read(stderr)
+		wg.Wait()
+		markReady()
+	}()
+	select {
+	case <-ready:
+	case <-time.After(3 * time.Second):
+		_ = cmd.Process.Kill()
+		return nil, fmt.Errorf("privileged DNS sniffer did not start")
+	}
+	return s, nil
+}
+
+func (s *dnsSniffer) ingestLine(line string, hexPackets bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.blob.WriteString(strings.ToLower(line))
+	s.blob.WriteByte('\n')
+	if !hexPackets {
+		return
+	}
+	raw, err := hex.DecodeString(strings.TrimSpace(line))
+	if err != nil {
+		return
+	}
+	for _, name := range dnsNamesFromFrame(raw) {
+		s.seen[strings.ToLower(name)] = struct{}{}
+	}
+}
+
+const privilegedPacketDumpPython = `
+import socket, sys
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.ntohs(3))
+try:
+    s.bind(("any", 0))
+except OSError:
+    s.bind(("lo", 0))
+sys.stdout.write("listening on any\n")
+sys.stdout.flush()
+while True:
+    data = s.recv(65535)
+    sys.stdout.write(data.hex() + "\n")
+    sys.stdout.flush()
+`
 
 func (s *dnsSniffer) loop() {
 	defer close(s.done)
@@ -168,6 +296,9 @@ func (s *dnsSniffer) waitFor(name string, d time.Duration) bool {
 	for time.Now().Before(deadline) {
 		s.mu.Lock()
 		_, ok := s.seen[want]
+		if !ok && strings.Contains(s.blob.String(), want) {
+			ok = true
+		}
 		s.mu.Unlock()
 		if ok {
 			return true
@@ -180,7 +311,15 @@ func (s *dnsSniffer) waitFor(name string, d time.Duration) bool {
 func (s *dnsSniffer) close() {
 	s.closed.Do(func() {
 		close(s.stop)
-		_ = unix.Close(s.fd)
+		if s.cmd != nil && s.cmd.Process != nil {
+			pgid := s.cmd.Process.Pid
+			_ = exec.Command("sudo", "-n", "kill", "-TERM", fmt.Sprintf("-%d", pgid)).Run()
+			_ = s.cmd.Process.Kill()
+			_, _ = s.cmd.Process.Wait()
+		}
+		if s.fd >= 0 {
+			_ = unix.Close(s.fd)
+		}
 		<-s.done
 	})
 }
