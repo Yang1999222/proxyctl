@@ -487,6 +487,7 @@ func (s *Server) handleAIAccountPreflight(w http.ResponseWriter, r *http.Request
 	}
 	steps, blockedStatus, blockedReason := s.evaluateAILaunchSteps(e, st, a, p, false)
 	if blockedStatus != 0 {
+		s.noteAIRun(e, st, a, p, store.AIRunKindPreflight, store.AIRunStatusBlocked, "网络预检未通过", blockedReason)
 		writeAIAccountLaunchResult(w, blockedStatus, map[string]any{
 			"error":      blockedReason,
 			"account_id": a.ID,
@@ -513,6 +514,17 @@ func (s *Server) handleAIAccountPreflight(w http.ResponseWriter, r *http.Request
 	steps = applyAIExitStep(steps, gate)
 	steps = markAIProcessStep(steps, aiStepSkipped, "预检不启动浏览器")
 	redacted := redactAIAccountGate(&gate)
+	status, title := aiPreflightTitle(gate.Allowed)
+	reason := "出口校验：通过"
+	if !gate.Allowed {
+		reason = strings.TrimSpace(gate.Reason)
+		if reason == "" {
+			reason = "网络与出口预检未通过"
+		}
+	} else if gate.Probe.Country != "" {
+		reason = "出口校验：通过 · " + gate.Probe.Country
+	}
+	s.noteAIRun(e, st, a, p, store.AIRunKindPreflight, status, title, reason)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"account_id": a.ID,
 		"profile_id": p.ID,
@@ -533,6 +545,7 @@ func (s *Server) handleAIAccountLaunch(w http.ResponseWriter, r *http.Request) {
 	}
 	steps, blockedStatus, blockedReason := s.evaluateAILaunchSteps(e, st, a, p, true)
 	if blockedStatus != 0 {
+		s.noteAIRun(e, st, a, p, store.AIRunKindBlockedLaunch, store.AIRunStatusBlocked, "已阻止启动", blockedReason)
 		writeAIAccountLaunchResult(w, blockedStatus, map[string]any{
 			"error":      blockedReason,
 			"account_id": a.ID,
@@ -553,6 +566,7 @@ func (s *Server) handleAIAccountLaunch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		steps = markAIProcessStep(steps, aiStepBlocked, "该隔离浏览器已在运行中")
+		s.noteAIRun(e, st, a, p, store.AIRunKindBlockedLaunch, store.AIRunStatusBlocked, "已阻止启动", browserlaunch.ErrAlreadyRunning.Error())
 		writeAIAccountLaunchResult(w, http.StatusConflict, map[string]any{
 			"error":      browserlaunch.ErrAlreadyRunning.Error(),
 			"account_id": a.ID,
@@ -585,6 +599,7 @@ func (s *Server) handleAIAccountLaunch(w http.ResponseWriter, r *http.Request) {
 			reason = "网络与出口预检未通过，拒绝启动"
 		}
 		steps = markAIProcessStep(steps, aiStepSkipped, "尚未启动")
+		s.noteAIRun(e, st, a, p, store.AIRunKindBlockedLaunch, store.AIRunStatusBlocked, "已阻止启动", reason)
 		writeAIAccountLaunchResult(w, http.StatusForbidden, map[string]any{
 			"error":      redactAIAccountText(reason),
 			"gate":       redactAIAccountGate(&gate),
@@ -603,6 +618,7 @@ func (s *Server) handleAIAccountLaunch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		steps = markAIProcessStep(steps, aiStepSkipped, "尚未启动")
+		s.noteAIRun(e, st, a, p, store.AIRunKindBlockedLaunch, store.AIRunStatusBlocked, "已阻止启动", "未找到可用的独立浏览器")
 		writeAIAccountLaunchResult(w, http.StatusBadRequest, map[string]any{
 			"error":      "未找到可用的独立浏览器",
 			"account_id": a.ID,
@@ -621,6 +637,7 @@ func (s *Server) handleAIAccountLaunch(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusConflict
 		}
 		steps = markAIProcessStep(steps, aiStepBlocked, "浏览器未能启动")
+		s.noteAIRun(e, st, a, p, store.AIRunKindBlockedLaunch, store.AIRunStatusBlocked, "已阻止启动", "浏览器未能启动")
 		writeAIAccountLaunchResult(w, status, map[string]any{
 			"error":      "浏览器未能启动",
 			"account_id": a.ID,
@@ -633,6 +650,7 @@ func (s *Server) handleAIAccountLaunch(w http.ResponseWriter, r *http.Request) {
 	s.profiles.supervisorChanged("")
 	rt = redactAIAccountRuntime(rt)
 	steps = markAIProcessStep(steps, aiStepOK, "已启动")
+	s.noteAIRun(e, st, a, p, store.AIRunKindStart, store.AIRunStatusOK, "已打开独立浏览器", "独立浏览器已启动")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"account_id": a.ID,
 		"profile_id": p.ID,

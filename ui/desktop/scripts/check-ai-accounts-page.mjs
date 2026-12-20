@@ -11,6 +11,7 @@ const files = [
   "src/components/ai-accounts/AddAccountWizard.tsx",
   "src/components/ai-accounts/AccountDetailDrawer.tsx",
   "src/components/ai-accounts/ClientManagementPanel.tsx",
+  "src/components/ai-accounts/AIAccountWorkbench.tsx",
   "src/components/ai-accounts/CredentialCustodyNote.tsx",
   "src/components/ai-accounts/LaunchBlockedDialog.tsx",
   "src/components/ai-accounts/labels.ts",
@@ -40,6 +41,12 @@ const required = [
   "Claude Code",
   "独立浏览器",
   "待验证",
+  "工作台与运行记录",
+  "运行记录",
+  "已配置账号",
+  "预检",
+  "拦截",
+  "启动",
 ];
 for (const needle of required) {
   if (!joined.includes(needle)) {
@@ -54,6 +61,9 @@ if (!page.includes("CredentialCustodyNote")) {
 if (!page.includes("ClientManagementPanel")) {
   throw new Error("AI accounts page must mount client management");
 }
+if (!page.includes("AIAccountWorkbench")) {
+  throw new Error("AI accounts page must mount the in-page workbench and run records");
+}
 
 for (const rel of navFiles) {
   const text = readFileSync(resolve(root, rel), "utf8");
@@ -62,6 +72,9 @@ for (const rel of navFiles) {
   }
   if (text.includes("客户端管理") || text.includes("/clients")) {
     throw new Error(`${rel} must not add a top-level client management sidebar item`);
+  }
+  if (text.includes("运行记录") || text.includes("/run-records") || text.includes("工作台")) {
+    throw new Error(`${rel} must not add a top-level workbench or run-records sidebar item`);
   }
 }
 
