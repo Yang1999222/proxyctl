@@ -210,6 +210,42 @@ func TestAdvancedOffKeepsCompiledTunAndDirectConfig(t *testing.T) {
 	}
 }
 
+func TestTunCapabilitiesRejectedWhenAdvancedOff(t *testing.T) {
+	cfg := setupDiagnosticsGateEnv(t, store.Diagnostics{DNSPolicy: store.DNSPolicyOff})
+	srv := NewInProcessServer()
+
+	rec := serveGate(srv, http.MethodGet, "/api/tun/capabilities", "")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("tun capabilities: want 403, got %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "gate-secret") {
+		t.Fatalf("tun capabilities leaked credentials: %s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"likely_ready"`) || strings.Contains(rec.Body.String(), `"dev_net_tun"`) {
+		t.Fatalf("tun capabilities ran while gated: %s", rec.Body.String())
+	}
+	if st := loadGateStore(t, cfg); st.Revision != 1 || st.Diagnostics.TunEnabled {
+		t.Fatalf("tun capabilities enabled TUN while gated: rev=%d %+v", st.Revision, st.Diagnostics)
+	}
+}
+
+func TestTunCapabilitiesAllowedWhenAdvancedOn(t *testing.T) {
+	setupDiagnosticsGateEnv(t, store.Diagnostics{DNSPolicy: store.DNSPolicyOff})
+	srv := NewInProcessServer()
+	setAdvanced(t, srv, true)
+
+	rec := serveGate(srv, http.MethodGet, "/api/tun/capabilities", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("tun capabilities: want 200, got %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"os"`) {
+		t.Fatalf("tun capabilities missing os: %s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "gate-secret") {
+		t.Fatalf("tun capabilities leaked credentials: %s", rec.Body.String())
+	}
+}
+
 func TestAdvancedOffDoesNotEnableTun(t *testing.T) {
 	cfg := setupDiagnosticsGateEnv(t, store.Diagnostics{DNSPolicy: store.DNSPolicyOff})
 	srv := NewInProcessServer()

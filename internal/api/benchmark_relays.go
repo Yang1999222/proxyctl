@@ -91,6 +91,10 @@ func sourceFilterForBenchmark(scope, sourceID string) string {
 
 func probeResidentialHop(ctx context.Context, st store.Store, hop int) map[string]any {
 	out := map[string]any{"hop": hop, "ok": false}
+	if !st.AdvancedFeatures {
+		out["error"] = "advanced disabled"
+		return out
+	}
 	if hop < 1 || hop > store.ResidentialSlotCount {
 		out["error"] = "invalid hop"
 		return out

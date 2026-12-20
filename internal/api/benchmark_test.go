@@ -90,7 +90,7 @@ func TestFilterRankRowsPerSource(t *testing.T) {
 }
 
 func TestProbeResidentialHopMissingURI(t *testing.T) {
-	st := store.Store{Residential: store.DefaultResidentialSlots()}
+	st := store.Store{AdvancedFeatures: true, Residential: store.DefaultResidentialSlots()}
 	got := probeResidentialHop(context.Background(), st, 1)
 	if got["ok"] != false {
 		t.Fatalf("%v", got)
