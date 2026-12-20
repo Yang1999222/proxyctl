@@ -91,6 +91,17 @@ func TestDiagnosticsNormalize(t *testing.T) {
 	if err := d2.NormalizeDiagnostics(); err == nil {
 		t.Fatal("expected bad dns")
 	}
+	dMode := Diagnostics{DNSPolicy: "off"}
+	if err := dMode.NormalizeDiagnostics(); err != nil {
+		t.Fatal(err)
+	}
+	if dMode.RuleMode != RuleModeRule {
+		t.Fatalf("default rule_mode=%s", dMode.RuleMode)
+	}
+	dDirect := Diagnostics{DNSPolicy: "off", RuleMode: "direct"}
+	if err := dDirect.NormalizeDiagnostics(); err == nil {
+		t.Fatal("expected direct mode rejection")
+	}
 	if w := IPRuleWarning(Diagnostics{StaticIP: true, BoundIPv4: "1.2.3.4"}, "5.6.7.8"); w == "" {
 		t.Fatal("expected warning")
 	}

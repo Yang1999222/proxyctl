@@ -18,6 +18,7 @@ type rulesApplyBody struct {
 	DirectDomains               []string           `json:"direct_domains,omitempty"`
 	RouteDomains                []string           `json:"route_domains,omitempty"`
 	RulePresets                 *store.RulePresets `json:"rule_presets,omitempty"`
+	RuleMode                    string             `json:"rule_mode,omitempty"`
 	Apply                       *bool              `json:"apply,omitempty"`
 }
 
@@ -56,6 +57,9 @@ func (s *Server) handleDiagnosticsRulesApply(w http.ResponseWriter, r *http.Requ
 	}
 	if body.RulePresets != nil {
 		st.Diagnostics.RulePresets = *body.RulePresets
+	}
+	if body.RuleMode != "" {
+		st.Diagnostics.RuleMode = body.RuleMode
 	}
 	if err := st.Diagnostics.NormalizeDiagnostics(); err != nil {
 		writeErr(w, http.StatusBadRequest, err)

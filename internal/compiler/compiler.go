@@ -30,11 +30,11 @@ func Compile(s store.Store, opt Options) ([]byte, error) {
 		"ipv6":               false,
 		"authentication":     []string{s.Auth.Username + ":" + s.Auth.Password},
 		"skip-auth-prefixes": []any{},
-		"external-ui":              "",
-		"geodata-mode":             false,
-		"geo-auto-update":          false,
-		"find-process-mode":        "off",
-		"unified-delay":            false,
+		"external-ui":        "",
+		"geodata-mode":       false,
+		"geo-auto-update":    false,
+		"find-process-mode":  "off",
+		"unified-delay":      false,
 		"profile": map[string]any{
 			"store-selected": false,
 			"store-fake-ip":  false,
@@ -42,6 +42,12 @@ func Compile(s store.Store, opt Options) ([]byte, error) {
 		"dns":       DNSBlock(s.Diagnostics),
 		"mode":      "rule",
 		"log-level": "info",
+	}
+	if err := assertDNSListenLoopback(doc["dns"]); err != nil {
+		return nil, err
+	}
+	if _, err := store.NormalizeRuleMode(s.Diagnostics.RuleMode); err != nil {
+		return nil, err
 	}
 	ApplyExternalController(doc, opt.Controller)
 
@@ -53,6 +59,12 @@ func Compile(s store.Store, opt Options) ([]byte, error) {
 	}
 
 	hasRoute := len(s.RouteHops) > 0
+	// Global mode is allowed only with a live chain. Empty route stays fail-closed.
+	if hasRoute && store.RuleModeIsGlobal(s.Diagnostics.RuleMode) {
+		doc["mode"] = "global"
+	} else {
+		doc["mode"] = "rule"
+	}
 	rules, err := BuildRules(hasRoute, false, s.Diagnostics)
 	if err != nil {
 		return nil, err
@@ -159,6 +171,13 @@ func Compile(s store.Store, opt Options) ([]byte, error) {
 			"type":    "select",
 			"proxies": []string{exitName},
 		})
+		if store.RuleModeIsGlobal(s.Diagnostics.RuleMode) {
+			groups = append(groups, map[string]any{
+				"name":    "GLOBAL",
+				"type":    "select",
+				"proxies": []string{store.GroupName},
+			})
+		}
 		doc["rules"] = rules
 	}
 
@@ -188,6 +207,12 @@ func Compile(s store.Store, opt Options) ([]byte, error) {
 		return nil, err
 	}
 	if err := assertConfigNoDirectLeak(doc, rules); err != nil {
+		return nil, fmt.Errorf("编译断言失败：%w", err)
+	}
+	if err := assertCompiledModeSafe(doc); err != nil {
+		return nil, fmt.Errorf("编译断言失败：%w", err)
+	}
+	if err := assertDNSListenLoopback(doc["dns"]); err != nil {
 		return nil, fmt.Errorf("编译断言失败：%w", err)
 	}
 	return out, nil

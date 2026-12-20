@@ -106,10 +106,12 @@ type Diagnostics struct {
 	DirectDomains               []string    `json:"direct_domains,omitempty"`
 	RouteDomains                []string    `json:"route_domains,omitempty"`
 	RulePresets                 RulePresets `json:"rule_presets,omitempty"`
-	TunEnabled                  bool        `json:"tun_enabled,omitempty"`
-	TunStack                    string      `json:"tun_stack,omitempty"` // system, gvisor
-	TunDisableAutoRoute         bool        `json:"tun_disable_auto_route,omitempty"`
-	SystemProxyHint             bool        `json:"system_proxy_hint,omitempty"` // UI: remind mixed-port manual OS proxy
+	// RuleMode is rule (default) or global. Direct mode is rejected.
+	RuleMode            string `json:"rule_mode,omitempty"`
+	TunEnabled          bool   `json:"tun_enabled,omitempty"`
+	TunStack            string `json:"tun_stack,omitempty"` // system, gvisor
+	TunDisableAutoRoute bool   `json:"tun_disable_auto_route,omitempty"`
+	SystemProxyHint     bool   `json:"system_proxy_hint,omitempty"` // UI: remind mixed-port manual OS proxy
 	// UnlockProbeEnabled gates P4.2 automatic unlock probes. Default false.
 	UnlockProbeEnabled bool `json:"unlock_probe_enabled,omitempty"`
 	// UnlockProbeTargets optionally overrides built-in HTTPS probe URLs. Empty uses the catalog.

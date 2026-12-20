@@ -599,7 +599,7 @@ export function buildFullYamlPreview(
     `mixed-port: ${port}`,
     "bind-address: 127.0.0.1",
     "allow-lan: false",
-    "mode: rule",
+    hasLanding && diagnostics?.rule_mode === "global" ? "mode: global" : "mode: rule",
   ];
 
   const dnsPolicy = diagnostics?.dns_policy ?? "off";
@@ -746,8 +746,9 @@ export function buildFullYamlPreview(
   // Rules (never allow MATCH,DIRECT!)
   const ruleRows = buildRuleRows(diagnostics, draft.name, hasLanding);
   const ruleLines: string[] = [];
+  const globalMode = hasLanding && diagnostics?.rule_mode === "global";
 
-  if (hasLanding) {
+  if (hasLanding && !globalMode) {
     if (diagnostics?.rule_presets?.google) {
       ruleLines.push("  - DOMAIN-SUFFIX,google.com,RESIDENTIAL");
       ruleLines.push("  - DOMAIN-SUFFIX,googleapis.com,RESIDENTIAL");
@@ -761,11 +762,13 @@ export function buildFullYamlPreview(
     }
   }
 
-  for (const r of ruleRows) {
-    if (r.kind === "route_domain" && r.domain && hasLanding) {
-      ruleLines.push(`  - DOMAIN-SUFFIX,${r.domain},RESIDENTIAL`);
-    } else if (r.kind === "direct_domain" && r.domain) {
-      ruleLines.push(`  - DOMAIN-SUFFIX,${r.domain},DIRECT`);
+  if (!globalMode) {
+    for (const r of ruleRows) {
+      if (r.kind === "route_domain" && r.domain && hasLanding) {
+        ruleLines.push(`  - DOMAIN-SUFFIX,${r.domain},RESIDENTIAL`);
+      } else if (r.kind === "direct_domain" && r.domain) {
+        ruleLines.push(`  - DOMAIN-SUFFIX,${r.domain},DIRECT`);
+      }
     }
   }
 

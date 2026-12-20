@@ -11,6 +11,16 @@ import (
 
 // BuildRules returns mihomo rule lines: residential routes, DIRECT whitelist, then MATCH exit.
 func BuildRules(hasRoute, hasResidential bool, d store.Diagnostics) ([]string, error) {
+	if _, err := store.NormalizeRuleMode(d.RuleMode); err != nil {
+		return nil, err
+	}
+	if hasRoute && store.RuleModeIsGlobal(d.RuleMode) {
+		rules := []string{"MATCH," + store.GroupName}
+		if err := assertRulesSafe(rules); err != nil {
+			return nil, err
+		}
+		return rules, nil
+	}
 	rules := make([]string, 0, 16)
 	if hasRoute && hasResidential {
 		routeDomains, err := store.ExpandRuleRouteDomains(d)
@@ -44,6 +54,18 @@ func directDomainRule(d string) string {
 		return "DOMAIN-SUFFIX," + strings.TrimPrefix(d, "*.") + ",DIRECT"
 	}
 	return "DOMAIN-SUFFIX," + d + ",DIRECT"
+}
+
+func assertCompiledModeSafe(doc map[string]any) error {
+	mode, _ := doc["mode"].(string)
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "rule", "global":
+		return nil
+	case "direct":
+		return errors.New("禁止直连模式")
+	default:
+		return fmt.Errorf("非法 mode：%s", mode)
+	}
 }
 
 func assertRulesSafe(rules []string) error {

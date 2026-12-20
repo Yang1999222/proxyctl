@@ -122,6 +122,7 @@ export function DiagnosticsPage() {
   const [diagExtras, setDiagExtras] = useState<{
     routeDomains?: string[];
     rulePresets?: DiagnosticsPrefs["rule_presets"];
+    ruleMode?: string;
     unlockProbeTargets?: DiagnosticsPrefs["unlock_probe_targets"];
   }>({});
   const [tunCap, setTunCap] = useState("");
@@ -167,6 +168,7 @@ export function DiagnosticsPage() {
         setDiagExtras({
           routeDomains: d.route_domains,
           rulePresets: d.rule_presets,
+          ruleMode: d.rule_mode,
           unlockProbeTargets: d.unlock_probe_targets,
         });
         setSyncHint("已与 store 同步");
@@ -215,6 +217,7 @@ export function DiagnosticsPage() {
             unlockProbeTargets: diagExtras.unlockProbeTargets,
             routeDomains: diagExtras.routeDomains,
             rulePresets: diagExtras.rulePresets,
+            ruleMode: diagExtras.ruleMode,
           }),
         )
         .catch(() => {
