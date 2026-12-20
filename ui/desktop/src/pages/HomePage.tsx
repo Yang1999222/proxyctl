@@ -3,81 +3,37 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useMemo,
   useState,
 } from "react";
 import { Link } from "react-router-dom";
-import { api, type AppliedHop, type DesktopAppInfo, type DesktopShortcut, type Status } from "../api";
+import {
+  api,
+  type AIAccountView,
+  type AIRunRecord,
+  type AIWorkbenchResponse,
+  type AppliedHop,
+  type DesktopAppInfo,
+  type DesktopShortcut,
+  type Status,
+} from "../api";
+import { accountTitle, launchLabel, primaryAction, statusBadge } from "../components/ai-accounts/labels";
+import { useAdvanced } from "../lib/advanced";
 import { formatCoreVersion, formatDelayLabel } from "../lib/format";
 
-const SETUP_STEPS: {
-  id: string;
-  title: string;
-  href: string;
-  detail: (s: Status | null, checkMs: string) => string;
-  done: (s: Status | null, checkMs: string) => boolean;
-}[] = [
-  {
-    id: "init",
-    title: "初始化本地配置",
-    href: "/overview",
-    done: (s) => !!s,
-    detail: (s) => (s ? "已完成" : "待执行"),
-  },
-  {
-    id: "sources",
-    title: "导入来源",
-    href: "/sources",
-    done: (s) => (s?.sources ?? 0) > 0,
-    detail: (s) => ((s?.sources ?? 0) > 0 ? `已完成 · ${s?.sources} 个来源` : "待执行"),
-  },
-  {
-    id: "nodes",
-    title: "选择节点",
-    href: "/nodes",
-    done: (s) => !!s?.selected,
-    detail: (s) => (s?.selected ? "已完成" : "待执行"),
-  },
-  {
-    id: "apply",
-    title: "应用并启动",
-    href: "/overview",
-    done: (s) => !!s?.core.controller_alive && !!s?.selected && !s?.pending_apply,
-    detail: (s) => {
-      if (s?.core.controller_alive && s?.selected && !s?.pending_apply) return "已完成";
-      if (s?.pending_apply || (s?.selected && !s?.core.controller_alive)) return "当前待应用";
-      return "待执行";
-    },
-  },
-  {
-    id: "verify",
-    title: "检查连接",
-    href: "/diagnostics",
-    done: (_s, checkMs) => !!checkMs,
-    detail: (_s, checkMs) => (checkMs ? "已完成" : "待执行"),
-  },
-];
-
-function formatAppliedChain(status: Status | null): string {
-  const hops = status?.applied_hops ?? [];
-  const port = status?.port;
-  const local = port ? `本机 127.0.0.1:${port}` : "本机";
-  if (hops.length === 0) {
-    return `${local} → 无链路（MATCH,REJECT）`;
-  }
-  const parts = hops.map((h: AppliedHop) => {
-    const label = h.source_name ? `${h.source_name}:${h.name}` : h.name;
-    if (h.role === "transit") return `前置入口（${label}）`;
-    if (h.role === "exit") return `出口「${h.name}」（无链路时 MATCH,REJECT）`;
-    return label;
-  });
-  const joined = parts.join(" → ");
-  return joined.includes("MATCH,REJECT") ? `${local} → ${joined}` : `${local} → ${joined}（无链路时 MATCH,REJECT）`;
+function hopLooksResidential(hop: AppliedHop): boolean {
+  const hay = `${hop.name} ${hop.source_name ?? ""} ${hop.type ?? ""}`.toLowerCase();
+  return /住宅|家宽|residential|\bslot\b/.test(hay);
 }
 
-function selectedTargetLabel(status: Status | null): string {
-  const node = status?.selected_node;
-  if (!node) return "未选择";
-  return node.type ? `${node.name}（${node.type}）` : node.name;
+function visibleAppliedHops(status: Status | null, advanced: boolean): AppliedHop[] {
+  const hops = status?.applied_hops ?? [];
+  if (advanced) return hops;
+  return hops.filter((hop) => !hopLooksResidential(hop));
+}
+
+function hopDisplayName(hop: AppliedHop): string {
+  return hop.name || "未命名节点";
 }
 
 function coreEngineLabel(version?: string): string {
@@ -92,11 +48,41 @@ function controlPlaneLabel(app: DesktopAppInfo | null, setupWindows?: boolean): 
   return "控制面 Unix socket";
 }
 
+function listenLabel(status: Status | null, alive: boolean): string {
+  if (!alive) return "未监听";
+  return status?.port ? `127.0.0.1:${status.port}` : "127.0.0.1";
+}
+
+function accountNeedsAttention(account: AIAccountView): boolean {
+  return (
+    account.status === "blocked" ||
+    account.status === "unbound" ||
+    account.status === "pending_client" ||
+    !account.profile_bound
+  );
+}
+
+function formatClock(iso: string): string {
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return "—";
+  const d = new Date(at);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function activityLine(record: AIRunRecord): string {
+  const env = record.profile_name || record.account_name || "本机";
+  const result = record.title || (record.status === "blocked" ? "已拦截" : "记录");
+  return `${env} · ${result}`;
+}
+
 export function HomePage() {
+  const { enabled: advanced } = useAdvanced();
   const [setup, setSetup] = useState<Awaited<ReturnType<typeof api.desktopSetup>> | null>(null);
   const [shortcut, setShortcut] = useState<DesktopShortcut | null>(null);
   const [appInfo, setAppInfo] = useState<DesktopAppInfo | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
+  const [accounts, setAccounts] = useState<AIAccountView[]>([]);
+  const [workbench, setWorkbench] = useState<AIWorkbenchResponse | null>(null);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
@@ -112,6 +98,17 @@ export function HomePage() {
     } catch (e) {
       setStatus(null);
       setErr(e instanceof Error ? e.message : String(e));
+    }
+    try {
+      const listed = await api.aiAccounts();
+      setAccounts(Array.isArray(listed.accounts) ? listed.accounts : []);
+    } catch {
+      setAccounts([]);
+    }
+    try {
+      setWorkbench(await api.aiAccountWorkbench());
+    } catch {
+      setWorkbench(null);
     }
   }, []);
 
@@ -178,19 +175,41 @@ export function HomePage() {
   const socksMasked = status?.masked_socks_url ?? (port ? `socks5h://***@127.0.0.1:${port}` : "—");
   const httpMasked = status?.masked_http_url ?? (port ? `http://***@127.0.0.1:${port}` : "—");
   const plane = controlPlaneLabel(appInfo, setup?.windows);
+  const hops = visibleAppliedHops(status, advanced);
+  const accountById = useMemo(() => {
+    const map = new Map<string, AIAccountView>();
+    for (const account of accounts) map.set(account.id, account);
+    return map;
+  }, [accounts]);
+  const frequentAccounts = useMemo(() => {
+    const frequent = workbench?.frequent_accounts ?? [];
+    const fromFrequent = frequent
+      .map((item) => accountById.get(item.id))
+      .filter((item): item is AIAccountView => !!item);
+    if (fromFrequent.length > 0) return fromFrequent.slice(0, 2);
+    return accounts.filter((account) => account.status === "running" || account.status === "precheck_ok").slice(0, 2);
+  }, [accountById, accounts, workbench?.frequent_accounts]);
+  const attentionAccounts = useMemo(
+    () => accounts.filter(accountNeedsAttention).slice(0, 2),
+    [accounts],
+  );
+  const attentionCount = workbench?.attention_count ?? accounts.filter(accountNeedsAttention).length;
+  const recentRecords = (workbench?.recent_records ?? []).slice(0, 3);
+  const accountCount = workbench?.account_count ?? accounts.length;
+  const profileCount = workbench?.profile_count;
+  const runningCount = workbench?.running_count ?? accounts.filter((account) => account.status === "running").length;
 
   return (
     <>
       <header className="mb-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <h1 className="font-headline-lg text-headline-lg text-on-surface">概览</h1>
-            <StatusCapsule alive={alive} version={verLabel} />
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="font-headline-lg text-headline-lg text-on-surface">工作台</h1>
+            <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
+              查看当前链路和需要处理的账号。
+            </p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <HeaderButton primary disabled={!!busy} onClick={() => void run("应用", api.apply)}>
-              应用配置
-            </HeaderButton>
             <HeaderButton
               disabled={!!busy}
               onClick={() => void run(alive ? "停止" : "启动", alive ? api.stop : api.start)}
@@ -202,6 +221,9 @@ export function HomePage() {
             </HeaderButton>
             <HeaderButton disabled={!!busy} onClick={() => void run("初始化", api.init)}>
               初始化
+            </HeaderButton>
+            <HeaderButton primary disabled={!!busy} onClick={() => void run("应用", api.apply)}>
+              应用配置
             </HeaderButton>
           </div>
         </div>
@@ -294,67 +316,69 @@ export function HomePage() {
         </Banner>
       )}
 
-      <section className="mb-8">
-        <h2 className="mb-3 font-headline-sm text-headline-sm">运行与链路摘要</h2>
-        <div className="overflow-hidden rounded-xl border border-outline-variant bg-surface-container-lowest">
-          <SummaryRow label="核心状态">
-            <div className="flex flex-wrap items-center gap-2">
-              <OkMark ok={alive} />
-              <span>
-                {alive ? "运行中" : "已停止"}
-                {verLabel ? ` · ${verLabel}` : ""}
-                {" · 仅本机回环监听"}
-              </span>
-            </div>
-          </SummaryRow>
-          <SummaryRow
-            label="实际运行链路"
-            trailing={
-              <Pill tone={status?.applied_hops?.length ? "ok" : "idle"}>
-                {status?.applied_hops?.length ? "已生效" : "无链路"}
-              </Pill>
-            }
-          >
-            <span className="leading-6">{formatAppliedChain(status)}</span>
-          </SummaryRow>
-          <SummaryRow
-            label="已选目标节点"
-            trailing={pending ? <Pill tone="warn">待应用</Pill> : (
-              <Link className="font-label-md text-label-md text-secondary underline" to="/nodes">
-                更换
-              </Link>
-            )}
-          >
-            <span>{selectedTargetLabel(status)}</span>
-          </SummaryRow>
-          <SummaryRow
-            label="连接检查结果"
-            trailing={
-              <OutlineSmallButton disabled={!!busy || !alive} onClick={() => void runCheck()}>
-                重新检查
-              </OutlineSmallButton>
-            }
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              {checkMs ? <OkMark ok /> : null}
-              <span>
-                {checkMs
-                  ? `连通性正常 · 延迟 ${checkMs}${checkAt ? ` · 上次检查 ${checkAt}` : ""}`
-                  : "未测"}
-              </span>
-            </div>
-          </SummaryRow>
+      <section className="mb-6 overflow-hidden rounded-xl border border-outline-variant bg-surface-container-lowest">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="font-headline-sm text-headline-sm">当前运行</h2>
+            <StatusCapsule alive={alive} version={verLabel} />
+          </div>
+          <Link className="font-label-md text-label-md text-secondary" to="/routes">
+            查看链路 ›
+          </Link>
         </div>
+        <div className="flex flex-wrap items-center gap-4 px-5 pb-4">
+          <PathNode title="本机 Mihomo" detail={listenLabel(status, alive)} icon="dns" />
+          <PathArrow />
+          {hops.length === 0 ? (
+            <PathNode title="无链路" detail="MATCH,REJECT" icon="block" />
+          ) : (
+            <>
+              <PathNode
+                title={hopDisplayName(hops[0])}
+                detail={hops.length > 1 ? "入口节点" : "出口节点"}
+                icon="cell_tower"
+              />
+              {hops.length > 1 ? (
+                <>
+                  <PathArrow />
+                  <PathNode
+                    title={hopDisplayName(hops[hops.length - 1])}
+                    detail={advanced ? "固定落地" : "出口节点"}
+                    icon={advanced ? "home" : "public"}
+                  />
+                </>
+              ) : null}
+            </>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-8 gap-y-3 border-t border-outline-variant px-5 py-4">
+          <Stat value={String(accountCount)} label="个账号" />
+          <Stat value={profileCount == null ? "—" : String(profileCount)} label="个环境" />
+          <Stat value={String(runningCount)} label="个进程运行中" />
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Link className="rounded-md border border-outline-variant px-2.5 py-1 font-label-md text-label-md text-on-surface hover:bg-surface-container" to="/diagnostics">
+              运行与保护
+            </Link>
+            <OutlineSmallButton disabled={!!busy || !alive} onClick={() => void runCheck()}>
+              {checkMs ? "重新检查" : "检查连接"}
+            </OutlineSmallButton>
+          </div>
+        </div>
+        {checkMs ? (
+          <p className="border-t border-outline-variant px-5 py-2.5 font-body-sm text-body-sm text-on-surface-variant">
+            连通性正常 · 延迟 {checkMs}{checkAt ? ` · 上次检查 ${checkAt}` : ""}
+          </p>
+        ) : null}
       </section>
 
-      <section className="mb-8">
+      <section className="mb-6">
         <h2 className="mb-3 font-headline-sm text-headline-sm">本机代理地址</h2>
         <div className="overflow-hidden rounded-xl border border-outline-variant bg-surface-container-lowest">
           <SummaryRow
             label="SOCKS5"
             trailing={
               <OutlineSmallButton disabled={!!busy || !status} onClick={() => void copyProxy("socks")}>
-                复制地址
+                复制代理地址
               </OutlineSmallButton>
             }
           >
@@ -364,54 +388,94 @@ export function HomePage() {
             label="HTTP"
             trailing={
               <OutlineSmallButton disabled={!!busy || !status} onClick={() => void copyProxy("http")}>
-                复制地址
+                复制代理地址
               </OutlineSmallButton>
             }
           >
             <code className="font-mono-md text-mono-md">{httpMasked}</code>
           </SummaryRow>
           <p className="border-t border-outline-variant px-4 py-2.5 font-body-sm text-body-sm text-on-surface-variant">
-            凭据仅在本地生成与保存，不展示真实订阅与明文密码。明文地址只在点击「复制地址」时获取。
+            凭据仅在本地生成与保存，不展示真实订阅与明文密码。明文地址只在点击「复制代理地址」时获取。
           </p>
         </div>
       </section>
 
-      <section className="mb-8">
-        <h2 className="mb-3 font-headline-sm text-headline-sm">首次使用引导</h2>
-        <div className="rounded-xl border border-outline-variant bg-surface-container-lowest px-3 py-4">
-          <ol className="grid gap-3 sm:grid-cols-5">
-            {SETUP_STEPS.map((step, i) => {
-              const done = step.done(status, checkMs);
-              const current = !done && SETUP_STEPS.slice(0, i).every((prev) => prev.done(status, checkMs));
-              return (
-                <li key={step.id}>
-                  <Link to={step.href} className="flex h-full min-w-0 flex-col gap-1 px-2 py-1">
-                    <span className="flex items-start gap-1.5 font-label-sm text-label-sm text-on-surface">
-                      {done ? (
-                        <OkMark ok />
-                      ) : (
-                        <span className={[
-                          "mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[10px]",
-                          current ? "border-primary bg-primary text-on-primary" : "border-outline-variant text-outline",
-                        ].join(" ")}>
-                          {i + 1}
-                        </span>
-                      )}
-                      <span className="min-w-0 font-medium leading-5">{step.title}</span>
-                    </span>
-                    <span className="pl-6 font-body-sm text-body-sm text-on-surface-variant">
-                      {step.detail(status, checkMs)}
-                    </span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ol>
-          <p className="mt-3 px-2 font-body-sm text-body-sm text-on-surface-variant">
-            支持未初始化、空数据及连接失败时的可恢复引导提示
-          </p>
+      <div className="mb-6 grid gap-4 md:grid-cols-2">
+        <section className="rounded-xl border border-outline-variant bg-surface-container-lowest p-4">
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <h2 className="font-headline-sm text-headline-sm">常用账号</h2>
+            <Link className="font-label-md text-label-md text-secondary" to="/ai-accounts">
+              全部账号 ›
+            </Link>
+          </div>
+          {frequentAccounts.length === 0 ? (
+            <p className="py-3 font-body-sm text-body-sm text-on-surface-variant">暂无可启动的浏览器账号。</p>
+          ) : (
+            <ul>
+              {frequentAccounts.map((account) => (
+                <AccountTask key={account.id} account={account} />
+              ))}
+            </ul>
+          )}
+        </section>
+        <section className="rounded-xl border border-outline-variant bg-surface-container-lowest p-4">
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <h2 className="font-headline-sm text-headline-sm">需要处理 · {attentionCount}</h2>
+            <Link className="font-label-md text-label-md text-secondary" to="/ai-accounts">
+              查看全部 ›
+            </Link>
+          </div>
+          {attentionAccounts.length === 0 ? (
+            <p className="py-3 font-body-sm text-body-sm text-on-surface-variant">暂无待处理事项。</p>
+          ) : (
+            <ul>
+              {attentionAccounts.map((account) => (
+                <AccountTask key={account.id} account={account} />
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-lowest p-4">
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <h2 className="font-headline-sm text-headline-sm">最近活动</h2>
+          <Link className="font-label-md text-label-md text-secondary" to="/records">
+            运行记录 ›
+          </Link>
         </div>
+        {recentRecords.length === 0 ? (
+          <p className="py-2 font-body-sm text-body-sm text-on-surface-variant">预检、拦截或启动后会出现在这里。</p>
+        ) : (
+          <ul>
+            {recentRecords.map((record) => (
+              <li key={record.id} className="flex items-center gap-3 border-t border-outline-variant py-2.5 first:border-t-0">
+                <time className="w-12 shrink-0 font-mono-sm text-mono-sm text-on-surface-variant">{formatClock(record.created_at)}</time>
+                <span
+                  className={[
+                    "h-1.5 w-1.5 shrink-0 rounded-full",
+                    record.status === "blocked" || record.kind === "blocked_launch" ? "bg-[#d28832]" : "bg-secondary",
+                  ].join(" ")}
+                />
+                <span className="min-w-0 font-body-sm text-body-sm text-on-surface">{activityLine(record)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="mt-2 font-label-sm text-label-sm text-outline">记录不含凭据、邮箱、完整 IP 或本地路径</p>
       </section>
+
+      <div className="mb-8 flex flex-wrap gap-2">
+        <Link className="rounded-md border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container" to="/ai-accounts">
+          ＋ 添加账号
+        </Link>
+        <Link className="rounded-md border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container" to="/sources">
+          管理来源
+        </Link>
+        <Link className="rounded-md border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container" to="/routes">
+          新建链路
+        </Link>
+      </div>
 
       <section className="mb-10">
         <h2 className="mb-3 font-headline-sm text-headline-sm">安全基线</h2>
@@ -423,6 +487,62 @@ export function HomePage() {
         </div>
       </section>
     </>
+  );
+}
+
+function PathNode({ title, detail, icon }: { title: string; detail: string; icon: string }) {
+  return (
+    <div className="flex min-w-[9rem] items-center gap-3">
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-outline-variant bg-surface-container-lowest text-secondary">
+        <span className="material-symbols-outlined text-[18px]" aria-hidden="true">{icon}</span>
+      </span>
+      <span>
+        <strong className="block font-label-md text-label-md text-on-surface">{title}</strong>
+        <small className="font-body-sm text-body-sm text-on-surface-variant">{detail}</small>
+      </span>
+    </div>
+  );
+}
+
+function PathArrow() {
+  return (
+    <span className="material-symbols-outlined text-[18px] text-on-surface-variant" aria-hidden="true">
+      chevron_right
+    </span>
+  );
+}
+
+function Stat({ value, label }: { value: string; label: string }) {
+  return (
+    <span className="font-body-sm text-body-sm text-on-surface">
+      <b className="mr-1.5 font-headline-sm text-headline-sm">{value}</b>
+      {label}
+    </span>
+  );
+}
+
+function AccountTask({ account }: { account: AIAccountView }) {
+  const badge = statusBadge(account);
+  const action = primaryAction(account);
+  const env = account.profile_bound ? account.profile_name || "已绑定" : "未绑定";
+  return (
+    <li className="flex items-center gap-3 border-t border-outline-variant py-3 first:border-t-0">
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-secondary-container/40 text-secondary">
+        <span className="material-symbols-outlined text-[18px]" aria-hidden="true">person</span>
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-label-md text-label-md text-on-surface">{accountTitle(account)}</div>
+        <div className="truncate font-body-sm text-body-sm text-on-surface-variant">
+          {env} · {launchLabel(account.launch_method)} · {badge.label}
+        </div>
+      </div>
+      <Link
+        className="shrink-0 rounded-md border border-outline-variant px-2.5 py-1 font-label-md text-label-md hover:bg-surface-container"
+        to="/ai-accounts"
+      >
+        {action.label}
+      </Link>
+    </li>
   );
 }
 
@@ -448,10 +568,7 @@ function StatusCapsule({ alive, version }: { alive: boolean; version: string }) 
   );
 }
 
-function OkMark({ ok }: { ok: boolean }) {
-  if (!ok) {
-    return <span className="inline-block h-1.5 w-1.5 rounded-full bg-outline" />;
-  }
+function OkMark() {
   return (
     <span
       className="material-symbols-outlined shrink-0 text-[18px] leading-none text-secondary"
@@ -459,20 +576,6 @@ function OkMark({ ok }: { ok: boolean }) {
       aria-hidden="true"
     >
       check_circle
-    </span>
-  );
-}
-
-function Pill({ tone, children }: { tone: "ok" | "warn" | "idle"; children: ReactNode }) {
-  const cls =
-    tone === "ok"
-      ? "bg-secondary-container/50 text-secondary"
-      : tone === "warn"
-        ? "bg-[#f3e6c8] text-[#8a6a2f]"
-        : "bg-surface-container text-on-surface-variant";
-  return (
-    <span className={`inline-flex rounded-md px-2 py-0.5 font-label-sm text-label-sm ${cls}`}>
-      {children}
     </span>
   );
 }
@@ -509,7 +612,7 @@ function BaselineRow({
   return (
     <div className="flex items-center justify-between gap-3 border-t border-outline-variant px-4 py-3 first:border-t-0">
       <div className="flex items-center gap-2 font-body-md text-body-md text-on-surface">
-        <OkMark ok />
+        <OkMark />
         <span>{label}</span>
       </div>
       <span
