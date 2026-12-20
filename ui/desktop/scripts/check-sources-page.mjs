@@ -11,6 +11,7 @@ import { MemoryRouter } from "react-router-dom";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SECRET = "sources-page-token-must-stay-hidden";
+const LEAKED_URL = `https://sub.example/subscribe?token=${SECRET}`;
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -81,6 +82,7 @@ function mockSources() {
       id: "s-ok",
       name: "airport",
       kind: "url",
+      url: LEAKED_URL,
       fetch_via: "route",
       interval: 0,
       updated_at: "2026-12-20T02:00:00Z",
@@ -90,6 +92,7 @@ function mockSources() {
       id: "s-skip",
       name: "airport2",
       kind: "url",
+      url: LEAKED_URL,
       fetch_via: "direct",
       interval: 0,
       updated_at: "2026-12-20T02:01:00Z",
@@ -104,11 +107,20 @@ function mockSources() {
       id: "s-fail",
       name: "backup-sub",
       kind: "url",
+      url: LEAKED_URL,
       fetch_via: "route",
       interval: 0,
       error: "订阅下载失败：连接超时",
       updated_at: "2026-12-20T02:02:00Z",
       nodes: [{ id: "n3", name: "us", type: "ss", config: {} }],
+    },
+    {
+      id: "s-file",
+      name: "local.yaml",
+      kind: "file",
+      interval: 0,
+      updated_at: "2026-12-20T02:03:00Z",
+      nodes: [],
     },
   ];
 }
@@ -141,7 +153,7 @@ function mockFetch() {
         selected: "",
         port: 52183,
         revision: 1,
-        sources: 3,
+        sources: 4,
       });
     }
     if (url.includes("/api/desktop/session")) {
@@ -207,17 +219,32 @@ try {
   });
 
   let text = document.body.textContent || "";
-  if (!text.includes("编辑") || !text.includes("经链路") || !text.includes("直连")) {
-    throw new Error("sources page lost edit or fetch-mode display");
+  if (!text.includes("4 个来源") || !text.includes("共 3 个可用节点")) {
+    throw new Error("sources page lost the source and node count subtitle");
+  }
+  if (!text.includes("编辑") || !text.includes("刷新") || !text.includes("移除")) {
+    throw new Error("sources page lost row actions");
   }
   if (!text.includes("订阅链接已隐藏")) {
     throw new Error("subscription URL is not masked on the sources list");
   }
-  if (text.includes(SECRET) || text.includes("https://")) {
+  if (!text.includes("路径已隐藏")) {
+    throw new Error("local file path is not hidden on the sources list");
+  }
+  if (!text.includes("不回退直连") || !text.includes("不会自动改用直连")) {
+    throw new Error("sources page lost fail-closed copy for fetch failure");
+  }
+  if (!text.includes("已导入") || !text.includes("部分跳过")) {
+    throw new Error("sources page lost imported / partial-skip status");
+  }
+  if (text.includes("订阅 URL")) {
+    throw new Error("add-source form is visible before clicking 添加订阅");
+  }
+  if (text.includes(SECRET) || text.includes("https://") || text.includes(LEAKED_URL)) {
     throw new Error("sources page rendered a subscription URL");
   }
-  if (!buttonByText("更新")) {
-    throw new Error("successful subscription row is missing the update action");
+  if (!buttonByText("刷新")) {
+    throw new Error("successful subscription row is missing the refresh action");
   }
 
   const expandBtn = [...document.querySelectorAll("button")].find((el) => (el.textContent || "").includes("airport2"));
@@ -225,12 +252,17 @@ try {
   expandBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
   await waitFor(() => {
     const body = document.body.textContent || "";
-    return body.includes("重复") && body.includes("参数") && body.includes("原因");
+    return body.includes("重复") && body.includes("参数") && body.includes("原因") && body.includes("直连");
   });
   text = document.body.textContent || "";
   if (!text.includes("与节点 hk 重复") || !text.includes("节点端口无效") || !text.includes("节点协议暂不支持")) {
     throw new Error("skip details did not expand duplicate / invalid / reason rows");
   }
+
+  const failBtn = [...document.querySelectorAll("button")].find((el) => (el.textContent || "").includes("backup-sub"));
+  if (!failBtn) throw new Error("failed source row missing");
+  failBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await waitFor(() => (document.body.textContent || "").includes("经链路"));
 
   const retryBtn = buttonByText("重试");
   if (!retryBtn) throw new Error("failed source row is missing retry");
