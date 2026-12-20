@@ -1,11 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { StitchLayout } from "../components/StitchLayout";
 import { ProgressBar, StatusBadge } from "../components/StatusBadge";
 import { api, type ImportCandidate, type NodeRow, type Status } from "../api";
-import { fetchLatencyLabelsForNodeIds } from "../lib/delayBatch";
+import { fetchLatencyLabelsForNodeIds, isAbortError } from "../lib/delayBatch";
 import { formatCoreVersion, formatDelayLabel } from "../lib/format";
-import { nodeRowStatus } from "../lib/nodeStatus";
+import {
+  NODE_STATE_FILTERS,
+  nodeMatchesStateFilter,
+  nodeRowStatus,
+  type NodeUiState,
+} from "../lib/nodeStatus";
+import { NODE_SORT_OPTIONS, sortNodeRows, type NodeSortKey } from "../lib/nodeList";
 import {
   nodeHasUnlockMeta,
   nodeHasUnlockedService,
@@ -27,6 +33,8 @@ export function NodesWorkspace() {
   const [sourceFilter, setSourceFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [unlockFilter, setUnlockFilter] = useState<"ALL" | "LABELED" | "netflix" | "youtube">("ALL");
+  const [stateFilter, setStateFilter] = useState<"ALL" | NodeUiState>("ALL");
+  const [sortKey, setSortKey] = useState<NodeSortKey>("region");
   const [chainMode, setChainMode] = useState(false);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
@@ -34,6 +42,8 @@ export function NodesWorkspace() {
   const [latencies, setLatencies] = useState<Record<string, string>>({});
   const [testingIds, setTestingIds] = useState<Record<string, boolean>>({});
   const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const batchAbortRef = useRef<AbortController | null>(null);
   const [rankRows, setRankRows] = useState<Awaited<ReturnType<typeof api.nodesRank>>["results"] | null>(
     null,
   );
@@ -108,6 +118,7 @@ export function NodesWorkspace() {
   }
 
   const selectedId = status?.selected ?? "";
+  const alive = status?.core.controller_alive;
   const selectedName = status?.selected_node?.name ?? "未选择";
   const unlockProbeEnabled = !!status?.diagnostics?.unlock_probe_enabled;
   const transitId =
@@ -124,20 +135,52 @@ export function NodesWorkspace() {
     if (alive) await api.apply();
   }
 
-  async function batchDelay(ids: string[]) {
+  async function batchDelay(ids: string[]): Promise<string> {
+    batchAbortRef.current?.abort();
+    const ac = new AbortController();
+    batchAbortRef.current = ac;
+    setBatchRunning(true);
     setTestingIds(Object.fromEntries(ids.map((id) => [id, true])));
     setBatchProgress({ done: 0, total: ids.length });
     try {
       const next = await fetchLatencyLabelsForNodeIds(
         ids,
-        api.nodesDelayBatch,
+        (chunk, concurrency, signal) => api.nodesDelayBatch(chunk, concurrency, signal),
         undefined,
         (done, total) => setBatchProgress({ done, total }),
+        {
+          signal: ac.signal,
+          onChunk: (labels) => setLatencies((p) => ({ ...p, ...labels })),
+        },
       );
       setLatencies((p) => ({ ...p, ...next }));
+      return `已测速 ${ids.length} 个节点`;
+    } catch (e) {
+      if (isAbortError(e) || ac.signal.aborted) {
+        return "已停止批量测速";
+      }
+      throw e;
     } finally {
+      if (batchAbortRef.current === ac) batchAbortRef.current = null;
       setTestingIds({});
       setBatchProgress(null);
+      setBatchRunning(false);
+    }
+  }
+
+  function stopBatch() {
+    batchAbortRef.current?.abort();
+  }
+
+  async function startBatch(ids: string[]) {
+    setMsg("");
+    setErr("");
+    try {
+      const result = await batchDelay(ids);
+      setMsg(result);
+      await refresh();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
     }
   }
 
@@ -169,6 +212,15 @@ export function NodesWorkspace() {
       if (unlockFilter !== "ALL" && unlockFilter !== "LABELED") {
         if (!nodeHasUnlockedService(row.node.meta, unlockFilter)) return false;
       }
+      if (
+        !nodeMatchesStateFilter(row, stateFilter, {
+          alive: !!alive,
+          latency: latencies[row.node.id],
+          testing: !!testingIds[row.node.id],
+        })
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         row.node.name.toLowerCase().includes(q) ||
@@ -176,7 +228,12 @@ export function NodesWorkspace() {
         row.source_name.toLowerCase().includes(q)
       );
     });
-  }, [nodes, query, region, typeFilter, unlockFilter]);
+  }, [nodes, query, region, typeFilter, unlockFilter, stateFilter, alive, latencies, testingIds]);
+
+  const sorted = useMemo(
+    () => sortNodeRows(filtered, sortKey, latencies),
+    [filtered, sortKey, latencies],
+  );
 
   async function cycleNodeUnlock(nodeId: string, service: string, meta?: NodeMeta) {
     const prev = meta?.unlock ?? {};
@@ -211,8 +268,56 @@ export function NodesWorkspace() {
     return c;
   }, [nodes]);
 
-  const alive = status?.core.controller_alive;
   const ver = formatCoreVersion(status?.core.version);
+  const listBusy = !!busy || batchRunning;
+
+  function renderNodeRow(row: NodeRow) {
+    return (
+      <NodeRowItem
+        key={row.node.id}
+        row={row}
+        chainMode={chainMode}
+        busy={listBusy}
+        alive={!!alive}
+        testing={!!testingIds[row.node.id]}
+        latency={latencies[row.node.id]}
+        onSelect={() => void run("选择", () => applyRoute(row.node.id))}
+        onTransit={() =>
+          void run("中转", async () => {
+            if (!selectedId) {
+              throw new Error("请先选择最终出口");
+            }
+            if (selectedId === row.node.id) {
+              throw new Error("中转不能与出口为同一节点");
+            }
+            await api.route(selectedId, row.node.id);
+            if (alive) await api.apply();
+          })
+        }
+        onTest={() =>
+          void run("测速", async () => {
+            setTestingIds((p) => ({ ...p, [row.node.id]: true }));
+            try {
+              const r = await api.nodeDelay(row.node.id);
+              setLatencies((p) => ({
+                ...p,
+                [row.node.id]: formatDelayLabel(r),
+              }));
+            } finally {
+              setTestingIds((p) => {
+                const next = { ...p };
+                delete next[row.node.id];
+                return next;
+              });
+            }
+          })
+        }
+        onToggleUnlock={(service) =>
+          void run("解锁标注", () => cycleNodeUnlock(row.node.id, service, row.node.meta))
+        }
+      />
+    );
+  }
 
   return (
     <div>
@@ -229,17 +334,19 @@ export function NodesWorkspace() {
           </>
         }
         actions={
-          <OutlineBtn
-            disabled={!!busy || filtered.length === 0}
-            onClick={() =>
-              void run("批量测速", async () => {
-                await batchDelay(filtered.map((r) => r.node.id));
-              })
-            }
-            icon="speed"
-          >
-            批量测速
-          </OutlineBtn>
+          batchRunning ? (
+            <OutlineBtn onClick={stopBatch} icon="stop">
+              停止测速
+            </OutlineBtn>
+          ) : (
+            <OutlineBtn
+              disabled={listBusy || filtered.length === 0}
+              onClick={() => void startBatch(filtered.map((r) => r.node.id))}
+              icon="speed"
+            >
+              批量测速
+            </OutlineBtn>
+          )
         }
       />
 
@@ -253,7 +360,14 @@ export function NodesWorkspace() {
       )}
 
       {batchProgress ? (
-        <ProgressBar value={batchProgress.done} max={batchProgress.total} label="批量测速" />
+        <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <ProgressBar value={batchProgress.done} max={batchProgress.total} label="批量测速进行中" />
+          </div>
+          <OutlineBtn onClick={stopBatch} icon="stop">
+            停止测速
+          </OutlineBtn>
+        </div>
       ) : null}
 
       <Card className="mb-6">
@@ -471,6 +585,7 @@ export function NodesWorkspace() {
             className="rounded-lg border border-outline-variant bg-surface px-3 py-2 font-body-md text-body-md"
             value={sourceFilter}
             onChange={(e) => setSourceFilter(e.target.value)}
+            aria-label="来源"
           >
             <option value="">全部来源</option>
             {sources.map(([id, name]) => (
@@ -479,8 +594,32 @@ export function NodesWorkspace() {
               </option>
             ))}
           </select>
+          <select
+            className="rounded-lg border border-outline-variant bg-surface px-3 py-2 font-body-md text-body-md"
+            value={stateFilter}
+            onChange={(e) => setStateFilter(e.target.value as "ALL" | NodeUiState)}
+            aria-label="状态"
+          >
+            {NODE_STATE_FILTERS.map((opt) => (
+              <option key={opt.key} value={opt.key}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <select
+            className="rounded-lg border border-outline-variant bg-surface px-3 py-2 font-body-md text-body-md"
+            value={sortKey}
+            onChange={(e) => setSortKey(e.target.value as NodeSortKey)}
+            aria-label="排序"
+          >
+            {NODE_SORT_OPTIONS.map((opt) => (
+              <option key={opt.key} value={opt.key}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
           <OutlineBtn
-            disabled={!!busy}
+            disabled={listBusy}
             onClick={() =>
               void run("跨订阅排行", async () => {
                 const r = await api.nodesRank({
@@ -501,17 +640,19 @@ export function NodesWorkspace() {
           >
             跨订阅排行
           </OutlineBtn>
-          <OutlineBtn
-            disabled={!!busy || filtered.length === 0}
-            onClick={() =>
-              void run("批量测速", async () => {
-                await batchDelay(filtered.map((r) => r.node.id));
-              })
-            }
-            icon="speed"
-          >
-            测速
-          </OutlineBtn>
+          {batchRunning ? (
+            <OutlineBtn onClick={stopBatch} icon="stop">
+              停止测速
+            </OutlineBtn>
+          ) : (
+            <OutlineBtn
+              disabled={listBusy || filtered.length === 0}
+              onClick={() => void startBatch(filtered.map((r) => r.node.id))}
+              icon="speed"
+            >
+              测速
+            </OutlineBtn>
+          )}
           {unlockProbeEnabled && (
             <OutlineBtn
               disabled={!!busy || !selectedId}
@@ -612,60 +753,23 @@ export function NodesWorkspace() {
           ))}
         </div>
 
-        {grouped.map(([key, rows]) => {
-          const label = key.split("|")[1] ?? key;
-          return (
-            <MotionGroup key={key} label={label} count={rows.length}>
-              {rows.map((row) => (
-                <NodeRowItem
-                  key={row.node.id}
-                  row={row}
-                  chainMode={chainMode}
-                  busy={!!busy}
-                  alive={!!alive}
-                  testing={!!testingIds[row.node.id]}
-                  latency={latencies[row.node.id]}
-                  onSelect={() =>
-                    void run("选择", () => applyRoute(row.node.id))
-                  }
-                  onTransit={() =>
-                    void run("中转", async () => {
-                      if (!selectedId) {
-                        throw new Error("请先选择最终出口");
-                      }
-                      if (selectedId === row.node.id) {
-                        throw new Error("中转不能与出口为同一节点");
-                      }
-                      await api.route(selectedId, row.node.id);
-                      if (alive) await api.apply();
-                    })
-                  }
-                  onTest={() =>
-                    void run("测速", async () => {
-                      setTestingIds((p) => ({ ...p, [row.node.id]: true }));
-                      try {
-                        const r = await api.nodeDelay(row.node.id);
-                        setLatencies((p) => ({
-                          ...p,
-                          [row.node.id]: formatDelayLabel(r),
-                        }));
-                      } finally {
-                        setTestingIds((p) => {
-                          const next = { ...p };
-                          delete next[row.node.id];
-                          return next;
-                        });
-                      }
-                    })
-                  }
-                  onToggleUnlock={(service) =>
-                    void run("解锁标注", () => cycleNodeUnlock(row.node.id, service, row.node.meta))
-                  }
-                />
-              ))}
+        {sortKey === "region"
+          ? grouped.map(([key, rows]) => {
+              const label = key.split("|")[1] ?? key;
+              return (
+                <MotionGroup key={key} label={label} count={rows.length}>
+                  {rows.map((row) => renderNodeRow(row))}
+                </MotionGroup>
+              );
+            })
+          : (
+            <MotionGroup
+              label={NODE_SORT_OPTIONS.find((o) => o.key === sortKey)?.label ?? "节点"}
+              count={sorted.length}
+            >
+              {sorted.map((row) => renderNodeRow(row))}
             </MotionGroup>
-          );
-        })}
+          )}
       </section>
     </div>
   );
@@ -882,7 +986,11 @@ function NodeRowItem({
   const transit = !!row.transit;
   const st = nodeRowStatus(row, { alive, latency, testing });
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-surface-container-low">
+    <li
+      data-node-id={row.node.id}
+      data-node-name={row.node.name}
+      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-surface-container-low"
+    >
       <div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-body-md text-body-md font-medium">{row.node.name}</span>
@@ -894,7 +1002,7 @@ function NodeRowItem({
           )}
         </div>
         <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-          {row.source_name} · {row.node.type}
+          {row.source_name} · {row.node.type} · 人工地区 {regionForNodeName(row.node.name).label}
           {latency && !testing ? ` · 实测 ${latency}` : ""}
         </p>
         {(unlockChips.length > 0 || !busy) && (

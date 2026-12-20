@@ -300,10 +300,11 @@ export const api = {
       method: "POST",
       body: "{}",
     }),
-  nodesDelayBatch: (node_ids: string[], concurrency?: number) =>
+  nodesDelayBatch: (node_ids: string[], concurrency?: number, signal?: AbortSignal) =>
     req<{ count: number; results: DelayResult[] }>("/api/nodes/delay-batch", {
       method: "POST",
       body: JSON.stringify({ node_ids, concurrency }),
+      signal,
     }),
   nodeUnlockSet: (node_id: string, unlock: Record<string, UnlockEntry>) =>
     req<{ node_id: string; revision: number; unlock?: Record<string, UnlockEntry> }>(
