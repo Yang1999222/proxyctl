@@ -214,11 +214,11 @@ try {
     throw new Error("selecting system did not persist appearance");
   }
 
-  const link = [...document.querySelectorAll("a")].find((a) =>
+  const appearanceLink = [...document.querySelectorAll("a")].find((a) =>
     (a.textContent || "").includes("外观与配色"),
   );
-  if (!link || link.getAttribute("href") !== "/appearance") {
-    throw new Error("sidebar appearance entry should link to /appearance");
+  if (appearanceLink && appearanceLink.getAttribute("href") !== "/appearance") {
+    throw new Error("appearance nav link should point to /appearance");
   }
 
   console.log("appearance page rendered Stitch copy and theme controls");

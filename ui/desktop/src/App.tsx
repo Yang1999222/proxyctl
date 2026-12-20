@@ -42,7 +42,6 @@ export default function App() {
         <Route path="/appearance" element={<AppearancePage />} />
         <Route path="/history" element={<HistoryPage />} />
         <Route path="/about" element={<AboutPage />} />
-        <Route path="/appearance" element={<AppearancePage />} />
       </Route>
     </Routes>
   );
