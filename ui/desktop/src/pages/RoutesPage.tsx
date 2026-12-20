@@ -18,6 +18,7 @@ import {
   draftToRouteHops,
   filterEntryCandidates,
   pickAutoResidentialDraft,
+  runningAppliedRouteLabel,
   type ChainDraft,
   type EntryFilterState,
   type EntryMode,
@@ -508,7 +509,9 @@ export function RoutesPage() {
 
   const listenPort = status?.port && status.port > 0 ? status.port : DEFAULT_MIXED_PORT;
   const runningChain = chains.find((c) => c.id === activeChainId || c.active);
-  const runningName = runningChain?.name ?? "";
+  // Current run is the last applied runtime route. Named chains are optional:
+  // Nodes-page 使用 applies hops without leaving an active_chain_id.
+  const runningName = runningAppliedRouteLabel(status?.applied_hops, runningChain?.name);
   const runningPill = runningName
     ? `当前运行：${runningName}（已应用）`
     : "当前运行：无链路（MATCH,REJECT）";
