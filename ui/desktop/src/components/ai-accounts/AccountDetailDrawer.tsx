@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import type { AIAccountView } from "../../api";
 import { StatusBadge } from "../StatusBadge";
+import { CredentialCustodyNote } from "./CredentialCustodyNote";
 import { launchLabel, loginStatusLabel, platformLabel, statusBadge } from "./labels";
 
 function preflightLabel(account: AIAccountView): string {
@@ -179,6 +180,8 @@ export function AccountDetailDrawer({
           <p className="rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2 font-label-sm text-label-sm text-on-surface-variant">
             登录请在官方客户端或独立浏览器内确认。本页不收集密码、令牌或邮箱，也不展示本地环境路径。
           </p>
+
+          <CredentialCustodyNote compact headingId="ai-account-drawer-custody-title" />
 
           {account.launch_method !== "browser" ? (
             <p className="rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 font-label-sm text-label-sm text-amber-700 dark:text-amber-300">
