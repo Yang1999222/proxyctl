@@ -20,15 +20,15 @@ export function nodeUiState(
   row: NodeRow,
   opts: { alive: boolean; latency?: string; testing?: boolean },
 ): { key: NodeFilterState; tone: StatusTone; label: string } {
-  if (opts.testing) return { key: "testing", tone: "busy", label: "测试中" };
+  if (opts.testing) return { key: "testing", tone: "busy", label: "测试中…" };
   if (row.selected) {
-    if (!opts.alive) return { key: "pending", tone: "warn", label: "待应用" };
-    return { key: "current", tone: "current", label: "当前使用" };
+    if (!opts.alive) return { key: "pending", tone: "warn", label: "已选 · 待应用" };
+    return { key: "current", tone: "current", label: "当前使用（已生效）" };
   }
   const delay = delayTone(opts.latency, false);
   if (delay.label === "未测") return { key: "untested", ...delay };
-  if (delay.label === "超时") return { key: "timeout", ...delay };
-  return { key: "ok", ...delay };
+  if (delay.label === "超时") return { key: "timeout", tone: "fail", label: "超时" };
+  return { key: "ok", tone: "ok", label: "可用" };
 }
 
 export function nodeRowStatus(

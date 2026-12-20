@@ -8,10 +8,10 @@ import { formatCoreVersion, formatDelayLabel } from "../lib/format";
 import {
   NODE_STATE_FILTERS,
   nodeMatchesStateFilter,
-  nodeRowStatus,
+  nodeUiState,
   type NodeUiState,
 } from "../lib/nodeStatus";
-import { NODE_SORT_OPTIONS, sortNodeRows, type NodeSortKey } from "../lib/nodeList";
+import { NODE_SORT_OPTIONS, parseDelayMs, sortNodeRows, type NodeSortKey } from "../lib/nodeList";
 import {
   nodeHasUnlockMeta,
   nodeHasUnlockedService,
@@ -21,6 +21,22 @@ import {
 import { formatRouteHopLabel, routeHasRelay } from "../lib/route";
 import { REGION_RULES, regionForNodeName } from "../lib/region";
 import { formatImportResult, skipSummaryParts } from "../lib/skipSummary";
+
+function sourceRegionLabel(row: NodeRow): string {
+  const region = regionForNodeName(row.node.name);
+  const regionLabel = region.key === "OTHER" ? "未标记地区" : `${region.label}（人工标记）`;
+  return `${row.source_name} · ${regionLabel}`;
+}
+
+function delayCell(latency: string | undefined, testing: boolean): { text: string; fail: boolean } {
+  if (testing) return { text: "…", fail: false };
+  if (!latency) return { text: "—", fail: false };
+  if (parseDelayMs(latency) != null) return { text: latency, fail: false };
+  if (latency.includes("超时") || latency.toLowerCase().includes("timeout")) {
+    return { text: "超时", fail: true };
+  }
+  return { text: latency, fail: true };
+}
 
 export function NodesWorkspace() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -34,7 +50,7 @@ export function NodesWorkspace() {
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [unlockFilter, setUnlockFilter] = useState<"ALL" | "LABELED" | "netflix" | "youtube">("ALL");
   const [stateFilter, setStateFilter] = useState<"ALL" | NodeUiState>("ALL");
-  const [sortKey, setSortKey] = useState<NodeSortKey>("region");
+  const [sortKey, setSortKey] = useState<NodeSortKey>("delay");
   const [chainMode, setChainMode] = useState(false);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
@@ -47,6 +63,8 @@ export function NodesWorkspace() {
   const [rankRows, setRankRows] = useState<Awaited<ReturnType<typeof api.nodesRank>>["results"] | null>(
     null,
   );
+  const [clashOpen, setClashOpen] = useState(false);
+  const [modeOpen, setModeOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     setErr("");
@@ -98,8 +116,7 @@ export function NodesWorkspace() {
     () => routeHops.map((h) => formatRouteHopLabel(h, nodes)),
     [routeHops, nodes],
   );
-  const advancedRoute =
-    routeHops.length > 2 || routeHasRelay(routeHops);
+  const advancedRoute = routeHops.length > 2 || routeHasRelay(routeHops);
 
   async function run(label: string, fn: () => Promise<unknown>) {
     setBusy(label);
@@ -121,9 +138,12 @@ export function NodesWorkspace() {
   const alive = status?.core.controller_alive;
   const selectedName = status?.selected_node?.name ?? "未选择";
   const unlockProbeEnabled = !!status?.diagnostics?.unlock_probe_enabled;
-  const transitId =
-    status?.transit_node?.id ?? status?.route_hops?.[0]?.node_id ?? "";
+  const transitId = status?.transit_node?.id ?? status?.route_hops?.[0]?.node_id ?? "";
   const transitName = status?.transit_node?.name ?? (transitId ? "已选" : "未选择");
+  const pendingApply = !!status?.pending_apply || (!!selectedId && !alive);
+  const listenLabel = status?.port ? `127.0.0.1:${status.port}` : "127.0.0.1";
+  const modeLabel = chainMode || routeHops.length >= 2 ? "链式" : "单节点";
+  const applyLabel = !selectedId ? "MATCH,REJECT" : pendingApply ? "待应用" : "已应用";
 
   async function applyRoute(exitId: string, transitIdOpt?: string) {
     const tr = (transitIdOpt ?? transitId).trim();
@@ -248,17 +268,6 @@ export function NodesWorkspace() {
     await api.nodeUnlockSet(nodeId, unlock);
   }
 
-  const grouped = useMemo(() => {
-    const m = new Map<string, NodeRow[]>();
-    for (const row of filtered) {
-      const { key, label } = regionForNodeName(row.node.name);
-      const k = `${key}|${label}`;
-      if (!m.has(k)) m.set(k, []);
-      m.get(k)!.push(row);
-    }
-    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }, [filtered]);
-
   const regionCounts = useMemo(() => {
     const c = new Map<string, number>([["ALL", nodes.length]]);
     for (const row of nodes) {
@@ -270,180 +279,154 @@ export function NodesWorkspace() {
 
   const ver = formatCoreVersion(status?.core.version);
   const listBusy = !!busy || batchRunning;
-
-  function renderNodeRow(row: NodeRow) {
-    return (
-      <NodeRowItem
-        key={row.node.id}
-        row={row}
-        chainMode={chainMode}
-        busy={listBusy}
-        alive={!!alive}
-        testing={!!testingIds[row.node.id]}
-        latency={latencies[row.node.id]}
-        onSelect={() => void run("选择", () => applyRoute(row.node.id))}
-        onTransit={() =>
-          void run("中转", async () => {
-            if (!selectedId) {
-              throw new Error("请先选择最终出口");
-            }
-            if (selectedId === row.node.id) {
-              throw new Error("中转不能与出口为同一节点");
-            }
-            await api.route(selectedId, row.node.id);
-            if (alive) await api.apply();
-          })
-        }
-        onTest={() =>
-          void run("测速", async () => {
-            setTestingIds((p) => ({ ...p, [row.node.id]: true }));
-            try {
-              const r = await api.nodeDelay(row.node.id);
-              setLatencies((p) => ({
-                ...p,
-                [row.node.id]: formatDelayLabel(r),
-              }));
-            } finally {
-              setTestingIds((p) => {
-                const next = { ...p };
-                delete next[row.node.id];
-                return next;
-              });
-            }
-          })
-        }
-        onToggleUnlock={(service) =>
-          void run("解锁标注", () => cycleNodeUnlock(row.node.id, service, row.node.meta))
-        }
-      />
-    );
-  }
+  const progressPct =
+    batchProgress && batchProgress.total > 0
+      ? Math.round((batchProgress.done / batchProgress.total) * 100)
+      : 0;
 
   return (
     <div>
       <StitchLayout
         icon="hub"
         title="节点"
-        subtitle={
+        actions={
           <>
-            选择出口、测速与人工地区标记。两跳链式在此配置；多跳见{" "}
+            <OutlineBtn disabled={!!busy} onClick={() => void run("应用", api.apply)}>
+              应用配置
+            </OutlineBtn>
+            {batchRunning ? (
+              <PrimaryBtn onClick={stopBatch}>停止测速</PrimaryBtn>
+            ) : (
+              <PrimaryBtn
+                disabled={listBusy || filtered.length === 0}
+                onClick={() => void startBatch(filtered.map((r) => r.node.id))}
+              >
+                批量测速
+              </PrimaryBtn>
+            )}
+          </>
+        }
+      />
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-outline-variant bg-surface-container-lowest px-4 py-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 font-body-sm text-body-sm">
+          <span className="material-symbols-outlined text-[18px] text-on-surface-variant">tune</span>
+          <span className="whitespace-nowrap text-on-surface-variant">当前出口</span>
+          <span className="text-outline">·</span>
+          <span className="font-medium text-on-surface">{selectedName}</span>
+          <span className="text-outline">·</span>
+          <span className="whitespace-nowrap">{modeLabel}</span>
+          <span className="text-outline">·</span>
+          <span
+            className={[
+              "whitespace-nowrap",
+              pendingApply || !selectedId ? "text-amber-700 dark:text-amber-300" : "text-secondary",
+            ].join(" ")}
+          >
+            {applyLabel}
+          </span>
+          <span className="whitespace-nowrap font-mono-sm text-mono-sm text-on-surface-variant">{listenLabel}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 font-label-md text-label-md text-on-surface-variant hover:text-on-surface"
+            aria-expanded={clashOpen}
+            onClick={() => {
+              setClashOpen((v) => !v);
+              setModeOpen(false);
+            }}
+          >
+            <span className="material-symbols-outlined text-[16px]">folder_open</span>
+            从 Clash 导入
+          </button>
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 font-label-md text-label-md text-on-surface-variant hover:text-on-surface"
+            aria-expanded={modeOpen}
+            onClick={() => {
+              setModeOpen((v) => !v);
+              setClashOpen(false);
+            }}
+          >
+            <span className="material-symbols-outlined text-[16px]">account_tree</span>
+            配置连接方式
+          </button>
+        </div>
+      </div>
+
+      {clashOpen ? (
+        <section className="mb-4 rounded-xl border border-outline-variant bg-surface-container-low p-4">
+          <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="font-headline-sm text-headline-sm">从 Clash 配置导入</h2>
+              <p className="mt-0.5 font-body-sm text-body-sm text-on-surface-variant">
+                扫描本机常见 Clash / mihomo 配置。界面不展示本地路径。
+              </p>
+            </div>
+            <OutlineBtn disabled={!!busy || detecting} onClick={() => void detect()} icon="refresh">
+              重新检测
+            </OutlineBtn>
+          </div>
+          <ul className="overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest divide-y divide-outline-variant">
+            {detectErr && (
+              <li className="px-4 py-4 font-body-sm text-body-sm text-danger">扫描失败：{detectErr}</li>
+            )}
+            {detecting && candidates.length === 0 && (
+              <li className="px-4 py-4 font-body-sm text-body-sm text-on-surface-variant">正在扫描…</li>
+            )}
+            {!detecting && !detectErr && candidates.length === 0 && (
+              <li className="px-4 py-4 font-body-sm text-body-sm text-on-surface-variant">
+                未检测到本地配置（可在「来源」页添加订阅 URL）
+              </li>
+            )}
+            {candidates.map((c) => (
+              <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div>
+                  <div className="font-body-md text-body-md font-medium">{c.label}</div>
+                  <div className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
+                    {c.supported ? (
+                      <>
+                        <span className="text-on-surface">{c.node_count} 个可导入节点</span>
+                        {skipSummaryParts(c.skip).map((part, i) => (
+                          <span key={part}>
+                            <span className="mx-1.5">·</span>
+                            {i === 0 ? `已跳过 ${part}` : part}
+                          </span>
+                        ))}
+                        <span className="mx-1.5">·</span>
+                        {c.location || "本地"}
+                      </>
+                    ) : (
+                      <span className="text-on-surface-variant">{c.unavailable_reason ?? "不可导入"}</span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={!!busy || !c.supported}
+                  className="rounded-lg bg-primary-container px-4 py-2 font-label-md text-label-md text-on-primary disabled:cursor-not-allowed disabled:opacity-40"
+                  onClick={() => void run("导入", () => importLocal(c.path))}
+                >
+                  导入此配置
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {modeOpen ? (
+        <section className="mb-4 rounded-xl border border-outline-variant bg-surface-container-low p-4">
+          <h2 className="mb-2 font-headline-sm text-headline-sm">配置连接方式</h2>
+          <p className="mb-4 font-body-sm text-body-sm text-on-surface-variant">
+            直接使用一个出口，或经中转连接住宅代理。多跳见{" "}
             <Link className="text-secondary underline" to="/routes">
               链路
             </Link>
             。
-          </>
-        }
-        actions={
-          batchRunning ? (
-            <OutlineBtn onClick={stopBatch} icon="stop">
-              停止测速
-            </OutlineBtn>
-          ) : (
-            <OutlineBtn
-              disabled={listBusy || filtered.length === 0}
-              onClick={() => void startBatch(filtered.map((r) => r.node.id))}
-              icon="speed"
-            >
-              批量测速
-            </OutlineBtn>
-          )
-        }
-      />
-
-      {(err || msg) && (
-        <MotionErrBanner
-          err={err}
-          msg={msg}
-          busy={!!busy}
-          onInit={() => void run("初始化", api.init)}
-        />
-      )}
-
-      {batchProgress ? (
-        <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <ProgressBar value={batchProgress.done} max={batchProgress.total} label="批量测速进行中" />
-          </div>
-          <OutlineBtn onClick={stopBatch} icon="stop">
-            停止测速
-          </OutlineBtn>
-        </div>
-      ) : null}
-
-      <Card className="mb-6">
-        <CardHeader
-          icon="folder_open"
-          title="从 Clash 配置导入"
-          subtitle="自动扫描本机常见 Clash / mihomo 配置目录"
-          action={
-            <button
-              type="button"
-              disabled={!!busy || detecting}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
-              onClick={() => void detect()}
-            >
-              <span className="material-symbols-outlined text-[16px]">refresh</span>
-              重新检测
-            </button>
-          }
-        />
-        <ul className="overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest divide-y divide-outline-variant">
-          {detectErr && (
-            <li className="px-4 py-4 font-body-sm text-body-sm text-danger">扫描失败：{detectErr}</li>
-          )}
-          {detecting && candidates.length === 0 && (
-            <li className="px-4 py-4 font-body-sm text-body-sm text-on-surface-variant">正在扫描…</li>
-          )}
-          {!detecting && !detectErr && candidates.length === 0 && (
-            <li className="px-4 py-4 font-body-sm text-body-sm text-on-surface-variant">
-              未检测到本地配置（可在「来源」页添加订阅 URL）
-            </li>
-          )}
-          {candidates.map((c) => (
-            <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-              <div>
-                <div className="font-body-md text-body-md font-medium">{c.label}</div>
-                <div className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-                  {c.supported ? (
-                    <>
-                      <span className="text-on-surface">{c.node_count} 个可导入节点</span>
-                      {skipSummaryParts(c.skip).map((part, i) => (
-                        <span key={part}>
-                          <span className="mx-1.5">·</span>
-                          {i === 0 ? `已跳过 ${part}` : part}
-                        </span>
-                      ))}
-                      <span className="mx-1.5">·</span>
-                      {c.location}
-                    </>
-                  ) : (
-                    <span className="text-on-surface-variant">{c.unavailable_reason ?? "不可导入"}</span>
-                  )}
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={!!busy || !c.supported}
-                className="rounded-lg bg-primary-container px-4 py-2 font-label-md text-label-md text-on-primary disabled:cursor-not-allowed disabled:opacity-40"
-                onClick={() => void run("导入", () => importLocal(c.path))}
-              >
-                导入此配置
-              </button>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-4 border-t border-outline-variant pt-4 font-body-sm text-body-sm text-on-surface-variant">
-          导入后选择出口并「应用代理」。原软件的分组、分流与监听端口仍由原软件管理。
-        </p>
-      </Card>
-
-      <Card className="mb-6">
-        <CardHeader title="配置连接方式" />
-        <p className="mb-4 font-body-sm text-body-sm text-on-surface-variant">
-          直接使用一个出口，或经中转连接住宅代理（链式：P1）。
-        </p>
-        <div className="mb-6 flex justify-end">
-          <div className="inline-flex rounded-lg border border-outline-variant p-0.5">
+          </p>
+          <div className="mb-4 inline-flex rounded-lg border border-outline-variant p-0.5">
             <button
               type="button"
               className={[
@@ -464,313 +447,431 @@ export function NodesWorkspace() {
               title="P1"
               className={[
                 "rounded-md px-3 py-1 font-label-md text-label-md",
-                chainMode ? "bg-surface-container-highest text-on-surface" : "text-on-surface-variant opacity-60",
+                chainMode ? "bg-surface-container-highest text-on-surface" : "text-on-surface-variant",
               ].join(" ")}
               onClick={() => setChainMode(true)}
             >
               链式代理
             </button>
           </div>
-        </div>
 
-        {chainMode && advancedRoute && routeLabels.length > 0 && (
-          <div className="mb-4 rounded-lg border border-secondary/40 bg-secondary/5 px-3 py-2 font-body-sm text-body-sm">
-            当前 route（{routeHops.length} 跳）：{" "}
-            <span className="font-mono-sm">{routeLabels.join(" → ")}</span>
-            <span className="mt-1 block text-on-surface-variant">
-              在<Link className="text-secondary underline" to="/routes">链路</Link>页编辑命名链并激活。
-            </span>
-          </div>
-        )}
-        {chainMode ? (
-          <>
-            <div className="mb-4 flex items-start gap-3">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-outline-variant font-label-md text-label-md">
-                1
+          {chainMode && advancedRoute && routeLabels.length > 0 && (
+            <div className="mb-4 rounded-lg border border-secondary/40 bg-secondary/5 px-3 py-2 font-body-sm text-body-sm">
+              当前 route（{routeHops.length} 跳）：{" "}
+              <span className="font-mono-sm">{routeLabels.join(" → ")}</span>
+              <span className="mt-1 block text-on-surface-variant">
+                在<Link className="text-secondary underline" to="/routes">链路</Link>页编辑命名链并激活。
               </span>
-              <div className="flex-1">
-                <p className="font-body-md text-body-md font-medium">中转（第一跳）</p>
-                <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-                  当前：<span className="text-on-surface">{transitName}</span>
-                </p>
-              </div>
             </div>
-            <div className="mb-4 flex items-start gap-3">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-outline-variant font-label-md text-label-md">
-                2
-              </span>
-              <div className="flex-1">
-                <p className="font-body-md text-body-md font-medium">最终出口（第二跳）</p>
-                <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-                  当前：<span className="text-on-surface">{selectedName}</span>
-                  {ver && <span className="ml-2 text-outline">· {ver}</span>}
-                </p>
-              </div>
-            </div>
-            {!advancedRoute && (
-              <FlowPath transit={transitId ? transitName : undefined} exit={selectedName} />
-            )}
-            {!advancedRoute && !transitId && (
-              <p className="mt-3 font-body-sm text-body-sm text-on-surface-variant">
-                在节点列表中点击「+ 中转」选择第一跳，再「设为出口」选择第二跳。
+          )}
+          {chainMode ? (
+            <div className="space-y-2 font-body-sm text-body-sm text-on-surface-variant">
+              <p>
+                中转（第一跳）：<span className="text-on-surface">{transitName}</span>
               </p>
-            )}
-          </>
-        ) : (
-          <>
-            <div className="mb-4 flex items-start gap-3">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-outline-variant font-label-md text-label-md">
-                1
-              </span>
-              <div className="flex-1">
-                <p className="font-body-md text-body-md font-medium">最终出口</p>
-                <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-                  当前：<span className="text-on-surface">{selectedName}</span>
-                  {ver && <span className="ml-2 text-outline">· {ver}</span>}
-                </p>
-              </div>
+              <p>
+                最终出口（第二跳）：<span className="text-on-surface">{selectedName}</span>
+                {ver && <span className="ml-2 text-outline">· {ver}</span>}
+              </p>
+              {!advancedRoute && !transitId && (
+                <p>在节点表中选择「中转」作为第一跳，再点「使用」选择第二跳。</p>
+              )}
             </div>
-            <FlowPath exit={selectedName} />
-          </>
-        )}
-
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant pt-4">
-          <span className="font-body-sm text-body-sm text-on-surface-variant">
-            {alive ? "当前配置已应用且核心运行中" : "配置已保存；核心未运行"}
-          </span>
-          <div className="flex gap-2">
-            <OutlineBtn
-              disabled={!!busy || !alive}
-              onClick={() =>
-                void run("测速", async () => {
-                  const r = await api.check();
-                  if (selectedId) {
-                    setLatencies((prev) => ({
-                      ...prev,
-                      [selectedId]: formatDelayLabel(r),
-                    }));
-                  }
-                })
-              }
-              icon="network_ping"
-            >
-              链路测速
-            </OutlineBtn>
-            <OutlineBtn disabled={!!busy} onClick={() => void run("应用", api.apply)} icon="refresh">
-              重新应用
-            </OutlineBtn>
-            {!alive && (
-              <PrimaryBtn disabled={!!busy} onClick={() => void run("启动", api.start)}>
-                启动核心
-              </PrimaryBtn>
-            )}
-          </div>
-        </div>
-      </Card>
-
-      <section>
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-headline-sm text-headline-sm">节点</h2>
-          <Link
-            to="/sources"
-            className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
-          >
-            + 添加来源
-          </Link>
-        </div>
-
-        <div className="mb-4 flex flex-wrap gap-2">
-          <MotionSearch value={query} onChange={setQuery} />
-          <select
-            className="rounded-lg border border-outline-variant bg-surface px-3 py-2 font-body-md text-body-md"
-            value={sourceFilter}
-            onChange={(e) => setSourceFilter(e.target.value)}
-            aria-label="来源"
-          >
-            <option value="">全部来源</option>
-            {sources.map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-          <select
-            className="rounded-lg border border-outline-variant bg-surface px-3 py-2 font-body-md text-body-md"
-            value={stateFilter}
-            onChange={(e) => setStateFilter(e.target.value as "ALL" | NodeUiState)}
-            aria-label="状态"
-          >
-            {NODE_STATE_FILTERS.map((opt) => (
-              <option key={opt.key} value={opt.key}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-          <select
-            className="rounded-lg border border-outline-variant bg-surface px-3 py-2 font-body-md text-body-md"
-            value={sortKey}
-            onChange={(e) => setSortKey(e.target.value as NodeSortKey)}
-            aria-label="排序"
-          >
-            {NODE_SORT_OPTIONS.map((opt) => (
-              <option key={opt.key} value={opt.key}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-          <OutlineBtn
-            disabled={listBusy}
-            onClick={() =>
-              void run("跨订阅排行", async () => {
-                const r = await api.nodesRank({
-                  source_id: sourceFilter || undefined,
-                  limit: 40,
-                });
-                setRankRows(r.results);
-                const next: Record<string, string> = {};
-                for (const row of r.results) {
-                  if (row.ok && row.delay_ms) {
-                    next[row.node_id] = `${row.delay_ms} ms`;
-                  }
-                }
-                setLatencies((p) => ({ ...p, ...next }));
-              })
-            }
-            icon="leaderboard"
-          >
-            跨订阅排行
-          </OutlineBtn>
-          {batchRunning ? (
-            <OutlineBtn onClick={stopBatch} icon="stop">
-              停止测速
-            </OutlineBtn>
           ) : (
-            <OutlineBtn
-              disabled={listBusy || filtered.length === 0}
-              onClick={() => void startBatch(filtered.map((r) => r.node.id))}
-              icon="speed"
-            >
-              测速
-            </OutlineBtn>
+            <p className="font-body-sm text-body-sm text-on-surface-variant">
+              最终出口：<span className="text-on-surface">{selectedName}</span>
+              {ver && <span className="ml-2 text-outline">· {ver}</span>}
+            </p>
           )}
-          {unlockProbeEnabled && (
-            <OutlineBtn
-              disabled={!!busy || !selectedId}
-              onClick={() =>
-                void run("解锁探测", async () => {
-                  const r = await api.nodesUnlockProbe({
-                    node_ids: [selectedId],
-                    targets: ["netflix"],
-                    persist: true,
-                  });
-                  const row = r.results[0];
-                  if (!row?.ok) throw new Error(row?.error || "探测失败");
-                  const nf = row.targets?.netflix;
-                  return nf
-                    ? `Netflix ${nf.status}${nf.region ? " · " + nf.region : ""}`
-                    : "探测完成";
-                })
-              }
-              icon="lock_open"
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant pt-3">
+            <span className="font-body-sm text-body-sm text-on-surface-variant">
+              {alive ? "当前配置已应用且核心运行中" : "配置已保存；核心未运行"}
+            </span>
+            <div className="flex gap-2">
+              <OutlineBtn
+                disabled={!!busy || !alive}
+                onClick={() =>
+                  void run("测速", async () => {
+                    const r = await api.check();
+                    if (selectedId) {
+                      setLatencies((prev) => ({
+                        ...prev,
+                        [selectedId]: formatDelayLabel(r),
+                      }));
+                    }
+                  })
+                }
+                icon="network_ping"
+              >
+                链路测速
+              </OutlineBtn>
+              {!alive && (
+                <PrimaryBtn disabled={!!busy} onClick={() => void run("启动", api.start)}>
+                  启动核心
+                </PrimaryBtn>
+              )}
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {(err || msg) && (
+        <MotionErrBanner
+          err={err}
+          msg={msg}
+          busy={!!busy}
+          onInit={() => void run("初始化", api.init)}
+        />
+      )}
+
+      {batchProgress ? (
+        <div className="mb-4 rounded-xl border border-outline-variant bg-surface-container-lowest px-4 py-3">
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <p className="font-body-sm text-body-sm text-on-surface-variant">
+              批量测速进行中：已完成 {batchProgress.done} / {batchProgress.total} 个节点 ({progressPct}%)
+            </p>
+            <button
+              type="button"
+              className="font-label-md text-label-md text-on-surface-variant hover:text-on-surface"
+              onClick={stopBatch}
             >
-              解锁探测
-            </OutlineBtn>
-          )}
+              停止测速
+            </button>
+          </div>
+          <ProgressBar value={batchProgress.done} max={batchProgress.total} />
         </div>
+      ) : null}
 
-        {rankRows && rankRows.length > 0 && (
-          <section className="mb-6 overflow-x-auto rounded-xl border border-outline-variant bg-surface-container-low p-4">
-            <h2 className="mb-3 font-headline-sm text-headline-sm">跨订阅延迟排行（TCP）</h2>
-            <table className="w-full min-w-[520px] text-left font-body-sm text-body-sm">
-              <thead className="text-on-surface-variant">
-                <tr>
-                  <th className="pb-2 pr-2">#</th>
-                  <th className="pb-2 pr-2">延迟</th>
-                  <th className="pb-2 pr-2">来源</th>
-                  <th className="pb-2 pr-2">节点</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rankRows.map((row) => (
-                  <tr key={row.node_id} className="border-t border-outline-variant/60">
-                    <td className="py-1.5 pr-2 font-mono-sm">{row.ok ? row.rank : "—"}</td>
-                    <td className="py-1.5 pr-2">{row.ok ? `${row.delay_ms} ms` : row.error ?? "失败"}</td>
-                    <td className="py-1.5 pr-2">{row.source_name}</td>
-                    <td className="py-1.5">{row.name}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-        )}
+      <div className="mb-4 flex flex-wrap gap-2">
+        <MotionSearch value={query} onChange={setQuery} />
+        <select
+          className="rounded-lg border border-outline-variant bg-surface px-3 py-2 font-body-md text-body-md"
+          value={sourceFilter}
+          onChange={(e) => setSourceFilter(e.target.value)}
+          aria-label="来源"
+        >
+          <option value="">来源: 全部</option>
+          {sources.map(([id, name]) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </select>
+        <select
+          className="rounded-lg border border-outline-variant bg-surface px-3 py-2 font-body-md text-body-md"
+          value={typeFilter}
+          onChange={(e) => setTypeFilter(e.target.value)}
+          aria-label="协议"
+        >
+          <option value="ALL">协议: 全部</option>
+          {nodeTypes.map((typ) => (
+            <option key={typ} value={typ}>
+              {typ}
+            </option>
+          ))}
+        </select>
+        <select
+          className="rounded-lg border border-outline-variant bg-surface px-3 py-2 font-body-md text-body-md"
+          value={stateFilter}
+          onChange={(e) => setStateFilter(e.target.value as "ALL" | NodeUiState)}
+          aria-label="状态"
+        >
+          {NODE_STATE_FILTERS.map((opt) => (
+            <option key={opt.key} value={opt.key}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+        <select
+          className="rounded-lg border border-outline-variant bg-surface px-3 py-2 font-body-md text-body-md"
+          value={sortKey}
+          onChange={(e) => setSortKey(e.target.value as NodeSortKey)}
+          aria-label="排序"
+        >
+          {NODE_SORT_OPTIONS.map((opt) => (
+            <option key={opt.key} value={opt.key}>
+              排序：{opt.label}
+            </option>
+          ))}
+        </select>
+      </div>
 
-        <MotionChips region={region} setRegion={setRegion} counts={regionCounts} />
-
-        <div className="mb-4 flex flex-wrap gap-2">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <select
+          className="rounded-lg border border-outline-variant bg-surface px-3 py-1.5 font-body-sm text-body-sm"
+          value={region}
+          onChange={(e) => setRegion(e.target.value)}
+          aria-label="人工地区标记"
+        >
+          <option value="ALL">人工地区标记: 全部 ({regionCounts.get("ALL") ?? 0})</option>
+          {REGION_RULES.map((r) => {
+            const n = regionCounts.get(r.key) ?? 0;
+            if (n === 0) return null;
+            return (
+              <option key={r.key} value={r.key}>
+                {r.label} ({n})
+              </option>
+            );
+          })}
+        </select>
+        {(
+          [
+            ["ALL", "全部解锁"],
+            ["LABELED", "已标注"],
+            ["netflix", "NF✓"],
+            ["youtube", "YT✓"],
+          ] as const
+        ).map(([key, label]) => (
           <button
+            key={key}
             type="button"
             className={[
               "rounded-full px-3 py-1 font-label-md text-label-md",
-              typeFilter === "ALL" ? "bg-secondary-container text-on-secondary" : "border border-outline-variant",
+              unlockFilter === key ? "bg-secondary-container text-on-secondary" : "border border-outline-variant",
             ].join(" ")}
-            onClick={() => setTypeFilter("ALL")}
+            onClick={() => setUnlockFilter(key)}
           >
-            全部协议
+            {label}
           </button>
-          <span className="mx-1 text-on-surface-variant">|</span>
-          {(
-            [
-              ["ALL", "全部解锁"],
-              ["LABELED", "已标注"],
-              ["netflix", "NF✓"],
-              ["youtube", "YT✓"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={[
-                "rounded-full px-3 py-1 font-label-md text-label-md",
-                unlockFilter === key ? "bg-secondary-container text-on-secondary" : "border border-outline-variant",
-              ].join(" ")}
-              onClick={() => setUnlockFilter(key)}
-            >
-              {label}
-            </button>
-          ))}
-          {nodeTypes.map((typ) => (
-            <button
-              key={typ}
-              type="button"
-              className={[
-                "rounded-full px-3 py-1 font-label-md text-label-md font-mono-sm",
-                typeFilter === typ ? "bg-secondary-container text-on-secondary" : "border border-outline-variant",
-              ].join(" ")}
-              onClick={() => setTypeFilter(typ)}
-            >
-              {typ}
-            </button>
-          ))}
-        </div>
-
-        {sortKey === "region"
-          ? grouped.map(([key, rows]) => {
-              const label = key.split("|")[1] ?? key;
-              return (
-                <MotionGroup key={key} label={label} count={rows.length}>
-                  {rows.map((row) => renderNodeRow(row))}
-                </MotionGroup>
-              );
+        ))}
+        <OutlineBtn
+          disabled={listBusy}
+          onClick={() =>
+            void run("跨订阅排行", async () => {
+              const r = await api.nodesRank({
+                source_id: sourceFilter || undefined,
+                limit: 40,
+              });
+              setRankRows(r.results);
+              const next: Record<string, string> = {};
+              for (const row of r.results) {
+                if (row.ok && row.delay_ms) {
+                  next[row.node_id] = `${row.delay_ms} ms`;
+                }
+              }
+              setLatencies((p) => ({ ...p, ...next }));
             })
-          : (
-            <MotionGroup
-              label={NODE_SORT_OPTIONS.find((o) => o.key === sortKey)?.label ?? "节点"}
-              count={sorted.length}
-            >
-              {sorted.map((row) => renderNodeRow(row))}
-            </MotionGroup>
-          )}
-      </section>
+          }
+          icon="leaderboard"
+        >
+          跨订阅排行
+        </OutlineBtn>
+        {unlockProbeEnabled && (
+          <OutlineBtn
+            disabled={!!busy || !selectedId}
+            onClick={() =>
+              void run("解锁探测", async () => {
+                const r = await api.nodesUnlockProbe({
+                  node_ids: [selectedId],
+                  targets: ["netflix"],
+                  persist: true,
+                });
+                const row = r.results[0];
+                if (!row?.ok) throw new Error(row?.error || "探测失败");
+                const nf = row.targets?.netflix;
+                return nf
+                  ? `Netflix ${nf.status}${nf.region ? " · " + nf.region : ""}`
+                  : "探测完成";
+              })
+            }
+            icon="lock_open"
+          >
+            解锁探测
+          </OutlineBtn>
+        )}
+        <Link
+          to="/sources"
+          className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+        >
+          添加来源
+        </Link>
+      </div>
+
+      {rankRows && rankRows.length > 0 && (
+        <section className="mb-6 overflow-x-auto rounded-xl border border-outline-variant bg-surface-container-low p-4">
+          <h2 className="mb-3 font-headline-sm text-headline-sm">跨订阅延迟排行（TCP）</h2>
+          <table className="w-full min-w-[520px] text-left font-body-sm text-body-sm">
+            <thead className="text-on-surface-variant">
+              <tr>
+                <th className="pb-2 pr-2">#</th>
+                <th className="pb-2 pr-2">延迟</th>
+                <th className="pb-2 pr-2">来源</th>
+                <th className="pb-2 pr-2">节点</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rankRows.map((row) => (
+                <tr key={row.node_id} className="border-t border-outline-variant/60">
+                  <td className="py-1.5 pr-2 font-mono-sm">{row.ok ? row.rank : "—"}</td>
+                  <td className="py-1.5 pr-2">{row.ok ? `${row.delay_ms} ms` : row.error ?? "失败"}</td>
+                  <td className="py-1.5 pr-2">{row.source_name}</td>
+                  <td className="py-1.5">{row.name}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      <div className="overflow-x-auto rounded-xl border border-outline-variant">
+        <table className="w-full min-w-[44rem] text-left font-body-sm text-body-sm">
+          <thead className="border-b border-outline-variant bg-surface-container-low font-label-md text-label-md text-on-surface-variant">
+            <tr>
+              <th className="px-3 py-2">节点名称</th>
+              <th className="px-3 py-2">来源 / 地区标记</th>
+              <th className="px-3 py-2">协议</th>
+              <th className="px-3 py-2">延迟</th>
+              <th className="px-3 py-2">状态</th>
+              <th className="px-3 py-2">操作</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-outline-variant/60">
+            {sorted.length === 0 && (
+              <tr>
+                <td colSpan={6} className="px-3 py-8 text-center text-outline">
+                  {nodes.length === 0
+                    ? "暂无节点。请先在来源页导入订阅，或从 Clash 导入。"
+                    : "没有符合筛选条件的节点。"}
+                </td>
+              </tr>
+            )}
+            {sorted.map((row) => {
+              const testing = !!testingIds[row.node.id];
+              const latency = latencies[row.node.id];
+              const st = nodeUiState(row, { alive: !!alive, latency, testing });
+              const delay = delayCell(latency, testing);
+              const selected = row.selected;
+              const transit = !!row.transit;
+              const unlockChips = unlockSummaryChips(row.node.meta);
+              const timeout = st.key === "timeout";
+              return (
+                <tr
+                  key={row.node.id}
+                  data-node-id={row.node.id}
+                  data-node-name={row.node.name}
+                  className="hover:bg-surface-container-low/80"
+                >
+                  <td className="px-3 py-2.5">
+                    <div className="font-medium text-on-surface">{row.node.name}</div>
+                    {unlockChips.length > 0 || unlockProbeEnabled ? (
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        {unlockChips.map((chip) => (
+                          <span
+                            key={chip}
+                            className="rounded-full border border-outline-variant bg-surface-container-low px-2 py-0.5 font-label-sm text-label-sm text-secondary"
+                          >
+                            {chip}
+                          </span>
+                        ))}
+                        <button
+                          type="button"
+                          disabled={listBusy}
+                          className="rounded-full border border-dashed border-outline-variant px-2 py-0.5 font-label-sm text-label-sm text-on-surface-variant hover:bg-surface-container-high"
+                          title="点击切换 Netflix 解锁标注（未解锁→已解锁→封禁→清除）"
+                          onClick={() =>
+                            void run("解锁标注", () => cycleNodeUnlock(row.node.id, "netflix", row.node.meta))
+                          }
+                        >
+                          NF±
+                        </button>
+                      </div>
+                    ) : null}
+                  </td>
+                  <td className="px-3 py-2.5 text-on-surface-variant">{sourceRegionLabel(row)}</td>
+                  <td className="px-3 py-2.5 font-mono-sm text-mono-sm">{row.node.type}</td>
+                  <td className={["px-3 py-2.5 font-mono-sm text-mono-sm", delay.fail ? "text-danger" : ""].join(" ")}>
+                    {delay.text}
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <StatusBadge tone={st.tone} label={st.label} />
+                    {transit ? (
+                      <span className="ml-1.5 inline-flex items-center rounded-full bg-secondary/15 px-2 py-0.5 font-label-sm text-label-sm text-secondary">
+                        中转
+                      </span>
+                    ) : null}
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {chainMode && (
+                        <button
+                          type="button"
+                          disabled={listBusy || selected}
+                          onClick={() =>
+                            void run("中转", async () => {
+                              if (!selectedId) {
+                                throw new Error("请先选择最终出口");
+                              }
+                              if (selectedId === row.node.id) {
+                                throw new Error("中转不能与出口为同一节点");
+                              }
+                              await api.route(selectedId, row.node.id);
+                              if (alive) await api.apply();
+                            })
+                          }
+                          className={[
+                            "font-label-md text-label-md hover:underline disabled:opacity-40",
+                            transit ? "text-secondary" : "text-on-surface-variant",
+                          ].join(" ")}
+                        >
+                          {transit ? "中转 ✓" : "中转"}
+                        </button>
+                      )}
+                      {selected ? (
+                        <span className="font-label-md text-label-md text-on-surface-variant">已选</span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={listBusy}
+                          className="font-label-md text-label-md text-secondary hover:underline disabled:opacity-40"
+                          onClick={() =>
+                            void run("选择", async () => {
+                              await applyRoute(row.node.id);
+                              return `已选择 ${row.node.name}`;
+                            })
+                          }
+                        >
+                          使用
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={listBusy}
+                        className="font-label-md text-label-md text-secondary hover:underline disabled:opacity-40"
+                        onClick={() =>
+                          void run("测速", async () => {
+                            setTestingIds((p) => ({ ...p, [row.node.id]: true }));
+                            try {
+                              const r = await api.nodeDelay(row.node.id);
+                              setLatencies((p) => ({
+                                ...p,
+                                [row.node.id]: formatDelayLabel(r),
+                              }));
+                            } finally {
+                              setTestingIds((p) => {
+                                const next = { ...p };
+                                delete next[row.node.id];
+                                return next;
+                              });
+                            }
+                          })
+                        }
+                      >
+                        {testing ? "测速中" : timeout ? "重测" : "测速"}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <p className="mt-4 font-body-sm text-body-sm text-on-surface-variant">
+        提示：地区标签为来源自带或人工标记，不代表实测出口位置；切换节点后需在顶部或概览「应用配置」才可生效。无链路时默认
+        MATCH,REJECT，失败不回退直连。
+      </p>
     </div>
   );
 }
@@ -809,76 +910,6 @@ function MotionErrBanner({
   );
 }
 
-function Card({ className, children }: { className?: string; children: React.ReactNode }) {
-  return (
-    <section
-      className={["rounded-xl border border-outline-variant bg-surface-container-low p-5", className].join(" ")}
-    >
-      {children}
-    </section>
-  );
-}
-
-function CardHeader({
-  icon,
-  title,
-  subtitle,
-  action,
-}: {
-  icon?: string;
-  title: string;
-  subtitle?: string;
-  action?: React.ReactNode;
-}) {
-  return (
-    <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-      <div className="flex min-w-0 items-start gap-2.5">
-        {icon ? (
-          <span className="material-symbols-outlined mt-0.5 text-[20px] text-on-surface-variant">{icon}</span>
-        ) : null}
-        <div>
-          <h2 className="font-headline-sm text-headline-sm">{title}</h2>
-          {subtitle ? (
-            <p className="mt-0.5 font-body-sm text-body-sm text-on-surface-variant">{subtitle}</p>
-          ) : null}
-        </div>
-      </div>
-      {action}
-    </div>
-  );
-}
-
-function FlowPath({ transit, exit }: { transit?: string; exit: string }) {
-  return (
-    <div className="flex flex-wrap items-center gap-2 font-body-sm text-body-sm text-on-surface-variant">
-      <Pill>proxyctl</Pill>
-      <span>→</span>
-      {transit ? (
-        <>
-          <Pill>中转 {transit}</Pill>
-          <span>→</span>
-        </>
-      ) : null}
-      <Pill accent>出口 {exit}</Pill>
-      <span>→</span>
-      <Pill>目标网站</Pill>
-    </div>
-  );
-}
-
-function Pill({ children, accent }: { children: React.ReactNode; accent?: boolean }) {
-  return (
-    <span
-      className={[
-        "rounded-lg px-2.5 py-1",
-        accent ? "bg-secondary/20 text-secondary" : "bg-surface-container-high text-on-surface",
-      ].join(" ")}
-    >
-      {children}
-    </span>
-  );
-}
-
 function MotionSearch({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
     <div className="relative min-w-[220px] flex-1">
@@ -888,184 +919,10 @@ function MotionSearch({ value, onChange }: { value: string; onChange: (v: string
       <input
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="搜索节点、来源或协议"
+        placeholder="搜索节点名称或来源…"
         className="w-full rounded-lg border border-outline-variant bg-surface py-2 pl-10 pr-3 font-body-md text-body-md outline-none focus:border-secondary"
       />
     </div>
-  );
-}
-
-function MotionChips({
-  region,
-  setRegion,
-  counts,
-}: {
-  region: string;
-  setRegion: (r: string) => void;
-  counts: Map<string, number>;
-}) {
-  const chips = [{ key: "ALL", label: "全部" }, ...REGION_RULES.map((r) => ({ key: r.key, label: r.label }))];
-  return (
-    <div className="mb-6">
-      <p className="mb-2 font-label-md text-label-md text-on-surface-variant">人工地区标记（按节点名称）</p>
-      <div className="flex flex-wrap gap-2">
-      {chips.map((c) => {
-        const n = counts.get(c.key) ?? 0;
-        if (c.key !== "ALL" && n === 0) return null;
-        return (
-          <button
-            key={c.key}
-            type="button"
-            onClick={() => setRegion(c.key)}
-            className={[
-              "rounded-full px-3 py-1 font-label-md text-label-md transition-colors",
-              region === c.key
-                ? "bg-secondary text-white"
-                : "border border-outline-variant text-on-surface-variant hover:border-outline",
-            ].join(" ")}
-          >
-            {c.label} {n}
-          </button>
-        );
-      })}
-      </div>
-    </div>
-  );
-}
-
-function MotionGroup({
-  label,
-  count,
-  children,
-}: {
-  label: string;
-  count: number;
-  children: React.ReactNode;
-}) {
-  return (
-    <MotionSection className="mb-6 overflow-hidden rounded-xl border border-outline-variant">
-      <div className="flex items-center justify-between border-b border-outline-variant bg-surface-container px-4 py-2.5">
-        <span className="font-body-md text-body-md font-medium">
-          {label} <span className="text-on-surface-variant">{count}</span>
-        </span>
-      </div>
-      <ul className="divide-y divide-outline-variant">{children}</ul>
-    </MotionSection>
-  );
-}
-
-function MotionSection(props: React.HTMLAttributes<HTMLElement>) {
-  return <section {...props} />;
-}
-
-function NodeRowItem({
-  row,
-  chainMode,
-  busy,
-  alive,
-  testing,
-  latency,
-  onSelect,
-  onTransit,
-  onTest,
-  onToggleUnlock,
-}: {
-  row: NodeRow;
-  chainMode: boolean;
-  busy: boolean;
-  alive: boolean;
-  testing: boolean;
-  latency?: string;
-  onSelect: () => void;
-  onTransit: () => void;
-  onTest: () => void;
-  onToggleUnlock: (service: string) => void;
-}) {
-  const unlockChips = unlockSummaryChips(row.node.meta);
-  const selected = row.selected;
-  const transit = !!row.transit;
-  const st = nodeRowStatus(row, { alive, latency, testing });
-  return (
-    <li
-      data-node-id={row.node.id}
-      data-node-name={row.node.name}
-      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-surface-container-low"
-    >
-      <div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-body-md text-body-md font-medium">{row.node.name}</span>
-          <StatusBadge tone={st.tone} label={st.label} />
-          {transit && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-secondary/15 px-2 py-0.5 font-label-sm text-label-sm text-secondary">
-              中转
-            </span>
-          )}
-        </div>
-        <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-          {row.source_name} · {row.node.type} · 人工地区 {regionForNodeName(row.node.name).label}
-          {latency && !testing ? ` · 实测 ${latency}` : ""}
-        </p>
-        {(unlockChips.length > 0 || !busy) && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {unlockChips.map((chip) => (
-              <span
-                key={chip}
-                className="rounded-full border border-outline-variant bg-surface-container-low px-2 py-0.5 font-label-sm text-label-sm text-secondary"
-              >
-                {chip}
-              </span>
-            ))}
-            <button
-              type="button"
-              disabled={busy}
-              className="rounded-full border border-dashed border-outline-variant px-2 py-0.5 font-label-sm text-label-sm text-on-surface-variant hover:bg-surface-container-high"
-              title="点击切换 Netflix 解锁标注（未解锁→已解锁→封禁→清除）"
-              onClick={() => onToggleUnlock("netflix")}
-            >
-              NF±
-            </button>
-          </div>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {chainMode && (
-          <button
-            type="button"
-            disabled={busy || selected}
-            onClick={onTransit}
-            className={[
-              "rounded-lg border px-2.5 py-1 font-label-md text-label-md",
-              transit
-                ? "border-secondary bg-secondary/15 text-secondary"
-                : "border-outline-variant text-on-surface-variant hover:bg-surface-container-high",
-            ].join(" ")}
-          >
-            {transit ? "中转 ✓" : "+ 中转"}
-          </button>
-        )}
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onSelect}
-          className={[
-            "rounded-lg px-2.5 py-1 font-label-md text-label-md",
-            selected
-              ? "bg-primary-container text-on-primary"
-              : "border border-outline-variant hover:bg-surface-container-high",
-          ].join(" ")}
-        >
-          {selected ? "出口 ✓" : "设为出口"}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onTest}
-          className="min-w-[72px] rounded-lg border border-outline-variant px-2.5 py-1 font-label-md text-label-md text-on-surface-variant hover:bg-surface-container-high"
-        >
-          {latency ?? "未测速"}
-        </button>
-      </div>
-    </li>
   );
 }
 

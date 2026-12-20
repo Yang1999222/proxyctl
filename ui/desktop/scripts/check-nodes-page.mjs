@@ -91,7 +91,18 @@ function mockFetch() {
       });
     }
     if (url.includes("/api/import/candidates")) {
-      return jsonResponse({ candidates: [] });
+      return jsonResponse({
+        candidates: [
+          {
+            id: "c-secret",
+            label: "Clash Verge",
+            path: "C:\\\\Users\\\\secret\\\\clash\\\\config.yaml",
+            supported: true,
+            node_count: 1,
+            location: "本地",
+          },
+        ],
+      });
     }
     if (url.includes("/api/desktop/session")) {
       return jsonResponse({ restore_core_on_launch: false, advanced_features: false });
@@ -158,10 +169,17 @@ try {
 
   await waitFor(() => {
     const text = document.body.textContent || "";
-    return text.includes("节点") && text.includes("未检测到本地配置");
+    return text.includes("节点") && text.includes("当前出口") && text.includes("从 Clash 导入");
   });
   // The crash happens after GET /api/nodes resolves, not on first paint.
   await new Promise((r) => setTimeout(r, 400));
+
+  const importBtn = [...document.querySelectorAll("button")].find((b) =>
+    (b.textContent || "").includes("从 Clash 导入"),
+  );
+  if (!importBtn) throw new Error("missing Clash import entry");
+  importBtn.click();
+  await waitFor(() => (document.body.textContent || "").includes("从 Clash 配置导入"));
 
   const text = document.body.textContent || "";
   const htmlLen = rootEl.innerHTML.length;
@@ -170,6 +188,12 @@ try {
     throw new Error(
       `nodes page blanked after {"nodes":null}: htmlLen=${htmlLen} text=${JSON.stringify(text.slice(0, 200))} errors=${errors.join(" | ")}`,
     );
+  }
+  if (text.includes("Users\\secret") || text.includes("secret\\clash")) {
+    throw new Error("nodes page leaked a local Clash config path");
+  }
+  if (!text.includes("MATCH,REJECT")) {
+    throw new Error("empty exit should mention MATCH,REJECT");
   }
   console.log("nodes page rendered with null /api/nodes payload");
 } catch (err) {

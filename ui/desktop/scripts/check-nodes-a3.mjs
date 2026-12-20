@@ -15,7 +15,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const NODES = [
   {
-    node: { id: "n-jp", name: "东京 日本", type: "vless", config: {} },
+    node: { id: "n-jp", name: "东京 日本", type: "vless", config: { server: "203.0.113.9" } },
     source_id: "src-a",
     source_name: "airport-a",
     selected: true,
@@ -153,7 +153,7 @@ function mockFetch() {
             path: "C:\\\\clash\\\\config.yaml",
             supported: true,
             node_count: 3,
-            location: "Clash Verge",
+            location: "本地",
           },
         ],
       });
@@ -314,15 +314,45 @@ try {
 
   await waitFor(() => {
     const text = document.body.textContent || "";
-    return text.includes("东京 日本") && text.includes("从 Clash 配置导入");
+    return text.includes("东京 日本") && text.includes("当前出口") && text.includes("节点名称");
   }, 5000, "nodes page with sample nodes");
 
-  const text = document.body.textContent || "";
+  let text = document.body.textContent || "";
+  if (!text.includes("当前出口") || !text.includes("从 Clash 导入") || !text.includes("配置连接方式")) {
+    throw new Error("current-exit bar is missing Clash import or connection mode");
+  }
+  if (text.includes("从 Clash 配置导入") && text.includes("导入此配置")) {
+    throw new Error("Clash import should stay collapsed until the current-exit entry is opened");
+  }
+  if (!document.querySelector("table") || !text.includes("来源 / 地区标记") || !text.includes("协议")) {
+    throw new Error("nodes table is missing");
+  }
+  if (text.includes("203.0.113.9")) {
+    throw new Error("nodes page leaked a node server address");
+  }
+  if (text.includes("C:\\\\clash\\\\config.yaml") || text.includes("clash\\config.yaml")) {
+    throw new Error("nodes page leaked a local Clash config path");
+  }
+  if (!text.includes("MATCH,REJECT")) {
+    throw new Error("nodes footer should mention MATCH,REJECT");
+  }
+
+  clickButton("从 Clash 导入");
+  await waitFor(() => (document.body.textContent || "").includes("导入此配置"), 2000, "clash import panel");
+  text = document.body.textContent || "";
   if (!text.includes("Clash Verge") || !text.includes("导入此配置")) {
     throw new Error("Clash scan import is missing");
   }
+  if (text.includes("C:\\\\clash\\\\config.yaml")) {
+    throw new Error("expanded Clash import leaked a local path");
+  }
+
+  clickButton("配置连接方式");
+  await waitFor(() => (document.body.textContent || "").includes("单节点"), 2000, "connection mode panel");
+
+  text = document.body.textContent || "";
   if (!text.includes("人工地区标记")) throw new Error("manual region filter missing");
-  if (!text.includes("人工地区 日本") || !text.includes("人工地区 美国")) {
+  if (!text.includes("日本（人工标记）") || !text.includes("美国（人工标记）")) {
     throw new Error("manual region labels should stay separate from measured delay");
   }
   if (text.includes("实测 日本") || text.includes("实测 美国")) {
@@ -337,7 +367,7 @@ try {
   const sortSelect = selectByLabel("排序");
   const sortLabels = [...sortSelect.options].map((o) => o.textContent);
   for (const label of ["延迟从低到高", "名称", "来源"]) {
-    if (!sortLabels.includes(label)) throw new Error(`missing sort ${label}`);
+    if (!sortLabels.some((text) => (text || "").includes(label))) throw new Error(`missing sort ${label}`);
   }
 
   setSelect("状态", "current");
