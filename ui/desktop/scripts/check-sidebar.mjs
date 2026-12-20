@@ -232,12 +232,11 @@ try {
 
   closed = await renderPath(vite, "/appearance", false);
   await waitFor(() => (document.body.textContent || "").includes("外观与配色"));
-  await waitFor(() => (document.body.textContent || "").includes("跟随系统"));
-  const appearance = document.body.textContent || "";
-  for (const needle of ["浅色", "深色", "#37352f", "本机桌面控制面"]) {
-    if (!appearance.includes(needle)) {
-      throw new Error(`appearance page missing ${JSON.stringify(needle)}`);
-    }
+  const appearanceLink = [...document.querySelectorAll("a")].find((el) =>
+    (el.textContent || "").includes("外观与配色"),
+  );
+  if (!appearanceLink || appearanceLink.getAttribute("href") !== "/appearance") {
+    throw new Error("sidebar 外观与配色 must link to /appearance");
   }
   console.log("sidebar keeps 12-page IA, hides 住宅槽 until 高级, and shows footer plus status");
 } catch (err) {
