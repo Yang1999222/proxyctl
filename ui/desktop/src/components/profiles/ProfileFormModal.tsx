@@ -53,7 +53,7 @@ export function ProfileFormModal({
         <div className="flex items-center justify-between gap-3 border-b border-outline-variant px-5 py-4">
           <div>
             <h3 id="profile-modal-title" className="font-title-lg text-title-lg text-on-surface">
-              {editing ? `编辑环境 · ${editing.name}` : "新建隔离浏览器环境"}
+              {editing ? `编辑运行环境 · ${editing.name}` : "新建运行环境"}
             </h3>
             <p className="mt-0.5 font-label-sm text-label-sm text-on-surface-variant">
               凭证与本地监听仅绑定 127.0.0.1；浏览器代理密码通过临时本地桥接注入，不落盘命令行参数。

@@ -40,29 +40,38 @@ export function ProfileSelectedPanel({
   const busy = !!busyAction;
   const circuitBroken = !!profile.circuit_break?.active;
   const chainLabel = profile.chain_name || profile.chain_id || "未绑定链路";
+  const countries = profile.exit_policy?.allowed_countries ?? [];
+  const countryLabel = countries.length > 0 ? countries.join(", ") : "未限制";
+  const boundIPLabel = profile.exit_policy?.bound_ipv4 ? "已设置固定 IPv4" : "未绑定固定 IPv4";
+  const gateLabel = profile.exit_policy?.enabled === false ? "出口门禁关闭" : "出口门禁开启";
 
   return (
     <section
       aria-label={`环境 ${profile.name} 的操作`}
       className="mb-4 rounded-xl border border-outline-variant bg-surface-container-lowest px-4 py-3"
     >
-      {!blocked && (
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h2 className="font-title-lg text-title-lg text-on-surface">{profile.name}</h2>
-            <p className="mt-0.5 font-body-sm text-body-sm text-on-surface-variant">
-              绑定链路：{chainLabel}
-              {profile.chain_valid ? "" : " · 失效 · REJECT"}
-              {gate?.allowed ? " · 预检通过" : ""}
-            </p>
-          </div>
-          <p className="font-label-sm text-label-sm text-on-surface-variant">
-            {running ? "运行中" : "已停止"} · {formatBrowserKind(running ? profile.runtime?.browser : profile.browser)}
-            {" · "}
-            {profile.listen || "127.0.0.1"}:{profile.port}
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div>
+          {!blocked && (
+            <>
+              <h2 className="font-title-lg text-title-lg text-on-surface">{profile.name}</h2>
+              <p className="mt-0.5 font-body-sm text-body-sm text-on-surface-variant">
+                绑定链路：{chainLabel}
+                {profile.chain_valid ? "" : " · 失效 · REJECT"}
+                {gate?.allowed ? " · 预检通过" : ""}
+              </p>
+            </>
+          )}
+          <p className="mt-0.5 font-label-sm text-label-sm text-on-surface-variant">
+            {gateLabel} · 出口国家 {countryLabel} · {boundIPLabel}
           </p>
         </div>
-      )}
+        <p className="font-label-sm text-label-sm text-on-surface-variant">
+          {running ? "运行中" : "已停止"} · {formatBrowserKind(running ? profile.runtime?.browser : profile.browser)}
+          {" · 端口 "}
+          {profile.port}
+        </p>
+      </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
         {circuitBroken && (
