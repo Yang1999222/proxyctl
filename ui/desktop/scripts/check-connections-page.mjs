@@ -75,11 +75,14 @@ function installDom() {
   return window;
 }
 
-function mockFetch({ failConnections = false } = {}) {
+function mockFetch({ failConnections = false, coreAlive = true } = {}) {
   const started = new Date(Date.now() - 125000).toISOString();
   const fetchImpl = async (input) => {
     const url = String(input);
     if (url.includes("/api/connections") && !url.includes("/api/chain-map")) {
+      if (!coreAlive) {
+        return jsonResponse({ error: "core not running" }, 400);
+      }
       if (failConnections) {
         return jsonResponse({ error: "controller unavailable" }, 502);
       }
@@ -122,9 +125,9 @@ function mockFetch({ failConnections = false } = {}) {
     }
     if (url.includes("/api/status")) {
       return jsonResponse({
-        core: { controller_alive: true, message: "running", version: "test" },
+        core: { controller_alive: coreAlive, message: coreAlive ? "running" : "stopped", version: "test" },
         selected: "n1",
-        port: 52183,
+        port: 50390,
         revision: 1,
         sources: 1,
       });
@@ -157,9 +160,9 @@ async function waitFor(predicate, timeoutMs = 4000) {
   throw new Error(`timed out waiting for connections page: ${JSON.stringify(text)}`);
 }
 
-async function renderApp(failConnections) {
+async function renderApp(opts = {}) {
   const window = installDom();
-  mockFetch({ failConnections });
+  mockFetch(opts);
   const errors = [];
   window.addEventListener("error", (ev) => {
     errors.push(String(ev.error || ev.message || ev));
@@ -202,7 +205,7 @@ async function cleanup(ctx) {
   ctx.window.close();
 }
 
-const success = await renderApp(false);
+const success = await renderApp({ failConnections: false, coreAlive: true });
 try {
   await waitFor(() => {
     const text = document.body.textContent || "";
@@ -216,30 +219,54 @@ try {
   });
 
   const beforeSearch = document.body.textContent || "";
-  for (const need of ["TCP", "UDP", "会话 ID", "conn-demo-01", "实际出口链路"]) {
+  for (const need of [
+    "TCP",
+    "UDP",
+    "会话 ID",
+    "conn-demo-01",
+    "实际出口链路",
+    "目标",
+    "规则与出口",
+    "geosite:openai",
+    "match → REJECT",
+    "127.0.0.1:50390",
+    "断开全部",
+  ]) {
     if (!beforeSearch.includes(need)) {
-      throw new Error(`missing ${need} in ${JSON.stringify(beforeSearch.slice(0, 400))}`);
+      throw new Error(`missing ${need} in ${JSON.stringify(beforeSearch.slice(0, 600))}`);
     }
   }
   if (!/00:02:\d{2}/.test(beforeSearch)) {
     throw new Error(`missing duration column: ${JSON.stringify(beforeSearch.slice(0, 400))}`);
   }
-  for (const leak of [FULL_IP, "Secret Browser", "browser.exe", USERNAME, "DIRECT"]) {
+  for (const leak of [FULL_IP, "Secret Browser", "browser.exe", USERNAME, "DIRECT", "processPath", "来源进程"]) {
     if (beforeSearch.includes(leak)) {
       throw new Error(`connections page leaked ${leak}`);
     }
   }
+  if (beforeSearch.includes(PROCESS_PATH)) {
+    throw new Error("connections page leaked process path");
+  }
   if (!beforeSearch.includes("203.0.113.0/24")) {
     throw new Error("expected masked destination IP in table");
+  }
+  const search = document.querySelector('input[type="search"]');
+  if (!search) throw new Error("missing search box");
+  if ((search.getAttribute("placeholder") || "").includes("进程")) {
+    throw new Error("search placeholder must not invite process-path lookup");
   }
 
   const detailBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "详情");
   if (!detailBtn) throw new Error("missing details button");
   detailBtn.click();
   await waitFor(() => (document.body.textContent || "").includes("连接详情"));
+  const afterDetail = document.body.textContent || "";
+  for (const leak of [FULL_IP, "Secret Browser", "browser.exe", USERNAME, PROCESS_PATH]) {
+    if (afterDetail.includes(leak)) {
+      throw new Error(`connection detail leaked ${leak}`);
+    }
+  }
 
-  const search = document.querySelector('input[type="search"]');
-  if (!search) throw new Error("missing search box");
   const valueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
   if (!valueSetter) throw new Error("missing input value setter");
   valueSetter.call(search, "openai");
@@ -262,13 +289,13 @@ try {
   await cleanup(success);
 }
 
-const failed = await renderApp(true);
+const failed = await renderApp({ failConnections: true, coreAlive: true });
 try {
   await waitFor(() => {
     const text = document.body.textContent || "";
-    return text.includes("加载失败") && text.includes("前往诊断");
+    return text.includes("获取失败") && text.includes("前往「诊断」");
   });
-  const diag = [...document.querySelectorAll("a")].find((a) => a.textContent === "前往诊断");
+  const diag = [...document.querySelectorAll("a")].find((a) => (a.textContent || "").includes("诊断"));
   if (!diag || diag.getAttribute("href") !== "/diagnostics") {
     throw new Error("load failure must link to diagnostics");
   }
@@ -278,5 +305,27 @@ try {
   process.exitCode = 1;
 } finally {
   await cleanup(failed);
+}
+
+const stopped = await renderApp({ coreAlive: false });
+try {
+  await waitFor(() => {
+    const text = document.body.textContent || "";
+    return text.includes("核心未运行") && text.includes("前往「概览」启动核心");
+  });
+  const overview = [...document.querySelectorAll("a")].find((a) => (a.textContent || "").includes("概览"));
+  if (!overview || overview.getAttribute("href") !== "/overview") {
+    throw new Error("stopped core must link to overview");
+  }
+  const text = document.body.textContent || "";
+  if (text.includes("api.example.com:443") || text.includes(FULL_IP) || text.includes("browser.exe")) {
+    throw new Error("stopped core must not render connection rows or leaks");
+  }
+  console.log("connections stopped-core empty state links to overview");
+} catch (err) {
+  console.error(err);
+  process.exitCode = 1;
+} finally {
+  await cleanup(stopped);
   process.exit(process.exitCode ?? 0);
 }
