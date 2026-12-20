@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { StitchLayout } from "../components/StitchLayout";
 import { StatusBadge } from "../components/StatusBadge";
 import {
   api,
@@ -11,14 +10,17 @@ import {
   type RulePresetsPrefs,
 } from "../api";
 import { useAdvanced } from "../lib/advanced";
-import { domainLineIssues, formatDomainLineIssues } from "../lib/domainLines";
+import { domainLineIssues, type DomainLineIssue } from "../lib/domainLines";
 
 const DNS_OPTIONS = [
-  { key: "system", label: "系统默认" },
+  { key: "system", label: "系统默认 DNS" },
   { key: "cloudflare", label: "加密 DoH（https://1.1.1.1/dns-query）" },
   { key: "google", label: "加密 DoH（https://dns.google/dns-query）" },
   { key: "off", label: "关闭（P0）" },
 ] as const;
+
+/** Product compile omits dns.listen; the page must not invent a bind address. */
+const DNS_LISTEN_DISPLAY = "不新开 DNS 监听端口";
 
 type RuleMode = "rule" | "global";
 
@@ -59,6 +61,38 @@ function emptyDraft(): Draft {
   };
 }
 
+function pendingChanges(draft: Draft, saved: Draft, advanced: boolean): string[] {
+  const items: string[] = [];
+  if (draft.ruleMode !== saved.ruleMode) items.push("分流模式");
+  if (draft.routeDomains !== saved.routeDomains) items.push("代理域名列表");
+  if (advanced && draft.directDomains !== saved.directDomains) items.push("直连白名单");
+  if (draft.dns !== saved.dns) items.push("本机 DNS 解析策略");
+  if (draft.flush !== saved.flush) items.push("应用后断开活动连接");
+  if (
+    !!draft.presets.google !== !!saved.presets.google ||
+    !!draft.presets.stripe !== !!saved.presets.stripe ||
+    !!draft.presets.claude !== !!saved.presets.claude
+  ) {
+    items.push("住宅预设");
+  }
+  return items;
+}
+
+function dnsSectionDirty(draft: Draft, saved: Draft): boolean {
+  return draft.dns !== saved.dns || draft.flush !== saved.flush;
+}
+
+function rulesSectionDirty(draft: Draft, saved: Draft, advanced: boolean): boolean {
+  return (
+    draft.ruleMode !== saved.ruleMode ||
+    draft.routeDomains !== saved.routeDomains ||
+    (advanced && draft.directDomains !== saved.directDomains) ||
+    !!draft.presets.google !== !!saved.presets.google ||
+    !!draft.presets.stripe !== !!saved.presets.stripe ||
+    !!draft.presets.claude !== !!saved.presets.claude
+  );
+}
+
 export function RulesDnsPage() {
   const { enabled: advanced } = useAdvanced();
   const [saved, setSaved] = useState<Draft>(emptyDraft);
@@ -93,8 +127,19 @@ export function RulesDnsPage() {
   );
   const syntaxIssues = [...routeIssues, ...directIssues];
   const dirty = loaded && !draftsEqual(draft, saved, advanced);
+  const changes = dirty ? pendingChanges(draft, saved, advanced) : [];
   const dnsOn = dnsKey(draft.dns) !== "off";
-  const changeCount = dirty ? 1 : 0;
+  const rulesDirty = loaded && rulesSectionDirty(draft, saved, advanced);
+  const dnsDirty = loaded && dnsSectionDirty(draft, saved);
+  const rulesPendingCount = pendingChanges(draft, saved, advanced).filter(
+    (item) => item !== "本机 DNS 解析策略" && item !== "应用后断开活动连接",
+  ).length;
+  const rulesBadge =
+    syntaxIssues.length > 0
+      ? { tone: "fail" as const, label: "语法错误" }
+      : rulesDirty
+        ? { tone: "warn" as const, label: `${rulesPendingCount || 1} 项待应用` }
+        : { tone: "ok" as const, label: "已应用" };
 
   function patch(p: Partial<Draft>) {
     setDraft((cur) => ({ ...cur, ...p }));
@@ -111,7 +156,7 @@ export function RulesDnsPage() {
 
   async function applyConfig() {
     if (syntaxIssues.length > 0) {
-      setHint(formatDomainLineIssues(syntaxIssues));
+      setHint("存在语法错误，应用配置已被阻断。");
       return;
     }
     setBusy(true);
@@ -149,92 +194,119 @@ export function RulesDnsPage() {
   }
 
   return (
-    <div>
-      <StitchLayout
-        icon="tune"
-        title="规则与 DNS"
-        subtitle="本地分流规则与 DNS 解析配置。只提供规则模式与全局代理；无链路时未匹配流量保持 MATCH,REJECT。"
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              to="/routes"
-              className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
-            >
-              ← 返回链路
-            </Link>
+    <div className="mx-auto max-w-3xl space-y-6">
+      <header className="space-y-3">
+        <Link
+          to="/routes"
+          data-testid="back-to-routes"
+          className="inline-flex items-center gap-1.5 font-label-md text-label-md text-on-surface-variant hover:text-on-surface"
+        >
+          <span className="material-symbols-outlined text-[16px]">arrow_back</span>
+          <span>返回链路</span>
+        </Link>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1">
+            <h1 className="font-headline-lg text-headline-lg text-on-surface">规则与 DNS</h1>
+            <p className="font-body-md text-body-md text-on-surface-variant">本地分流规则与 DNS 解析配置</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2.5 pt-1">
             <button
               type="button"
               data-testid="reset-changes"
               disabled={!dirty || busy}
               onClick={resetChanges}
-              className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-transparent px-3 py-1.5 font-label-md text-label-md text-primary hover:bg-surface-container disabled:opacity-40"
             >
-              重置更改
+              <span className="material-symbols-outlined text-[16px]">restart_alt</span>
+              <span>重置更改</span>
             </button>
             <button
               type="button"
               data-testid="apply-config"
               disabled={busy || syntaxIssues.length > 0}
               onClick={() => void applyConfig()}
-              className="rounded-lg bg-primary-container px-3.5 py-1.5 font-label-md text-label-md text-on-primary disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary-container px-3.5 py-1.5 font-label-md text-label-md text-on-primary hover:bg-primary disabled:opacity-40"
             >
-              {busy ? "应用中…" : "应用配置"}
+              <span className="material-symbols-outlined text-[16px]">check</span>
+              <span>{busy ? "应用中…" : "应用配置"}</span>
             </button>
           </div>
-        }
-      />
+        </div>
+      </header>
 
       {dirty && (
         <section
           data-testid="pending-banner"
-          className="mb-6 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3"
+          className="flex items-start gap-3 rounded-xl border border-outline-variant bg-surface-container px-4 py-3"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="font-body-sm text-body-sm text-on-surface">
-              当前有 {changeCount} 项待应用变更。已修改本机规则与 DNS 草稿，点击「应用配置」后才会写入运行核心生效。
-            </p>
-            <StatusBadge tone="warn" label="待应用" />
+          <span className="material-symbols-outlined mt-0.5 shrink-0 text-on-surface-variant">pending_actions</span>
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-body-sm text-body-sm font-medium text-on-surface">
+                当前有 {changes.length} 项待应用变更
+                {changes.length > 0 ? `：已修改${changes.join("、")}` : ""}
+                ，需点击「应用配置」后才会在运行核心生效
+              </p>
+              <StatusBadge tone="warn" label="待应用" />
+            </div>
+            <div className="flex flex-wrap items-center gap-4 pt-1 font-label-sm text-label-sm text-on-surface-variant">
+              <span className="inline-flex items-center gap-1">
+                <span className="material-symbols-outlined text-[14px]">edit_note</span>
+                编辑中：本地草稿未校验
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="material-symbols-outlined text-[14px]">schedule</span>
+                待应用：已修改待写入核心
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="material-symbols-outlined text-[14px] text-secondary">check_circle</span>
+                已应用：运行核心已同步
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="material-symbols-outlined text-[14px] text-danger">error</span>
+                错误：语法校验未通过
+              </span>
+            </div>
           </div>
-          <p className="mt-2 font-body-sm text-body-sm text-on-surface-variant">
-            规则模式按域名列表分流；全局代理把流量送进当前链路。不提供直连模式。
-          </p>
         </section>
       )}
 
-      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="font-headline-sm text-headline-sm">1. 分流规则配置</h2>
-            <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-              决定本机流量匹配代理链路或直接放行的策略。直接放行仅能通过高级白名单显式列出。
+      <section className="space-y-5 rounded-xl border border-outline-variant bg-surface-container-lowest p-5">
+        <div className="flex items-center justify-between gap-3 border-b border-outline-variant pb-3.5">
+          <div className="space-y-0.5">
+            <h2 className="font-title-lg text-title-lg text-on-surface">1. 分流规则配置</h2>
+            <p className="font-body-sm text-body-sm text-on-surface-variant">
+              决定本地流量匹配代理链路的策略；无活动链路时默认 MATCH,REJECT（不回退直连）
             </p>
           </div>
-          <StatusBadge tone={dirty ? "warn" : "ok"} label={dirty ? "待应用" : "已应用"} />
+          <StatusBadge tone={rulesBadge.tone} label={rulesBadge.label} />
         </div>
 
-        <p className="mb-2 font-label-md text-label-md text-on-surface-variant">规则模式</p>
-        <div className="mb-5 grid gap-3 md:grid-cols-2">
-          <ModeCard
-            testId="mode-rule"
-            selected={draft.ruleMode === "rule"}
-            title="规则模式"
-            desc="按域名列表分流"
-            onClick={() => patch({ ruleMode: "rule" })}
-          />
-          <ModeCard
-            testId="mode-global"
-            selected={draft.ruleMode === "global"}
-            title="全局代理"
-            desc="全部流量走代理；无链路时仍 MATCH,REJECT"
-            onClick={() => patch({ ruleMode: "global" })}
-          />
+        <div className="space-y-2">
+          <p className="font-label-md text-label-md text-on-surface">规则模式</p>
+          <div aria-label="规则模式选择" className="grid gap-3 md:grid-cols-2" role="radiogroup">
+            <ModeCard
+              testId="mode-rule"
+              selected={draft.ruleMode === "rule"}
+              title="规则模式"
+              desc="按域名列表分流"
+              onClick={() => patch({ ruleMode: "rule" })}
+            />
+            <ModeCard
+              testId="mode-global"
+              selected={draft.ruleMode === "global"}
+              title="全局代理"
+              desc="全部流量走代理"
+              onClick={() => patch({ ruleMode: "global" })}
+            />
+          </div>
         </div>
 
         <div className={["grid gap-4", advanced ? "md:grid-cols-2" : ""].join(" ")}>
           <DomainEditor
             testId="route-domains"
-            title="代理域名列表（route_domains）"
-            hint="每行一条规则，支持完整域名、IP 请勿填写。"
+            title="代理域名列表"
+            field="route_domains"
             value={draft.routeDomains}
             issues={routeIssues}
             onChange={(routeDomains) => patch({ routeDomains })}
@@ -242,21 +314,16 @@ export function RulesDnsPage() {
           {advanced && (
             <DomainEditor
               testId="direct-domains"
-              title="直连域名列表（direct_domains）"
-              hint="仅高级功能。每行一条显式白名单，禁止全网匹配。"
+              title="直连域名列表"
+              field="direct_domains"
               value={draft.directDomains}
               issues={directIssues}
               onChange={(directDomains) => patch({ directDomains })}
             />
           )}
         </div>
-        {syntaxIssues.length > 0 && (
-          <p data-testid="syntax-issues" className="mt-3 rounded-lg bg-danger/10 px-3 py-2 font-body-sm text-body-sm text-danger">
-            {formatDomainLineIssues(syntaxIssues)}
-          </p>
-        )}
 
-        <div className="mt-5">
+        <div>
           <h3 className="mb-3 font-body-md text-body-md font-medium">走住宅预设</h3>
           <div className="flex flex-wrap gap-3">
             {(
@@ -284,34 +351,32 @@ export function RulesDnsPage() {
         </div>
       </section>
 
-      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="font-headline-sm text-headline-sm">2. 本地 DNS 配置</h2>
-            <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-              配置本机监听端口与上游域名解析策略。
-            </p>
+      <section className="space-y-5 rounded-xl border border-outline-variant bg-surface-container-lowest p-5">
+        <div className="flex items-center justify-between gap-3 border-b border-outline-variant pb-3.5">
+          <div className="space-y-0.5">
+            <h2 className="font-title-lg text-title-lg text-on-surface">2. 本地 DNS 配置</h2>
+            <p className="font-body-sm text-body-sm text-on-surface-variant">配置本地监听端口与上游域名解析策略</p>
           </div>
-          <StatusBadge tone="idle" label="不对外开放" />
+          <StatusBadge tone={dnsDirty ? "warn" : "ok"} label={dnsDirty ? "编辑中（待应用）" : "已应用"} />
         </div>
         <div className="grid gap-4 md:grid-cols-2">
-          <label className="block">
-            <span className="mb-1 block font-label-md text-label-md text-on-surface-variant">本地 DNS 监听</span>
+          <label className="block space-y-1.5">
+            <span className="block font-label-md text-label-md text-on-surface">本地 DNS 监听地址</span>
             <input
               data-testid="dns-listen"
               readOnly
-              value="不新开 DNS 监听端口"
-              className="w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 font-mono-sm text-mono-sm"
+              value={DNS_LISTEN_DISPLAY}
+              className="w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-2 font-mono-md text-mono-md text-on-surface"
             />
-            <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-              仅本机回环；禁止 0.0.0.0 或其它非回环地址。
+            <p className="font-label-sm text-label-sm text-on-surface-variant">
+              仅本机回环；产品默认不新开 DNS 监听端口，禁止 0.0.0.0。
             </p>
           </label>
-          <label className="block">
-            <span className="mb-1 block font-label-md text-label-md text-on-surface-variant">上游解析策略</span>
+          <label className="block space-y-1.5">
+            <span className="block font-label-md text-label-md text-on-surface">上游解析策略</span>
             <select
               data-testid="dns-policy"
-              className="w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 font-body-sm text-body-sm"
+              className="w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-2 font-body-md text-body-md text-on-surface"
               value={dnsKey(draft.dns)}
               onChange={(e) => patch({ dns: dnsLabel(e.target.value) })}
             >
@@ -321,16 +386,19 @@ export function RulesDnsPage() {
                 </option>
               ))}
             </select>
-            <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-              按既有 dns_policy 编译；不新增非回环 DNS 监听。
+            <p className="font-label-sm text-label-sm text-on-surface-variant">
+              按既有 dns_policy 编译；不新增自定义转发，也不开放非回环 DNS 监听。
             </p>
           </label>
         </div>
-        <label className="mt-4 flex items-center justify-between gap-4 border-t border-outline-variant pt-4">
-          <div>
-            <p className="font-body-md text-body-md font-medium">防 DNS 泄漏</p>
+        <div className="flex items-center justify-between gap-4 border-t border-outline-variant pt-3">
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-body-md text-body-md font-semibold text-on-surface">防 DNS 泄露（仅通过代理链路解析）</span>
+              <StatusBadge tone={dnsOn ? "ok" : "idle"} label={dnsOn ? "已启用" : "未启用"} />
+            </div>
             <p className="font-body-sm text-body-sm text-on-surface-variant">
-              开启后使用上游 DNS 策略解析；关闭则保持 P0 系统解析。
+              开启后使用所选上游 DNS 策略解析；关闭则保持 P0。无活动链路时仍 MATCH,REJECT。
             </p>
           </div>
           <button
@@ -338,32 +406,43 @@ export function RulesDnsPage() {
             role="switch"
             data-testid="dns-leak"
             aria-checked={dnsOn}
-            className={["relative h-7 w-12 shrink-0 rounded-full transition-colors", dnsOn ? "bg-secondary" : "bg-surface-container-highest"].join(" ")}
+            className={[
+              "relative h-5 w-10 shrink-0 rounded-full transition-colors",
+              dnsOn ? "bg-primary-container" : "bg-surface-container-high",
+            ].join(" ")}
             onClick={() => patch({ dns: dnsOn ? dnsLabel("off") : dnsLabel("cloudflare") })}
           >
             <span
               className={[
-                "absolute top-1 h-5 w-5 rounded-full bg-primary-container transition-transform",
-                dnsOn ? "left-6" : "left-1",
+                "absolute top-0.5 h-4 w-4 rounded-full bg-on-primary transition-transform",
+                dnsOn ? "left-5" : "left-0.5",
               ].join(" ")}
             />
           </button>
-        </label>
-        <label className="mt-4 flex items-center gap-2 font-body-sm">
-          <input type="checkbox" checked={draft.flush} onChange={(e) => patch({ flush: e.target.checked })} />
-          apply 后 flush 活动连接
+        </div>
+        <label className="flex items-center gap-2 font-body-sm text-body-sm text-on-surface-variant">
+          <input
+            data-testid="flush-connections"
+            type="checkbox"
+            checked={draft.flush}
+            onChange={(e) => patch({ flush: e.target.checked })}
+          />
+          应用后断开活动连接
         </label>
       </section>
 
-      <section className="rounded-xl border border-outline-variant bg-surface-container-low p-5">
-        <h2 className="mb-2 font-headline-sm text-headline-sm">状态与校验恢复指引</h2>
-        <ul className="list-disc space-y-1 pl-5 font-body-sm text-body-sm text-on-surface-variant">
-          <li>所有规则与 DNS 修改仅保存在本地草稿，点击「应用配置」后才会写入运行核心。</li>
-          <li>若存在语法错误，「应用配置」会被阻断；请逐行修正或点击「重置更改」恢复上次已应用状态。</li>
-          <li>无链路时路由保持 MATCH,REJECT；失败不回退 DIRECT。页面不提供直连模式。</li>
+      <footer className="space-y-1.5 rounded-xl border border-outline-variant bg-surface-container-low px-4 py-3.5">
+        <div className="flex items-center gap-1.5 font-label-md text-label-md text-on-surface">
+          <span className="material-symbols-outlined text-[16px] text-on-surface-variant">info</span>
+          <span>状态边界与校验恢复指引</span>
+        </div>
+        <ul className="list-inside list-disc space-y-1 font-body-sm text-body-sm text-on-surface-variant">
+          <li>所有规则与 DNS 修改仅保存在本地配置草稿中，不会自动重启或中断当前运行核心；点击「应用配置」后才会写入并重载。</li>
+          <li>若存在语法错误，「应用配置」将被阻断；请根据红色错误行号手动修正或删除无效条目，亦可点击「重置更改」恢复至上次已应用状态。</li>
+          <li>无活动链路时默认 MATCH,REJECT，失败不回退直连。本页只提供规则模式与全局代理。</li>
         </ul>
-        {hint && <p className="mt-3 font-body-sm text-body-sm text-on-surface-variant">{hint}</p>}
-      </section>
+        {hint && <p className="font-body-sm text-body-sm text-on-surface-variant">{hint}</p>}
+      </footer>
     </div>
   );
 }
@@ -384,15 +463,29 @@ function ModeCard({
   return (
     <button
       type="button"
+      role="radio"
+      aria-checked={selected}
       data-testid={testId}
       onClick={onClick}
       className={[
-        "rounded-xl border p-4 text-left",
-        selected ? "border-secondary bg-surface" : "border-outline-variant hover:bg-surface-container-high",
+        "flex items-start gap-2.5 rounded-lg border p-3 text-left transition-colors",
+        selected
+          ? "border-primary bg-surface-container-low"
+          : "border-outline-variant bg-surface-container-lowest hover:bg-surface-container-low",
       ].join(" ")}
     >
-      <p className="font-body-md font-medium">{title}</p>
-      <p className="font-body-sm text-body-sm text-on-surface-variant">{desc}</p>
+      <span
+        className={[
+          "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border",
+          selected ? "border-primary" : "border-outline",
+        ].join(" ")}
+      >
+        {selected ? <span className="h-2 w-2 rounded-full bg-primary" /> : null}
+      </span>
+      <span className="space-y-0.5">
+        <span className="block font-body-md text-body-md font-semibold text-on-surface">{title}</span>
+        <span className="block font-body-sm text-body-sm text-on-surface-variant">{desc}</span>
+      </span>
     </button>
   );
 }
@@ -400,37 +493,64 @@ function ModeCard({
 function DomainEditor({
   testId,
   title,
-  hint,
+  field,
   value,
   issues,
   onChange,
 }: {
   testId: string;
   title: string;
-  hint: string;
+  field: string;
   value: string;
-  issues: { line: number; value: string; message: string }[];
+  issues: DomainLineIssue[];
   onChange: (next: string) => void;
 }) {
   const invalid = issues.length > 0;
+  const first = issues[0];
   return (
-    <section>
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <h3 className="font-body-md text-body-md font-medium">{title}</h3>
-        <span className={invalid ? "font-label-sm text-label-sm text-danger" : "font-label-sm text-label-sm text-secondary"}>
+    <section className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-label-md text-label-md text-on-surface">
+          {title} <span className="font-mono-sm text-mono-sm text-on-surface-variant">({field})</span>
+        </h3>
+        <span
+          className={[
+            "inline-flex items-center gap-1 font-label-sm text-label-sm",
+            invalid ? "text-danger" : "text-secondary",
+          ].join(" ")}
+        >
+          <span className="material-symbols-outlined text-[14px]">{invalid ? "error" : "check_circle"}</span>
           {invalid ? `${issues.length} 处语法错误` : "语法有效"}
         </span>
       </div>
       <textarea
         data-testid={testId}
+        spellCheck={false}
+        rows={6}
         className={[
-          "min-h-[140px] w-full rounded-lg border bg-surface px-3 py-2 font-mono-sm text-mono-sm",
-          invalid ? "border-danger" : "border-outline-variant",
+          "w-full rounded-lg border bg-surface-container-lowest p-3 font-mono-sm text-mono-sm text-on-surface focus:outline-none focus:ring-1",
+          invalid ? "border-danger focus:ring-danger" : "border-outline-variant focus:ring-primary",
         ].join(" ")}
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
-      <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">{hint}</p>
+      {invalid && first && (
+        <div
+          data-testid={testId === "route-domains" ? "syntax-issues" : `${testId}-issues`}
+          className="flex items-start gap-2 rounded-lg bg-danger/10 px-3 py-2"
+        >
+          <span className="material-symbols-outlined mt-0.5 shrink-0 text-[16px] text-danger">error</span>
+          <div className="space-y-0.5">
+            <p className="font-body-sm text-body-sm font-medium text-danger">
+              第 {first.line} 行格式无效：<span className="font-mono-sm text-mono-sm">{first.value}</span>
+              {issues.length > 1 ? ` 等 ${issues.length} 处` : ""}
+            </p>
+            <p className="font-label-sm text-label-sm text-danger">
+              原因：{first.message}。请手动修正为合法域名或通配符（如 *.example.test）后重新校验。
+            </p>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
