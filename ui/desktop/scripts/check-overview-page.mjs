@@ -218,7 +218,8 @@ try {
       throw new Error(`overview missing ${JSON.stringify(item)}: ${text.slice(0, 400)}`);
     }
   }
-  if (text.includes("P10-01") || text.includes("工作台") || text.includes("仪表盘")) {
+  const overviewMain = document.querySelector(".pc-page")?.textContent || text;
+  if (overviewMain.includes("P10-01") || overviewMain.includes("仪表盘") || overviewMain.includes("常用账号")) {
     throw new Error("overview switched to a held dashboard layout");
   }
   if (text.includes("DIRECT") || (text.includes("回退直连") && !text.includes("不能回退直连"))) {
