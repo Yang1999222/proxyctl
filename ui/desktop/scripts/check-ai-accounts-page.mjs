@@ -10,6 +10,7 @@ const files = [
   "src/pages/AIAccountsPage.tsx",
   "src/components/ai-accounts/AddAccountWizard.tsx",
   "src/components/ai-accounts/AccountDetailDrawer.tsx",
+  "src/components/ai-accounts/ClientManagementPanel.tsx",
   "src/components/ai-accounts/CredentialCustodyNote.tsx",
   "src/components/ai-accounts/LaunchBlockedDialog.tsx",
   "src/components/ai-accounts/labels.ts",
@@ -32,6 +33,13 @@ const required = [
   "绑定环境",
   "凭据保管",
   "登录状态由官方客户端或独立浏览器数据目录保管",
+  "客户端管理",
+  "扫描本机",
+  "已检测到的客户端",
+  "Claude Desktop",
+  "Claude Code",
+  "独立浏览器",
+  "待验证",
 ];
 for (const needle of required) {
   if (!joined.includes(needle)) {
@@ -43,11 +51,17 @@ const page = sources.find((f) => f.rel === "src/pages/AIAccountsPage.tsx")?.text
 if (!page.includes("CredentialCustodyNote")) {
   throw new Error("AI accounts page must show the read-only credential custody note");
 }
+if (!page.includes("ClientManagementPanel")) {
+  throw new Error("AI accounts page must mount client management");
+}
 
 for (const rel of navFiles) {
   const text = readFileSync(resolve(root, rel), "utf8");
   if (text.includes("凭据管理") || text.includes("/credentials")) {
     throw new Error(`${rel} must not add a top-level credentials sidebar item`);
+  }
+  if (text.includes("客户端管理") || text.includes("/clients")) {
+    throw new Error(`${rel} must not add a top-level client management sidebar item`);
   }
 }
 

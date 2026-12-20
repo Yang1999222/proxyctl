@@ -4,6 +4,7 @@ import { StitchLayout } from "../components/StitchLayout";
 import { StatusBadge } from "../components/StatusBadge";
 import { AddAccountWizard } from "../components/ai-accounts/AddAccountWizard";
 import { AccountDetailDrawer } from "../components/ai-accounts/AccountDetailDrawer";
+import { ClientManagementPanel } from "../components/ai-accounts/ClientManagementPanel";
 import { CredentialCustodyNote } from "../components/ai-accounts/CredentialCustodyNote";
 import {
   LaunchBlockedDialog,
@@ -523,6 +524,10 @@ export function AIAccountsPage() {
             )}
           </div>
         )}
+
+        <div className="mt-6">
+          <ClientManagementPanel />
+        </div>
 
         <div className="mt-6">
           <CredentialCustodyNote />
