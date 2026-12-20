@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -177,36 +178,98 @@ func TestTunAndDirectDomainsAllowedWhenAdvancedOn(t *testing.T) {
 	}
 }
 
-func TestAdvancedOffKeepsCompiledTunAndDirectConfig(t *testing.T) {
+func TestAdvancedOffOmitsCompiledTunDirectResidential(t *testing.T) {
 	cfg := setupDiagnosticsGateEnv(t, savedGatedDiagnostics())
-	srv := NewInProcessServer()
 	e, err := openEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
+	st := loadGateStore(t, cfg)
+	res := store.DefaultResidentialSlots()
+	res.Slots[0].URI = gateSlotURI
+	st.Residential = res
+	st.Diagnostics.RouteDomains = []string{"route.example"}
+	if err := st.Save(e.storePath, e.lockPath, st.Revision); err != nil {
+		t.Fatal(err)
+	}
 
-	setAdvanced(t, srv, true)
-	before, err := e.compile(loadGateStore(t, cfg))
-	if err != nil {
-		t.Fatal(err)
-	}
-	setAdvanced(t, srv, false)
-	assertGatedDiagnosticsKept(t, cfg, 3)
-	after, err := e.compile(loadGateStore(t, cfg))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(before) != string(after) {
-		t.Fatalf("compiled config changed when advanced turned off:\n%s\n---\n%s", before, after)
-	}
-	out := string(after)
-	for _, want := range []string{"DOMAIN-SUFFIX," + gateDirectDomain + ",DIRECT", "MATCH,"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("compiled config missing %q:\n%s", want, out)
+	srv := NewInProcessServer()
+	t.Setenv("PROXYCTL_CORE", "")
+	t.Setenv("PATH", t.TempDir())
+
+	assertSavedAdvancedIntent := func(t *testing.T) {
+		t.Helper()
+		got := loadGateStore(t, cfg)
+		if !got.Diagnostics.TunEnabled || got.Diagnostics.TunStack != store.TunStackGVisor ||
+			!slices.Equal(got.Diagnostics.DirectDomains, []string{gateDirectDomain}) ||
+			got.Residential.Slots[0].URI != gateSlotURI {
+			t.Fatalf("saved advanced intent changed: %+v res=%+v", got.Diagnostics, got.Residential)
 		}
 	}
-	if strings.Contains(out, "MATCH,DIRECT") || !strings.Contains(out, `external-controller: ""`) {
-		t.Fatalf("compiled config broke invariants:\n%s", out)
+	readRuntime := func(t *testing.T) string {
+		t.Helper()
+		b, err := os.ReadFile(e.configYAML)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	apply := func(t *testing.T) {
+		t.Helper()
+		if rec := serveGate(srv, http.MethodPost, "/api/apply", "{}"); rec.Code != http.StatusOK {
+			t.Fatalf("apply: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	// Default advanced off: saved intent must not appear in compiled runtime.
+	off, err := e.compile(loadGateStore(t, cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertAdvancedOffRuntimeYAML(t, string(off))
+	assertSavedAdvancedIntent(t)
+
+	setAdvanced(t, srv, true)
+	apply(t)
+	onYAML := readRuntime(t)
+	for _, want := range []string{"tun:", "DOMAIN-SUFFIX," + gateDirectDomain + ",DIRECT", "res:slot1", store.GroupResidential, "MATCH,"} {
+		if !strings.Contains(onYAML, want) {
+			t.Fatalf("advanced-on apply missing %q:\n%s", want, onYAML)
+		}
+	}
+	if strings.Contains(onYAML, "MATCH,DIRECT") {
+		t.Fatalf("advanced-on apply has MATCH,DIRECT:\n%s", onYAML)
+	}
+	assertSavedAdvancedIntent(t)
+
+	setAdvanced(t, srv, false)
+	apply(t)
+	assertAdvancedOffRuntimeYAML(t, readRuntime(t))
+	assertSavedAdvancedIntent(t)
+	if loadGateStore(t, cfg).AdvancedFeatures {
+		t.Fatal("advanced remained on after toggle off")
+	}
+
+	setAdvanced(t, srv, true)
+	apply(t)
+	restored := readRuntime(t)
+	for _, want := range []string{"tun:", "DOMAIN-SUFFIX," + gateDirectDomain + ",DIRECT", "res:slot1"} {
+		if !strings.Contains(restored, want) {
+			t.Fatalf("turning advanced back on did not restore %q:\n%s", want, restored)
+		}
+	}
+	assertSavedAdvancedIntent(t)
+}
+
+func assertAdvancedOffRuntimeYAML(t *testing.T, out string) {
+	t.Helper()
+	for _, bad := range []string{"tun:", ",DIRECT", "res:slot", store.GroupResidential, "MATCH,DIRECT"} {
+		if strings.Contains(out, bad) {
+			t.Fatalf("advanced-off runtime contains %q:\n%s", bad, out)
+		}
+	}
+	if !strings.Contains(out, "MATCH,") || strings.Contains(out, "MATCH,DIRECT") {
+		t.Fatalf("advanced-off runtime lost MATCH fail-closed rules:\n%s", out)
 	}
 }
 

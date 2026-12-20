@@ -9,7 +9,7 @@ import (
 )
 
 func TestBuildRulesDirectWhitelist(t *testing.T) {
-	rules, err := BuildRules(true, false, store.Diagnostics{DirectDomains: []string{"cn.example", "*.local"}})
+	rules, err := BuildRules(true, false, true, store.Diagnostics{DirectDomains: []string{"cn.example", "*.local"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,6 +23,7 @@ func TestBuildRulesDirectWhitelist(t *testing.T) {
 
 func TestCompileWithDirectDomains(t *testing.T) {
 	s := store.NewEmpty()
+	s.AdvancedFeatures = true
 	s.Diagnostics.DirectDomains = []string{"direct.test"}
 	s.Sources = []store.Source{{
 		ID: "src",
@@ -49,14 +50,14 @@ func TestCompileWithDirectDomains(t *testing.T) {
 }
 
 func TestBuildRulesRejectsDirectMode(t *testing.T) {
-	_, err := BuildRules(true, false, store.Diagnostics{RuleMode: "direct"})
+	_, err := BuildRules(true, false, true, store.Diagnostics{RuleMode: "direct"})
 	if err == nil {
 		t.Fatal("expected direct mode rejection")
 	}
 }
 
 func TestBuildRulesNoRouteIgnoresGlobalAndDirectWhitelist(t *testing.T) {
-	rules, err := BuildRules(false, false, store.Diagnostics{
+	rules, err := BuildRules(false, false, false, store.Diagnostics{
 		RuleMode:      store.RuleModeGlobal,
 		DirectDomains: []string{"direct.test"},
 	})
@@ -67,8 +68,8 @@ func TestBuildRulesNoRouteIgnoresGlobalAndDirectWhitelist(t *testing.T) {
 		t.Fatalf("rules=%v", rules)
 	}
 	for _, line := range rules {
-		if line == "MATCH,DIRECT" {
-			t.Fatalf("MATCH,DIRECT in %v", rules)
+		if line == "MATCH,DIRECT" || strings.Contains(line, "DIRECT") {
+			t.Fatalf("empty route leaked DIRECT in %v", rules)
 		}
 	}
 }

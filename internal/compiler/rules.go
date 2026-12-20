@@ -10,7 +10,8 @@ import (
 )
 
 // BuildRules returns mihomo rule lines: residential routes, DIRECT whitelist, then MATCH exit.
-func BuildRules(hasRoute, hasResidential bool, d store.Diagnostics) ([]string, error) {
+// Direct-domain whitelist rules are emitted only when advanced is true.
+func BuildRules(hasRoute, hasResidential, advanced bool, d store.Diagnostics) ([]string, error) {
 	if _, err := store.NormalizeRuleMode(d.RuleMode); err != nil {
 		return nil, err
 	}
@@ -22,7 +23,7 @@ func BuildRules(hasRoute, hasResidential bool, d store.Diagnostics) ([]string, e
 		return rules, nil
 	}
 	rules := make([]string, 0, 16)
-	if hasRoute && hasResidential {
+	if advanced && hasRoute && hasResidential {
 		routeDomains, err := store.ExpandRuleRouteDomains(d)
 		if err != nil {
 			return nil, err
@@ -31,12 +32,14 @@ func BuildRules(hasRoute, hasResidential bool, d store.Diagnostics) ([]string, e
 			rules = append(rules, "DOMAIN-SUFFIX,"+dom+","+store.GroupResidential)
 		}
 	}
-	norm, err := store.NormalizeDirectDomains(d.DirectDomains)
-	if err != nil {
-		return nil, err
-	}
-	for _, dom := range norm {
-		rules = append(rules, directDomainRule(dom))
+	if advanced {
+		norm, err := store.NormalizeDirectDomains(d.DirectDomains)
+		if err != nil {
+			return nil, err
+		}
+		for _, dom := range norm {
+			rules = append(rules, directDomainRule(dom))
+		}
 	}
 	if hasRoute {
 		rules = append(rules, "MATCH,"+store.GroupName)
@@ -231,6 +234,40 @@ func assertListenerUsers(idx int, raw any) error {
 	default:
 		return fmt.Errorf("listeners[%d] 缺少有效的 users 认证", idx)
 	}
+}
+
+// assertAdvancedOffRuntime is the compile-time fail-closed check for advanced off:
+// no TUN section, no DIRECT, and no residential proxies, groups, or rules.
+func assertAdvancedOffRuntime(doc map[string]any, rules []string) error {
+	if _, ok := doc["tun"]; ok {
+		return errors.New("高级关闭时不得编译 TUN")
+	}
+	for _, line := range rules {
+		if strings.Contains(line, "DIRECT") {
+			return fmt.Errorf("高级关闭时不得编译 DIRECT：%s", line)
+		}
+		if strings.Contains(line, store.GroupResidential) {
+			return fmt.Errorf("高级关闭时不得编译住宅规则：%s", line)
+		}
+	}
+	for _, key := range []string{"proxies", "proxy-groups", "rules"} {
+		v, ok := doc[key]
+		if !ok {
+			continue
+		}
+		b, err := yamlMarshalSnippet(v)
+		if err != nil {
+			return err
+		}
+		text := string(b)
+		if strings.Contains(text, "DIRECT") {
+			return fmt.Errorf("高级关闭时 %s 不得包含 DIRECT", key)
+		}
+		if strings.Contains(text, "res:slot") || strings.Contains(text, store.GroupResidential) {
+			return fmt.Errorf("高级关闭时 %s 不得包含住宅槽", key)
+		}
+	}
+	return nil
 }
 
 func yamlMarshalSnippet(v any) ([]byte, error) {
