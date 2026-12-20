@@ -1,6 +1,7 @@
 /**
  * A8 diagnostics page: stop checks, copy a redacted summary, retry one failed step.
  * Reverse checks: copied summary must not contain credentials or full IPs.
+ * Ordinary socks5 hops stay named; residential wording stays behind Advanced.
  */
 import { createServer } from "vite";
 import { Window } from "happy-dom";
@@ -19,7 +20,9 @@ const FULL_IPV6 = "2001:db8:abcd:12:3456:789a:bcde:f012";
 const LOOPBACK = "127.0.0.1";
 const RESIDENTIAL_HOP = "美国住宅 A";
 const ENTRY_HOP = "香港 01";
+const ORDINARY_HOP = "local-test-node";
 const LOCAL_CORE_PATH = "C:\\\\Program Files\\\\proxyctl\\\\mihomo.exe";
+const DEV_COPY = ["P5.3", "Workbench", "mihomo", "Mihomo"];
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -145,6 +148,7 @@ const state = {
   hangStatus: false,
   leakOnCheck: false,
   advanced: false,
+  ordinaryHop: false,
   statusCalls: 0,
   checkCalls: 0,
 };
@@ -218,10 +222,12 @@ function mockFetch() {
         revision: 1,
         sources: 0,
         applied_hops: state.coreAlive
-          ? [
-              { name: ENTRY_HOP, type: "ss", role: "transit" },
-              { name: RESIDENTIAL_HOP, type: "socks5", role: "exit" },
-            ]
+          ? state.ordinaryHop
+            ? [{ name: ORDINARY_HOP, type: "socks5", role: "exit" }]
+            : [
+                { name: ENTRY_HOP, type: "ss", role: "transit" },
+                { name: RESIDENTIAL_HOP, type: "socks5", role: "exit" },
+              ]
           : [],
       });
     }
@@ -255,6 +261,46 @@ mockFetch();
 
 let reactRoot;
 try {
+  const chain = await vite.ssrLoadModule("/src/lib/diagnosticChain.ts");
+  const ordinarySocks = [{ name: ORDINARY_HOP, type: "socks5", role: "exit" }];
+  const ordinaryHttp = [{ name: "office-http", type: "http", role: "exit" }];
+  const residentialHops = [
+    { name: ENTRY_HOP, type: "ss", role: "transit" },
+    { name: RESIDENTIAL_HOP, type: "socks5", source_name: "slot", role: "exit" },
+  ];
+  const ordinaryOff = chain.formatDiagnosticChain(ordinarySocks, false, true);
+  if (ordinaryOff !== ORDINARY_HOP) {
+    throw new Error(`ordinary socks5 should show the exit node name, got ${ordinaryOff}`);
+  }
+  if (ordinaryOff.includes("住宅落地") || ordinaryOff.includes("住宅")) {
+    throw new Error(`ordinary socks5 must not use residential wording: ${ordinaryOff}`);
+  }
+  const ordinaryOn = chain.formatDiagnosticChain(ordinarySocks, true, true);
+  if (ordinaryOn !== ORDINARY_HOP || ordinaryOn.includes("住宅落地")) {
+    throw new Error(`ordinary socks5 must stay the exit node when advanced is on, got ${ordinaryOn}`);
+  }
+  const httpOff = chain.formatDiagnosticChain(ordinaryHttp, false, true);
+  if (httpOff !== "office-http" || httpOff.includes("住宅落地")) {
+    throw new Error(`ordinary http hop should show the exit node name, got ${httpOff}`);
+  }
+  const residentialOff = chain.formatDiagnosticChain(residentialHops, false, true);
+  if (residentialOff.includes(RESIDENTIAL_HOP) || residentialOff.includes("住宅落地") || residentialOff.includes("住宅")) {
+    throw new Error(`advanced-off residential chain leaked residential wording: ${residentialOff}`);
+  }
+  if (!residentialOff.includes(ENTRY_HOP) || !residentialOff.includes("出口节点")) {
+    throw new Error(`advanced-off residential chain should keep the entry hop and a generic exit: ${residentialOff}`);
+  }
+  const residentialOn = chain.formatDiagnosticChain(residentialHops, true, true);
+  if (!residentialOn.includes(RESIDENTIAL_HOP) || !residentialOn.includes(ENTRY_HOP)) {
+    throw new Error(`advanced-on residential chain should show the residential hop name: ${residentialOn}`);
+  }
+  if (chain.hopLooksResidential({ name: ORDINARY_HOP, type: "socks5" })) {
+    throw new Error("ordinary socks5 hop was classified as residential");
+  }
+  if (!chain.hopLooksResidential({ name: RESIDENTIAL_HOP, type: "socks5" })) {
+    throw new Error("named residential hop was not classified as residential");
+  }
+
   const summary = await vite.ssrLoadModule("/src/lib/diagnosticSummary.ts");
   const dirty = [
     {
@@ -314,6 +360,13 @@ try {
   if (text0.includes(RESIDENTIAL_HOP)) {
     throw new Error("residential hop name visible while advanced is off");
   }
+  if (text0.includes("住宅落地")) {
+    throw new Error("residential landing wording visible while advanced is off");
+  }
+  for (const phrase of DEV_COPY) {
+    if (text0.includes(phrase)) throw new Error(`developer copy still on diagnostics: ${phrase}`);
+  }
+  if (/\bapply\b/i.test(text0)) throw new Error("developer copy still on diagnostics: apply");
   if (text0.includes(LOCAL_CORE_PATH) || text0.includes("mihomo.exe") || text0.includes("Program Files")) {
     throw new Error("diagnostics page leaked a local core path");
   }
@@ -395,9 +448,16 @@ try {
   if (pageText.includes(RESIDENTIAL_HOP)) {
     throw new Error("residential hop name visible after checks while advanced is off");
   }
-  if (!pageText.includes("住宅落地") || !pageText.includes(ENTRY_HOP)) {
+  if (pageText.includes("住宅落地")) {
+    throw new Error("advanced-off diagnostics must not show residential landing wording");
+  }
+  if (!pageText.includes(ENTRY_HOP) || !pageText.includes("出口节点")) {
     throw new Error("advanced-off chain should hide the residential hop name and keep the entry hop");
   }
+  for (const phrase of DEV_COPY) {
+    if (pageText.includes(phrase)) throw new Error(`developer copy still on diagnostics after checks: ${phrase}`);
+  }
+  if (/\bapply\b/i.test(pageText)) throw new Error("developer copy still on diagnostics after checks: apply");
 
   console.log("diagnostics page stop/copy/retry and summary redaction passed");
 
@@ -426,6 +486,38 @@ try {
     throw new Error("advanced-on diagnostics should show the applied chain and enabled advanced flag");
   }
   console.log("diagnostics shows residential hop names when advanced is on");
+
+  try {
+    reactRoot?.unmount();
+  } catch {}
+  document.body.innerHTML = '<div id="root"></div>';
+  state.coreAlive = true;
+  state.advanced = false;
+  state.ordinaryHop = true;
+  state.leakOnCheck = false;
+  reactRoot = createRoot(document.getElementById("root"));
+  reactRoot.render(
+    React.createElement(
+      React.StrictMode,
+      null,
+      React.createElement(
+        MemoryRouter,
+        { initialEntries: ["/diagnostics"] },
+        React.createElement(ThemeProvider, null, React.createElement(App)),
+      ),
+    ),
+  );
+  await waitFor(() => (document.body.textContent || "").includes("复制诊断摘要"), 5000, "ordinary hop diagnostics");
+  clickButton("开始检查");
+  await waitFor(() => (document.body.textContent || "").includes(ORDINARY_HOP), 5000, "ordinary socks5 hop name");
+  const ordinaryText = document.body.textContent || "";
+  if (ordinaryText.includes("住宅落地")) {
+    throw new Error("ordinary socks5 exit was labeled as residential landing");
+  }
+  if (!ordinaryText.includes("已关闭")) {
+    throw new Error("ordinary hop check should run with advanced off");
+  }
+  console.log("diagnostics shows ordinary socks5 hops as the exit node");
 } catch (err) {
   console.error(err);
   process.exitCode = 1;
