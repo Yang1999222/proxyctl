@@ -1,30 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { StatusBadge, type StatusTone } from "../StatusBadge";
-import { api, type AIClientCapability, type AIClientView } from "../../api";
+import { api, type AIClientView } from "../../api";
 
-function capTone(value: string): StatusTone {
-  if (value === "detected" || value === "available") return "ok";
-  if (value === "pending" || value === "adapting" || value === "unknown") return "warn";
-  return "idle";
+function capValue(client: AIClientView, id: string, fallback: string): string {
+  const cap = client.capabilities?.find((item) => item.id === id);
+  return cap?.value_label || fallback;
 }
 
-function statusTone(status: string): StatusTone {
-  if (status === "available") return "ok";
-  if (status === "pending_verify" || status === "pending_adapt") return "warn";
-  return "idle";
+function installLabel(client: AIClientView): string {
+  return capValue(client, "program", client.detected ? "已检测" : "未检测");
 }
 
-function CapabilityCell({ cap }: { cap: AIClientCapability }) {
-  const tone = capTone(cap.value);
-  const valueClass =
-    tone === "ok" ? "text-secondary" : tone === "warn" ? "text-amber-700 dark:text-amber-300" : "text-on-surface";
-  return (
-    <div>
-      <div className="font-label-sm text-label-sm text-on-surface-variant">{cap.label}</div>
-      <div className={`mt-1 font-label-md text-label-md ${valueClass}`}>{cap.value_label}</div>
-    </div>
-  );
+function nextAction(client: AIClientView): { kind: "compat" | "limit" | "env"; label: string } {
+  if (client.id === "isolated_browser") return { kind: "env", label: "查看环境" };
+  if (client.id === "claude_code" || client.status === "pending_adapt" || client.status === "missing") {
+    return { kind: "limit", label: "查看限制" };
+  }
+  return { kind: "compat", label: "检查兼容性" };
 }
 
 export function ClientManagementPanel({ onUseBrowser }: { onUseBrowser?: () => void }) {
@@ -32,7 +24,7 @@ export function ClientManagementPanel({ onUseBrowser }: { onUseBrowser?: () => v
   const [loaded, setLoaded] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [err, setErr] = useState("");
-  const [verifyOpen, setVerifyOpen] = useState(false);
+  const [detail, setDetail] = useState<AIClientView | null>(null);
 
   const load = useCallback(async (scan: boolean) => {
     setScanning(true);
@@ -51,6 +43,15 @@ export function ClientManagementPanel({ onUseBrowser }: { onUseBrowser?: () => v
   useEffect(() => {
     void load(false);
   }, [load]);
+
+  useEffect(() => {
+    if (!detail) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDetail(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [detail]);
 
   return (
     <section aria-labelledby="ai-client-mgmt-title">
@@ -75,87 +76,56 @@ export function ClientManagementPanel({ onUseBrowser }: { onUseBrowser?: () => v
 
       {!loaded ? (
         <p className="py-4 font-body-sm text-body-sm text-on-surface-variant">正在扫描本机客户端…</p>
+      ) : clients.length === 0 ? (
+        <p className="py-6 text-center font-body-sm text-body-sm text-on-surface-variant">还没有客户端检测结果。可重新扫描本机。</p>
       ) : (
-        <div className="space-y-3">
-          {clients.map((client) => (
-            <article key={client.id} className="rounded-xl border border-outline-variant bg-surface-container-lowest px-4 py-3">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <div className="font-label-md text-label-md text-on-surface">{client.name}</div>
-                  <div className="font-label-sm text-label-sm text-on-surface-variant">{client.summary}</div>
-                </div>
-                <StatusBadge tone={statusTone(client.status)} label={client.status_label} />
-              </div>
-
-              {client.capabilities && client.capabilities.length > 0 ? (
-                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  {client.capabilities.map((cap) => (
-                    <CapabilityCell key={cap.id} cap={cap} />
-                  ))}
-                </div>
-              ) : null}
-
-              {client.id === "claude_desktop" && !client.launch_allowed ? (
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2">
-                  <p className="font-body-sm text-body-sm text-amber-800 dark:text-amber-200">
-                    {client.reason || "未确认独立代理和会话隔离前，无法按指定账号启动。可改用独立浏览器。"}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setVerifyOpen((v) => !v)}
-                      className="rounded-lg border border-outline-variant bg-surface-container-lowest px-2.5 py-1 font-label-md text-label-md hover:bg-surface-container"
-                    >
-                      查看验证示例
-                    </button>
-                    {onUseBrowser ? (
-                      <button
-                        type="button"
-                        onClick={onUseBrowser}
-                        className="rounded-lg bg-primary-container px-2.5 py-1 font-label-md text-label-md text-on-primary hover:bg-primary"
-                      >
-                        改用独立浏览器
-                      </button>
-                    ) : (
-                      <Link
-                        to="/ai-accounts"
-                        className="rounded-lg bg-primary-container px-2.5 py-1 font-label-md text-label-md text-on-primary hover:bg-primary"
-                      >
-                        改用独立浏览器
-                      </Link>
-                    )}
-                  </div>
-                </div>
-              ) : client.reason ? (
-                <p className="mt-3 font-body-sm text-body-sm text-on-surface-variant">{client.reason}</p>
-              ) : null}
-
-              {client.id === "isolated_browser" ? (
-                <div className="mt-3 flex justify-end">
-                  <Link
-                    to="/profiles"
-                    className="rounded-lg border border-outline-variant px-2.5 py-1 font-label-md text-label-md hover:bg-surface-container"
-                  >
-                    查看环境
-                  </Link>
-                </div>
-              ) : null}
-
-              {client.linked_accounts && client.linked_accounts.length > 0 ? (
-                <div className="mt-2 font-label-sm text-label-sm text-outline">
-                  关联账号 · {client.linked_accounts.join(" · ")}
-                </div>
-              ) : null}
-            </article>
-          ))}
+        <div className="overflow-x-auto rounded-xl border border-outline-variant">
+          <table className="w-full min-w-[44rem] text-left font-body-sm text-body-sm">
+            <thead className="border-b border-outline-variant bg-surface-container-low font-label-md text-label-md text-on-surface-variant">
+              <tr>
+                <th className="px-3 py-2">客户端</th>
+                <th className="px-3 py-2">安装</th>
+                <th className="px-3 py-2">独立代理</th>
+                <th className="px-3 py-2">会话隔离</th>
+                <th className="px-3 py-2">多实例</th>
+                <th className="px-3 py-2 text-right">下一步</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-outline-variant bg-surface-container-lowest">
+              {clients.map((client) => {
+                const action = nextAction(client);
+                return (
+                  <tr key={client.id}>
+                    <td className="px-3 py-3 font-medium text-on-surface">{client.name}</td>
+                    <td className="px-3 py-3">{installLabel(client)}</td>
+                    <td className="px-3 py-3">{capValue(client, "independent_proxy", "待验证")}</td>
+                    <td className="px-3 py-3">{capValue(client, "session_isolation", "待验证")}</td>
+                    <td className="px-3 py-3">{capValue(client, "multi_instance", "未知")}</td>
+                    <td className="px-3 py-3 text-right">
+                      {action.kind === "env" ? (
+                        <Link
+                          to="/profiles"
+                          className="inline-flex rounded-lg border border-outline-variant px-2.5 py-1 font-label-md text-label-md hover:bg-surface-container"
+                        >
+                          {action.label}
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setDetail(client)}
+                          className="rounded-lg border border-outline-variant px-2.5 py-1 font-label-md text-label-md hover:bg-surface-container"
+                        >
+                          {action.label}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
-
-      {verifyOpen ? (
-        <div className="mt-3 rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2 font-body-sm text-body-sm text-on-surface-variant">
-          验证示例只说明待确认项：独立代理是否走绑定环境、登录会话是否按账号隔离、多实例是否互不影响。在这些项确认通过前，Claude Desktop 与 Claude Code 仍拒绝按账号启动。
-        </div>
-      ) : null}
 
       <section className="mt-4 rounded-xl border border-secondary/25 bg-secondary-container/20 px-4 py-3">
         <div className="flex items-start gap-2">
@@ -163,10 +133,81 @@ export function ClientManagementPanel({ onUseBrowser }: { onUseBrowser?: () => v
             info
           </span>
           <p className="font-body-sm text-body-sm text-on-surface-variant">
-            不展示本地路径，也不读取登录邮箱、密码或令牌。
+            安装状态来自本机扫描。实际出口、进程状态和登录身份分别核对。不展示本地路径，也不读取登录邮箱、密码或令牌。
           </p>
         </div>
       </section>
+
+      {detail ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/25 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ai-client-compat-title"
+          onClick={() => setDetail(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-outline-variant bg-surface-container-lowest p-5 shadow-lg"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 id="ai-client-compat-title" className="font-title-lg text-title-lg text-on-surface">
+              {detail.name}
+            </h3>
+            <dl className="mt-3 space-y-2 font-body-sm text-body-sm">
+              <div className="flex justify-between gap-3">
+                <dt className="text-on-surface-variant">安装</dt>
+                <dd>{installLabel(detail)}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-on-surface-variant">独立代理</dt>
+                <dd>{capValue(detail, "independent_proxy", "待验证")}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-on-surface-variant">会话隔离</dt>
+                <dd>{capValue(detail, "session_isolation", "待验证")}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-on-surface-variant">多实例</dt>
+                <dd>{capValue(detail, "multi_instance", "未知")}</dd>
+              </div>
+            </dl>
+            {detail.reason ? (
+              <p className="mt-3 font-body-sm text-body-sm text-on-surface-variant">{detail.reason}</p>
+            ) : null}
+            <p className="mt-3 font-body-sm text-body-sm text-on-surface-variant">
+              仍需在目标设备实测。当前不会启动程序，也不会自动改走浏览器。
+            </p>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              {onUseBrowser ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDetail(null);
+                    onUseBrowser();
+                  }}
+                  className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md"
+                >
+                  改用独立浏览器
+                </button>
+              ) : (
+                <Link
+                  to="/ai-accounts"
+                  className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container"
+                >
+                  改用独立浏览器
+                </Link>
+              )}
+              <button
+                type="button"
+                onClick={() => setDetail(null)}
+                className="rounded-lg bg-primary-container px-3 py-1.5 font-label-md text-label-md text-on-primary hover:bg-primary"
+              >
+                知道了
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }
