@@ -1,9 +1,10 @@
 /**
- * UI regression: overview separates the running chain from the selected node,
- * shows a pending-apply banner, and keeps proxy credentials off the page.
+ * UI regression: workbench home shows the running path, pending-apply banner,
+ * masked proxy rows, and copy-only plaintext. Advanced off hides residential landing.
  */
 import { createServer } from "vite";
 import { Window } from "happy-dom";
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as React from "react";
@@ -13,6 +14,19 @@ import { MemoryRouter } from "react-router-dom";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SECRET_USER = "overview-user-must-not-render";
 const SECRET_PASS = "overview-pass-must-not-render";
+const RESIDENTIAL_NAME = "美国住宅 A";
+const SAMPLE_ACCOUNTS = ["产品研究", "日常助理", "工作主账号", "文案工作室", "编程助手", "资料整理"];
+
+const homeSrc = readFileSync(resolve(root, "src/pages/HomePage.tsx"), "utf8");
+if (!homeSrc.includes("工作台")) {
+  throw new Error("HomePage must title the page 工作台");
+}
+if (!homeSrc.includes("复制代理地址") || !homeSrc.includes("proxyURLs") || !homeSrc.includes("clipboard.writeText")) {
+  throw new Error("HomePage must keep explicit 复制代理地址 clipboard path");
+}
+if (homeSrc.includes(RESIDENTIAL_NAME) || SAMPLE_ACCOUNTS.some((name) => homeSrc.includes(name))) {
+  throw new Error("HomePage must not hardcode Stitch sample accounts or residential names");
+}
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -92,7 +106,10 @@ function mockFetch() {
         sources: 2,
         pending_apply: true,
         applied_selected: "n1",
-        applied_hops: [{ id: "n1", name: "新加坡 01", type: "ss", source_name: "airport1", role: "exit" }],
+        applied_hops: [
+          { id: "n1", name: "新加坡 01", type: "ss", source_name: "airport1", role: "transit" },
+          { id: "n-res", name: RESIDENTIAL_NAME, type: "socks5", source_name: "slot", role: "exit" },
+        ],
         masked_socks_url: "socks5h://***@127.0.0.1:17890",
         masked_http_url: "http://***@127.0.0.1:17890",
       });
@@ -121,6 +138,44 @@ function mockFetch() {
     }
     if (url.includes("/api/desktop/shortcut")) {
       return jsonResponse({ windows: true, present: false, owned: false });
+    }
+    if (url.includes("/api/ai-accounts/workbench")) {
+      return jsonResponse({
+        account_count: 1,
+        running_count: 0,
+        attention_count: 1,
+        bound_count: 0,
+        profile_count: 1,
+        frequent_accounts: [{ id: "acc-local", name: "本地账号甲", platform: "claude", event_count: 2 }],
+        recent_records: [
+          {
+            id: "rec-1",
+            kind: "blocked_launch",
+            status: "blocked",
+            title: "启动已拦截",
+            profile_name: "本地环境甲",
+            created_at: "2026-12-21T02:47:00Z",
+          },
+        ],
+        records: [],
+      });
+    }
+    if (url.includes("/api/ai-accounts")) {
+      return jsonResponse({
+        accounts: [
+          {
+            id: "acc-local",
+            name: "本地账号甲",
+            platform: "claude",
+            profile_bound: false,
+            launch_method: "browser",
+            launch_ready: false,
+            created_at: "2026-12-21T02:00:00Z",
+            updated_at: "2026-12-21T02:00:00Z",
+            status: "unbound",
+          },
+        ],
+      });
     }
     if (url.includes("/api/apply") || url.includes("/api/start") || url.includes("/api/stop") || url.includes("/api/init")) {
       return jsonResponse({ ok: true });
@@ -179,39 +234,46 @@ try {
 
   await waitFor(() => {
     const text = document.body.textContent || "";
-    return text.includes("概览") && text.includes("实际运行链路") && text.includes("已选目标节点");
+    return text.includes("工作台") && text.includes("当前运行") && text.includes("本机 Mihomo");
   });
   await new Promise((r) => setTimeout(r, 200));
 
   const text = document.body.textContent || "";
   const required = [
+    "工作台",
     "WINDOWS · 首次设置",
     "核心运行中",
     "有 1 项待应用变更",
     "立即应用",
     "可将当前程序添加到当前用户开始菜单",
-    "运行与链路摘要",
-    "仅本机回环监听",
+    "当前运行",
+    "本机 Mihomo",
+    "127.0.0.1:17890",
     "新加坡 01",
-    "东京 01",
     "MATCH,REJECT",
-    "已生效",
-    "待应用",
+    "个账号",
+    "个环境",
+    "个进程运行中",
+    "常用账号",
+    "需要处理",
+    "最近活动",
+    "本地账号甲",
+    "本地环境甲",
+    "启动已拦截",
     "SOCKS5",
     "HTTP",
     "socks5h://***@127.0.0.1:17890",
     "http://***@127.0.0.1:17890",
-    "初始化本地配置",
-    "导入来源",
-    "选择节点",
-    "应用并启动",
+    "停止核心",
     "检查连接",
+    "初始化",
     "安全基线",
     "仅回环监听",
     "强制认证",
     "断链拒绝（不能回退直连）",
     "控制面 named pipe",
     "127.0.0.1",
+    "复制代理地址",
   ];
   for (const item of required) {
     if (!text.includes(item)) {
@@ -219,8 +281,16 @@ try {
     }
   }
   const overviewMain = document.querySelector(".pc-page")?.textContent || text;
-  if (overviewMain.includes("P10-01") || overviewMain.includes("仪表盘") || overviewMain.includes("常用账号")) {
+  if (overviewMain.includes("P10-01") || overviewMain.includes("仪表盘")) {
     throw new Error("overview switched to a held dashboard layout");
+  }
+  if (text.includes(RESIDENTIAL_NAME) || text.includes("固定落地") || text.includes("住宅")) {
+    throw new Error("overview showed residential landing while Advanced is off");
+  }
+  for (const name of SAMPLE_ACCOUNTS) {
+    if (text.includes(name)) {
+      throw new Error(`overview rendered Stitch sample account ${name}`);
+    }
   }
   if (text.includes("DIRECT") || (text.includes("回退直连") && !text.includes("不能回退直连"))) {
     throw new Error("overview offered DIRECT or a fallback to direct");
@@ -235,7 +305,7 @@ try {
     throw new Error("overview fetched proxy credentials without an explicit copy");
   }
 
-  const copyButtons = [...document.querySelectorAll("button")].filter((el) => (el.textContent || "").trim() === "复制地址");
+  const copyButtons = [...document.querySelectorAll("button")].filter((el) => (el.textContent || "").trim() === "复制代理地址");
   if (copyButtons.length < 2) {
     throw new Error(`expected SOCKS5 and HTTP copy buttons, got ${copyButtons.length}`);
   }
@@ -250,10 +320,11 @@ try {
   }
 
   const recheck = [...document.querySelectorAll("button")].find((el) => (el.textContent || "").trim() === "重新检查");
-  if (!recheck) {
-    throw new Error("overview missing recheck button");
+  const checkBtn = recheck || [...document.querySelectorAll("button")].find((el) => (el.textContent || "").trim() === "检查连接");
+  if (!checkBtn) {
+    throw new Error("overview missing check button");
   }
-  recheck.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  checkBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
   await waitFor(() => (document.body.textContent || "").includes("连通性正常"));
   const checked = document.body.textContent || "";
   if (!checked.includes("延迟 48 ms") || !checked.includes("上次检查")) {
@@ -262,7 +333,7 @@ try {
   if (checked.includes(SECRET_PASS) || checked.includes(SECRET_USER)) {
     throw new Error("overview rendered plaintext proxy credentials after check");
   }
-  console.log("overview page shows pending apply, masked proxy rows, and copy-only plaintext");
+  console.log("workbench page shows running path, masked proxy rows, and copy-only plaintext");
 } catch (err) {
   console.error(err);
   process.exitCode = 1;
