@@ -110,8 +110,14 @@ function mockFetch() {
     if (url.includes("/api/desktop/session")) {
       return jsonResponse({ restore_core_on_launch: false, advanced_features: false });
     }
+    if (url.includes("/api/desktop/app")) {
+      return jsonResponse({ app_version: "0.1.0", goos: "windows", goarch: "amd64", core_compat: "v1.19.34" });
+    }
     if (url.includes("/api/desktop/setup")) {
       return jsonResponse({ windows: true, needs_init: false, core: "missing" });
+    }
+    if (url.includes("/api/check")) {
+      return jsonResponse({ ok: true, delay_ms: 48, method: "mihomo" });
     }
     if (url.includes("/api/desktop/shortcut")) {
       return jsonResponse({ windows: true, present: false, owned: false });
@@ -180,9 +186,17 @@ try {
   const text = document.body.textContent || "";
   const required = [
     "WINDOWS · 首次设置",
+    "核心运行中",
+    "有 1 项待应用变更",
     "立即应用",
+    "可将当前程序添加到当前用户开始菜单",
+    "运行与链路摘要",
+    "仅本机回环监听",
     "新加坡 01",
     "东京 01",
+    "MATCH,REJECT",
+    "已生效",
+    "待应用",
     "SOCKS5",
     "HTTP",
     "socks5h://***@127.0.0.1:17890",
@@ -192,17 +206,29 @@ try {
     "选择节点",
     "应用并启动",
     "检查连接",
+    "安全基线",
+    "仅回环监听",
+    "强制认证",
+    "断链拒绝（不能回退直连）",
+    "控制面 named pipe",
+    "127.0.0.1",
   ];
   for (const item of required) {
     if (!text.includes(item)) {
       throw new Error(`overview missing ${JSON.stringify(item)}: ${text.slice(0, 400)}`);
     }
   }
-  if (text.includes("P10-01") || text.includes("工作台")) {
+  if (text.includes("P10-01") || text.includes("工作台") || text.includes("仪表盘")) {
     throw new Error("overview switched to a held dashboard layout");
+  }
+  if (text.includes("DIRECT") || (text.includes("回退直连") && !text.includes("不能回退直连"))) {
+    throw new Error("overview offered DIRECT or a fallback to direct");
   }
   if (text.includes(SECRET_USER) || text.includes(SECRET_PASS)) {
     throw new Error("overview rendered plaintext proxy credentials before copy");
+  }
+  if (/\b(?:\d{1,3}\.){3}\d{1,3}\b/.test(text.replaceAll("127.0.0.1", ""))) {
+    throw new Error("overview rendered a non-loopback IP");
   }
   if (proxyURLPosts !== 0) {
     throw new Error("overview fetched proxy credentials without an explicit copy");
@@ -220,6 +246,20 @@ try {
   const after = document.body.textContent || "";
   if (after.includes(SECRET_PASS) || after.includes(SECRET_USER)) {
     throw new Error("overview rendered plaintext proxy credentials after copy");
+  }
+
+  const recheck = [...document.querySelectorAll("button")].find((el) => (el.textContent || "").trim() === "重新检查");
+  if (!recheck) {
+    throw new Error("overview missing recheck button");
+  }
+  recheck.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await waitFor(() => (document.body.textContent || "").includes("连通性正常"));
+  const checked = document.body.textContent || "";
+  if (!checked.includes("延迟 48 ms") || !checked.includes("上次检查")) {
+    throw new Error("overview check result did not show latency and last-check time");
+  }
+  if (checked.includes(SECRET_PASS) || checked.includes(SECRET_USER)) {
+    throw new Error("overview rendered plaintext proxy credentials after check");
   }
   console.log("overview page shows pending apply, masked proxy rows, and copy-only plaintext");
 } catch (err) {
