@@ -23,8 +23,24 @@ export function maskHostIfIP(raw: string): string {
   return `${oct[0]}.${oct[1]}.${oct[2]}.0/24`;
 }
 
+export function looksLikeLocalPath(raw: string): boolean {
+  const t = raw.trim();
+  if (!t) return false;
+  if (/^[A-Za-z]:[\\/]/.test(t)) return true;
+  if (t.startsWith("\\\\") || t.startsWith("//")) return true;
+  return /^\/(?:Users|home|opt|var|tmp|private)\//.test(t);
+}
+
+export function maskLocalPath(raw: string): string {
+  const t = raw.trim();
+  if (!t) return t;
+  return looksLikeLocalPath(t) ? "[redacted-path]" : t;
+}
+
 export function connectionDestination(c: ConnectionRow): string {
-  const host = maskHostIfIP(c.metadata?.host?.trim() || "");
+  const rawHost = c.metadata?.host?.trim() || "";
+  if (looksLikeLocalPath(rawHost)) return "[redacted-path]";
+  const host = maskHostIfIP(rawHost);
   const port = c.metadata?.destinationPort?.trim();
   if (!host) return "—";
   return port ? `${host}:${port}` : host;
@@ -33,6 +49,14 @@ export function connectionDestination(c: ConnectionRow): string {
 export function connectionTransport(c: ConnectionRow): string {
   const net = (c.metadata?.network || c.metadata?.type || "").trim();
   return net ? net.toUpperCase() : "—";
+}
+
+/** Protocol column for the connections table: HTTPS/HTTP when the port is well-known. */
+export function connectionProtocol(c: ConnectionRow): string {
+  const port = (c.metadata?.destinationPort ?? "").trim();
+  if (port === "443") return "HTTPS";
+  if (port === "80") return "HTTP";
+  return connectionTransport(c);
 }
 
 export function connectionRuleLabel(c: ConnectionRow): string {
@@ -61,7 +85,11 @@ export function connectionRuleExit(c: ConnectionRow): string {
 }
 
 export function connectionChainLabel(c: ConnectionRow): string {
-  return (c.chains ?? []).filter(Boolean).join(" → ") || "—";
+  const hops = (c.chains ?? [])
+    .map((h) => maskLocalPath(String(h ?? "").trim()))
+    .filter(Boolean)
+    .map((h) => (looksLikeIP(h) ? maskHostIfIP(h) : h));
+  return hops.join(" → ") || "—";
 }
 
 export function formatDuration(start?: string, now = Date.now()): string {
