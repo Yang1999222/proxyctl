@@ -404,9 +404,9 @@ try {
 
   const viewReason = rowButtons("env-shop-jp").find((el) => (el.textContent || "").trim() === "查看原因");
   click(viewReason);
-  await waitFor(() => (document.body.textContent || "").includes("启动受阻"));
+  await waitFor(() => (document.body.textContent || "").includes(CHAIN_REASON));
   const afterReason = document.body.textContent || "";
-  if (!afterReason.includes(CHAIN_REASON)) {
+  if (!afterReason.includes("启动受阻") || !afterReason.includes(CHAIN_REASON)) {
     throw new Error(`blocked reason missing: ${afterReason.slice(0, 400)}`);
   }
   const routesLink = [...document.querySelectorAll("a")].find(
