@@ -153,8 +153,16 @@ try {
 
   await waitFor(() => {
     const text = document.body.textContent || "";
-    return text.includes("来源") && text.includes("paid-sub") && text.includes("订阅 URL");
+    return text.includes("来源") && text.includes("paid-sub") && text.includes("添加订阅");
   });
+
+  if ((document.body.textContent || "").includes("订阅 URL")) {
+    throw new Error("subscription URL field is visible before opening 添加订阅");
+  }
+  const addBtn = [...document.querySelectorAll("button")].find((el) => (el.textContent || "").includes("添加订阅"));
+  if (!addBtn) throw new Error("add subscription button missing");
+  addBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await waitFor(() => (document.body.textContent || "").includes("订阅 URL"));
 
   const inputs = [...document.querySelectorAll("input")];
   const secretInputs = inputs.filter((el) => {

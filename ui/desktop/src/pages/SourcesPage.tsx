@@ -1,7 +1,6 @@
 import { FormEvent, forwardRef, useEffect, useId, useRef, useState } from "react";
 import { PageHeader, StitchLayout } from "../components/StitchLayout";
 import { SecretLinkField } from "../components/SecretLinkField";
-import { StatusBadge, type StatusTone } from "../components/StatusBadge";
 import { api, type Source } from "../api";
 import { formatSkipSummary, groupSkipDetails, summarizeIssues } from "../lib/skipSummary";
 
@@ -12,8 +11,8 @@ function formatFetchVia(v?: string): string {
 }
 
 function formatKind(kind: string): string {
-  if (kind === "subscription" || kind === "url") return "订阅";
-  if (kind === "local" || kind === "file") return "文件";
+  if (kind === "subscription" || kind === "url") return "订阅地址";
+  if (kind === "local" || kind === "file") return "本地文件";
   return kind;
 }
 
@@ -21,37 +20,67 @@ function formatUpdated(at?: string): string {
   if (!at) return "—";
   const d = new Date(at);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const clock = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startThat = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const dayMs = 24 * 60 * 60 * 1000;
+  if (startThat === startToday) return clock;
+  if (startThat === startToday - dayMs) return `昨天 ${clock}`;
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${clock}`;
+}
+
+function formatNodeCount(s: Source): string {
+  const n = s.nodes.length;
+  const skipped = s.skipped?.length ?? 0;
+  if (skipped > 0) return `${n}（跳过 ${skipped}）`;
+  return String(n);
+}
+
+function sourceHint(s: Source): string {
+  if (s.kind === "url") return "订阅链接已隐藏";
+  return "本地文件 · 路径已隐藏";
+}
+
+function shortenError(error: string): string {
+  const raw = error.trim().replace(/^订阅下载失败：/, "");
+  if (!raw) return "抓取失败";
+  return raw.length > 24 ? `${raw.slice(0, 24)}…` : raw;
 }
 
 function sourceStatus(
   s: Source,
   updating: boolean,
-): { tone: StatusTone; label: string; detail?: string } {
-  if (updating) return { tone: "busy", label: "刷新中" };
+): { tone: "ok" | "warn" | "busy" | "fail"; icon: string; label: string } {
+  if (updating) return { tone: "busy", icon: "progress_activity", label: "刷新中" };
   if (s.error) {
+    const keep = s.nodes.length > 0 ? "保留上次缓存，" : "";
     return {
       tone: "fail",
-      label: "刷新失败",
-      detail: s.nodes.length > 0 ? `已保留上次 ${s.nodes.length} 个节点。${s.error}` : s.error,
+      icon: "cancel",
+      label: `刷新失败：${shortenError(s.error)}，${keep}不回退直连`,
     };
   }
   const skipped = s.skipped?.length ?? 0;
   if (skipped > 0) {
-    return {
-      tone: "warn",
-      label: "部分跳过",
-      detail: formatSkipSummary(summarizeIssues(s.skipped)) || `跳过 ${skipped} 个`,
-    };
+    return { tone: "warn", icon: "warning", label: `部分跳过：${skipped} 个节点已跳过` };
   }
-  return { tone: "ok", label: "已同步" };
+  if (s.nodes.length === 0) {
+    return { tone: "warn", icon: "warning", label: "格式不支持：未检测到有效节点" };
+  }
+  return { tone: "ok", icon: "check_circle", label: "已导入" };
 }
+
+const STATUS_CLASS: Record<"ok" | "warn" | "busy" | "fail", string> = {
+  ok: "text-secondary",
+  warn: "text-amber-700 dark:text-amber-300",
+  busy: "text-on-surface-variant",
+  fail: "text-danger",
+};
+
+const rowActionClass =
+  "font-label-md text-label-md text-on-surface-variant transition-colors hover:text-on-surface disabled:opacity-40";
 
 export function SourcesPage() {
   const [sources, setSources] = useState<Source[]>([]);
@@ -69,6 +98,7 @@ export function SourcesPage() {
   const [editName, setEditName] = useState("");
   const [editUrl, setEditUrl] = useState("");
   const [editDirect, setEditDirect] = useState(false);
+  const [editInterval, setEditInterval] = useState(0);
   const [editErr, setEditErr] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
   const [refreshingAll, setRefreshingAll] = useState(false);
@@ -131,6 +161,7 @@ export function SourcesPage() {
     setEditName(source.name);
     setEditUrl("");
     setEditDirect(source.fetch_via === "direct");
+    setEditInterval(source.interval ?? 0);
     setEditErr("");
   }
 
@@ -154,6 +185,9 @@ export function SourcesPage() {
         body.direct = editDirect;
       }
       await api.editSource(editing.id, body);
+      if (editing.kind === "url" && editInterval !== (editing.interval ?? 0)) {
+        await api.setSourceInterval(editing.id, editInterval);
+      }
       setEditing(null);
       await load();
     } catch (ex) {
@@ -183,12 +217,14 @@ export function SourcesPage() {
     }
   }
 
+  const nodeTotal = sources.reduce((sum, s) => sum + s.nodes.length, 0);
+
   return (
     <div>
       <StitchLayout
         icon="dns"
         title="来源"
-        subtitle="订阅、本地文件与代理链接。刷新失败时保留上次节点，不会改用直连。订阅地址默认隐藏。"
+        subtitle={`${sources.length} 个来源 · 共 ${nodeTotal} 个可用节点`}
         actions={
           <>
             <button
@@ -219,20 +255,19 @@ export function SourcesPage() {
 
         {sources.length === 0 ? (
           <p className="py-6 font-body-sm text-body-sm text-on-surface-variant">
-            还没有来源。点击「添加订阅」或下方表单导入链接。
+            还没有来源。点击「添加订阅」导入订阅地址、本地 YAML 或代理链接。
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-outline-variant">
-            <table className="w-full min-w-[44rem] text-left font-body-sm text-body-sm">
+          <div className="overflow-x-auto rounded-xl border border-outline-variant bg-surface-container-lowest">
+            <table className="w-full min-w-[52rem] text-left font-body-sm text-body-sm">
               <thead className="border-b border-outline-variant bg-surface-container-low font-label-md text-label-md text-on-surface-variant">
                 <tr>
-                  <th className="px-3 py-2">名称</th>
-                  <th className="px-3 py-2">类型</th>
-                  <th className="px-3 py-2">节点</th>
-                  <th className="px-3 py-2">最近刷新</th>
-                  <th className="px-3 py-2">抓取</th>
-                  <th className="px-3 py-2">状态</th>
-                  <th className="px-3 py-2">操作</th>
+                  <th className="px-4 py-2.5 font-medium">名称</th>
+                  <th className="px-3 py-2.5 font-medium">类型</th>
+                  <th className="px-3 py-2.5 font-medium">节点数</th>
+                  <th className="px-3 py-2.5 font-medium">最近刷新</th>
+                  <th className="px-3 py-2.5 font-medium">状态</th>
+                  <th className="px-4 py-2.5 text-right font-medium">行操作</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-outline-variant">
@@ -252,12 +287,6 @@ export function SourcesPage() {
                       onToggle={() =>
                         canExpand && setExpanded((prev) => ({ ...prev, [s.id]: !open }))
                       }
-                      onInterval={(n) =>
-                        void api
-                          .setSourceInterval(s.id, n)
-                          .then(load)
-                          .catch((x) => setErr(String(x)))
-                      }
                       onUpdate={() => void refreshSource(s.id)}
                       onEdit={() => openEdit(s)}
                       onRemove={() =>
@@ -271,41 +300,47 @@ export function SourcesPage() {
           </div>
         )}
 
-        <p className="mt-4 rounded-xl border border-outline-variant bg-surface-container-low px-3 py-2 font-body-sm text-body-sm text-on-surface-variant">
-          订阅链接默认隐藏。全部刷新和失败重试沿用各来源已保存的抓取方式；经链路抓取失败时保留上次节点，不会自动改用直连。
+        <p className="mt-4 flex items-start gap-2 rounded-xl border border-outline-variant bg-surface-container-low px-3 py-2.5 font-body-sm text-body-sm text-on-surface-variant">
+          <span className="material-symbols-outlined mt-0.5 text-[16px] text-on-surface-variant">info</span>
+          <span>
+            点击「添加订阅」导入订阅地址、本地 YAML 或代理链接。所有订阅地址默认脱敏展示，仅保存在本地。
+            订阅抓取失败时保留上次节点，不会自动改用直连。
+          </span>
         </p>
 
-        <AddFormsPanel
-          ref={addPanelRef}
-          show={showAdd}
-          headingId={addHeadingId}
-          name={name}
-          setName={setName}
-          url={url}
-          setUrl={setUrl}
-          direct={direct}
-          setDirect={setDirect}
-          addInterval={addInterval}
-          setAddInterval={setAddInterval}
-          uriName={uriName}
-          setUriName={setUriName}
-          uri={uri}
-          setUri={setUri}
-          onSubmit={onSubmit}
-          onImportUri={(e) => {
-            e.preventDefault();
-            setErr("");
-            void api
-              .importURI(uriName, uri)
-              .then(() => {
-                setUriName("");
-                setUri("");
-                return load();
-              })
-              .catch((ex) => setErr(ex instanceof Error ? ex.message : String(ex)));
-          }}
-          onDismiss={() => setShowAdd(false)}
-        />
+        {showAdd ? (
+          <AddFormsPanel
+            ref={addPanelRef}
+            headingId={addHeadingId}
+            name={name}
+            setName={setName}
+            url={url}
+            setUrl={setUrl}
+            direct={direct}
+            setDirect={setDirect}
+            addInterval={addInterval}
+            setAddInterval={setAddInterval}
+            uriName={uriName}
+            setUriName={setUriName}
+            uri={uri}
+            setUri={setUri}
+            onSubmit={onSubmit}
+            onImportUri={(e) => {
+              e.preventDefault();
+              setErr("");
+              void api
+                .importURI(uriName, uri)
+                .then(() => {
+                  setUriName("");
+                  setUri("");
+                  setShowAdd(false);
+                  return load();
+                })
+                .catch((ex) => setErr(ex instanceof Error ? ex.message : String(ex)));
+            }}
+            onDismiss={() => setShowAdd(false)}
+          />
+        ) : null}
 
         <EditSourceModal
           source={editing}
@@ -316,6 +351,8 @@ export function SourcesPage() {
           setUrl={setEditUrl}
           direct={editDirect}
           setDirect={setEditDirect}
+          interval={editInterval}
+          setIntervalValue={setEditInterval}
           saving={savingEdit}
           error={editErr}
           onSubmit={onSaveEdit}
@@ -338,18 +375,16 @@ function SourceTableRows({
   canExpand,
   updating,
   onToggle,
-  onInterval,
   onUpdate,
   onEdit,
   onRemove,
 }: {
   source: Source;
-  status: { tone: StatusTone; label: string; detail?: string };
+  status: { tone: "ok" | "warn" | "busy" | "fail"; icon: string; label: string };
   open: boolean;
   canExpand: boolean;
   updating: boolean;
   onToggle: () => void;
-  onInterval: (n: number) => void;
   onUpdate: () => void;
   onEdit: () => void;
   onRemove: () => void;
@@ -357,11 +392,11 @@ function SourceTableRows({
   const skipCount = s.skipped?.length ?? 0;
   return (
     <>
-      <tr className="hover:bg-surface-container-low/80">
-        <td className="px-3 py-2">
+      <tr className="align-top hover:bg-surface-container-low/80">
+        <td className="px-4 py-3">
           <button
             type="button"
-            className="inline-flex items-center gap-1 text-left font-medium"
+            className="inline-flex items-center gap-1 text-left font-medium text-on-surface"
             disabled={!canExpand}
             onClick={onToggle}
           >
@@ -372,82 +407,81 @@ function SourceTableRows({
             ) : null}
             {s.name}
           </button>
-          {s.kind === "url" ? (
-            <p className="mt-0.5 font-mono-sm text-mono-sm text-on-surface-variant">订阅链接已隐藏</p>
-          ) : null}
+          <p className={`mt-0.5 font-mono-sm text-mono-sm text-on-surface-variant ${canExpand ? "pl-5" : ""}`}>
+            {sourceHint(s)}
+          </p>
         </td>
-        <td className="px-3 py-2">{formatKind(s.kind)}</td>
-        <td className="px-3 py-2">{s.nodes.length}</td>
-        <td className="px-3 py-2 font-mono-sm text-mono-sm">{formatUpdated(s.updated_at)}</td>
-        <td className="px-3 py-2">{formatFetchVia(s.fetch_via)}</td>
-        <td className="px-3 py-2">
-          <StatusBadge tone={status.tone} label={status.label} />
-          {status.detail ? (
-            <p className="mt-1 max-w-[16rem] text-on-surface-variant">{status.detail}</p>
-          ) : null}
+        <td className="whitespace-nowrap px-3 py-3">
+          <span className="inline-flex rounded-full border border-outline-variant bg-surface-container-low px-2 py-0.5 font-label-sm text-label-sm text-on-surface-variant">
+            {formatKind(s.kind)}
+          </span>
         </td>
-        <td className="px-3 py-2">
-          <div className="flex flex-wrap gap-2">
+        <td className="whitespace-nowrap px-3 py-3 tabular-nums">{formatNodeCount(s)}</td>
+        <td className="whitespace-nowrap px-3 py-3 font-mono-sm text-mono-sm text-on-surface-variant">
+          {formatUpdated(s.updated_at)}
+        </td>
+        <td className="min-w-[14rem] px-3 py-3">
+          <span className={`inline-flex items-start gap-1.5 ${STATUS_CLASS[status.tone]}`}>
+            <span className="material-symbols-outlined mt-0.5 shrink-0 text-[16px]">{status.icon}</span>
+            <span>{status.label}</span>
+          </span>
+        </td>
+        <td className="whitespace-nowrap px-4 py-3">
+          <div className="flex flex-nowrap justify-end gap-3">
             {s.kind === "url" && (
-              <>
-                <select
-                  className="rounded-lg border border-outline-variant bg-background px-2 py-1 font-label-md"
-                  value={s.interval ?? 0}
-                  onChange={(e) => onInterval(Number(e.target.value))}
-                  title="自动刷新间隔"
-                >
-                  <option value={0}>不自动</option>
-                  <option value={3600}>1h</option>
-                  <option value={21600}>6h</option>
-                  <option value={86400}>24h</option>
-                </select>
-                <button
-                  type="button"
-                  disabled={updating}
-                  className="rounded-lg border border-outline-variant px-2 py-1 font-label-md text-label-md hover:bg-surface-container disabled:opacity-40"
-                  onClick={onUpdate}
-                >
-                  {s.error ? "重试" : "更新"}
-                </button>
-              </>
+              <button type="button" disabled={updating} className={rowActionClass} onClick={onUpdate}>
+                {s.error ? "重试" : "刷新"}
+              </button>
             )}
-            <button
-              type="button"
-              className="rounded-lg border border-outline-variant px-2 py-1 font-label-md text-label-md hover:bg-surface-container"
-              onClick={onEdit}
-            >
+            <button type="button" className={rowActionClass} onClick={onEdit}>
               编辑
             </button>
-            <button
-              type="button"
-              className="rounded-lg border border-outline-variant px-2 py-1 font-label-md text-label-md text-danger hover:bg-surface-container-high"
-              onClick={onRemove}
-            >
-              删除
+            <button type="button" className={rowActionClass} onClick={onRemove}>
+              移除
             </button>
           </div>
         </td>
       </tr>
-      {open && skipCount > 0 && (
+      {open && (
         <tr>
-          <td colSpan={7} className="bg-surface-container-low px-6 py-3">
+          <td colSpan={6} className="bg-surface-container-low px-6 py-3">
             <div className="flex flex-col gap-3">
-              {groupSkipDetails(s.skipped).map((group) => (
-                <section key={`${s.id}-${group.key}`}>
-                  <h3 className="mb-1 font-label-md text-label-md text-on-surface">{group.title}</h3>
-                  <ul className="flex flex-col gap-1.5">
-                    {group.items.map((issue, i) => (
-                      <li
-                        key={`${s.id}-${group.key}-${issue.index ?? i}`}
-                        className="font-mono-sm text-mono-sm text-on-surface-variant"
-                      >
-                        {issue.name || `#${issue.index ?? i}`}
-                        {issue.type ? ` — ${issue.type}` : ""} — {issue.reason}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))}
+              {s.kind === "url" ? (
+                <p className="font-body-sm text-body-sm text-on-surface-variant">
+                  抓取方式：{formatFetchVia(s.fetch_via)}
+                  {s.interval ? ` · 自动刷新每 ${Math.round(s.interval / 3600) || 1} 小时` : " · 不自动刷新"}
+                  。刷新失败沿用该方式，不会改用直连。
+                </p>
+              ) : null}
+              {s.error ? (
+                <p className="font-body-sm text-body-sm text-danger">
+                  {s.error}
+                  {s.nodes.length > 0 ? ` 已保留上次 ${s.nodes.length} 个节点。` : " 没有可保留的上次节点。"}
+                  不回退直连。
+                </p>
+              ) : null}
+              {skipCount > 0 ? (
+                groupSkipDetails(s.skipped).map((group) => (
+                  <section key={`${s.id}-${group.key}`}>
+                    <h3 className="mb-1 font-label-md text-label-md text-on-surface">{group.title}</h3>
+                    <ul className="flex flex-col gap-1.5">
+                      {group.items.map((issue, i) => (
+                        <li
+                          key={`${s.id}-${group.key}-${issue.index ?? i}`}
+                          className="font-mono-sm text-mono-sm text-on-surface-variant"
+                        >
+                          {issue.name || `#${issue.index ?? i}`}
+                          {issue.type ? ` — ${issue.type}` : ""} — {issue.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))
+              ) : skipCount === 0 && !s.error && s.kind === "url" ? (
+                <p className="font-body-sm text-body-sm text-on-surface-variant">
+                  {formatSkipSummary(summarizeIssues(s.skipped)) || "订阅链接已隐藏。"}
+                </p>
+              ) : null}
             </div>
           </td>
         </tr>
@@ -457,7 +491,6 @@ function SourceTableRows({
 }
 
 type AddPanelProps = {
-  show: boolean;
   headingId: string;
   name: string;
   setName: (v: string) => void;
@@ -478,7 +511,6 @@ type AddPanelProps = {
 
 const AddFormsPanel = forwardRef<HTMLDivElement, AddPanelProps>(function AddFormsPanel(
   {
-    show: showAdd,
     headingId,
     name,
     setName,
@@ -502,30 +534,21 @@ const AddFormsPanel = forwardRef<HTMLDivElement, AddPanelProps>(function AddForm
     <div ref={ref} className="mt-10 space-y-8">
       <PageHeader
         icon="add_circle"
-        title={showAdd ? "添加订阅" : "更多导入方式"}
-        subtitle={
-          showAdd
-            ? "新建远程订阅；抓取可走当前链路或直连。"
-            : "展开「添加订阅」填写 URL，或使用代理链接导入单节点。"
-        }
+        title="添加订阅"
+        subtitle="填写订阅 URL，或粘贴代理链接导入单节点。订阅地址默认隐藏。"
         actions={
-          showAdd ? (
-            <button
-              type="button"
-              className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
-              onClick={onDismiss}
-            >
-              收起
-            </button>
-          ) : null
+          <button
+            type="button"
+            className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+            onClick={onDismiss}
+          >
+            收起
+          </button>
         }
       />
 
       <section
-        className={[
-          "rounded-xl border border-outline-variant bg-surface-container-lowest p-5 transition-opacity",
-          showAdd ? "opacity-100" : "opacity-90",
-        ].join(" ")}
+        className="rounded-xl border border-outline-variant bg-surface-container-lowest p-5"
         aria-labelledby={headingId}
       >
         <h2 id={headingId} className="sr-only">
@@ -538,14 +561,14 @@ const AddFormsPanel = forwardRef<HTMLDivElement, AddPanelProps>(function AddForm
               className="mt-1 w-full rounded-lg border border-outline-variant bg-background px-2.5 py-1.5 font-body-md text-body-md outline-none focus:border-secondary"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              required={showAdd}
+              required
             />
           </label>
           <SecretLinkField
             label="订阅 URL"
             value={url}
             onChange={setUrl}
-            required={showAdd}
+            required
             placeholder="粘贴订阅链接"
           />
           <label className="flex items-center gap-2 font-body-md text-body-md">
@@ -567,8 +590,7 @@ const AddFormsPanel = forwardRef<HTMLDivElement, AddPanelProps>(function AddForm
           </label>
           <button
             type="submit"
-            disabled={!showAdd}
-            className="mt-1 w-fit rounded-lg bg-primary-container px-3.5 py-1.5 font-label-md text-label-md text-on-primary hover:bg-primary disabled:opacity-40"
+            className="mt-1 w-fit rounded-lg bg-primary-container px-3.5 py-1.5 font-label-md text-label-md text-on-primary hover:bg-primary"
           >
             添加并抓取
           </button>
@@ -618,6 +640,8 @@ function EditSourceModal({
   setUrl,
   direct,
   setDirect,
+  interval,
+  setIntervalValue,
   saving,
   error,
   onSubmit,
@@ -631,6 +655,8 @@ function EditSourceModal({
   setUrl: (v: string) => void;
   direct: boolean;
   setDirect: (v: boolean) => void;
+  interval: number;
+  setIntervalValue: (v: number) => void;
   saving: boolean;
   error: string;
   onSubmit: (e: FormEvent) => void;
@@ -719,6 +745,19 @@ function EditSourceModal({
                     直连会把你的真实 IP 暴露给订阅服务器。抓取失败不会自动改用直连。
                   </p>
                 ) : null}
+                <label className="font-label-md text-label-md text-on-surface-variant">
+                  自动刷新
+                  <select
+                    className="mt-1 block rounded-lg border border-outline-variant bg-background px-2 py-1.5 font-body-md"
+                    value={interval}
+                    onChange={(e) => setIntervalValue(Number(e.target.value))}
+                  >
+                    <option value={0}>关闭</option>
+                    <option value={3600}>每 1 小时</option>
+                    <option value={21600}>每 6 小时</option>
+                    <option value={86400}>每 24 小时</option>
+                  </select>
+                </label>
               </>
             ) : null}
           </div>
