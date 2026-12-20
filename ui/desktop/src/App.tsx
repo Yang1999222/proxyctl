@@ -14,13 +14,17 @@ import { SpeedtestPage } from "./pages/SpeedtestPage";
 import { RulesDnsPage } from "./pages/RulesDnsPage";
 import { AboutPage } from "./pages/AboutPage";
 import { AppearancePage } from "./pages/AppearancePage";
+import { ClientsPage } from "./pages/ClientsPage";
+import { CredentialsPage } from "./pages/CredentialsPage";
+import { RecordsPage } from "./pages/RecordsPage";
 import { AdvancedOnly } from "./lib/advanced";
 
 export default function App() {
   return (
     <Routes>
       <Route element={<AppShell />}>
-        <Route path="/" element={<Navigate to="/overview" replace />} />
+        <Route path="/" element={<Navigate to="/workbench" replace />} />
+        <Route path="/workbench" element={<HomePage />} />
         <Route path="/overview" element={<HomePage />} />
         <Route
           path="/residential"
@@ -36,6 +40,9 @@ export default function App() {
         <Route path="/routes" element={<RoutesPage />} />
         <Route path="/profiles" element={<ProfilesPage />} />
         <Route path="/ai-accounts" element={<AIAccountsPage />} />
+        <Route path="/clients" element={<ClientsPage />} />
+        <Route path="/credentials" element={<CredentialsPage />} />
+        <Route path="/records" element={<RecordsPage />} />
         <Route path="/connections" element={<ConnectionsPage />} />
         <Route path="/diagnostics" element={<DiagnosticsPage />} />
         <Route path="/rules-dns" element={<RulesDnsPage />} />

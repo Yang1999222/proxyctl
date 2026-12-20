@@ -184,7 +184,7 @@ try {
   const text = document.body.textContent || "";
   const htmlLen = rootEl.innerHTML.length;
   const crash = errors.find((e) => e.includes("forEach") || e.includes("Cannot read properties of null"));
-  if (crash || htmlLen === 0 || !text.includes("概览") || !text.includes("从 Clash 配置导入")) {
+  if (crash || htmlLen === 0 || !text.includes("工作台") || !text.includes("从 Clash 配置导入")) {
     throw new Error(
       `nodes page blanked after {"nodes":null}: htmlLen=${htmlLen} text=${JSON.stringify(text.slice(0, 200))} errors=${errors.join(" | ")}`,
     );
