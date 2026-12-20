@@ -1,4 +1,4 @@
-﻿import { type FormEvent, useCallback, useEffect, useState } from "react";
+﻿import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { StitchLayout } from "../components/StitchLayout";
 import { StatusBadge, type StatusTone } from "../components/StatusBadge";
@@ -117,6 +117,13 @@ export function ProfilesPage() {
   const [selectedId, setSelectedId] = useState("");
   const [launchErrors, setLaunchErrors] = useState<Record<string, string>>({});
   const [reasonId, setReasonId] = useState("");
+  const selectionLockedRef = useRef(false);
+
+  function lockSelection(id: string, showReason: boolean) {
+    selectionLockedRef.current = true;
+    setSelectedId(id);
+    setReasonId(showReason ? id : "");
+  }
 
   const fetchAll = useCallback(async (opts?: { silent?: boolean }) => {
     try {
@@ -445,8 +452,7 @@ export function ProfilesPage() {
       }
       const message = ex instanceof Error ? ex.message : String(ex);
       setLaunchErrors((prev) => ({ ...prev, [profile.id]: message }));
-      setSelectedId(profile.id);
-      setReasonId(profile.id);
+      lockSelection(profile.id, true);
       setErr(`启动「${profile.name}」被拒绝：${message}`);
     } finally {
       setCardBusy(profile.id, "");
@@ -564,7 +570,18 @@ export function ProfilesPage() {
 
   useEffect(() => {
     if (!loaded || profiles.length === 0) return;
-    if (selectedId && profiles.some((p) => p.id === selectedId)) return;
+    if (selectionLockedRef.current) {
+      if (selectedId && !profiles.some((p) => p.id === selectedId)) {
+        selectionLockedRef.current = false;
+        setSelectedId("");
+        setReasonId("");
+      }
+      return;
+    }
+    if (selectedId && profiles.some((p) => p.id === selectedId)) {
+      selectionLockedRef.current = true;
+      return;
+    }
     const circuit = profiles.find((p) => p.circuit_break?.active);
     const blocked = profiles.find((p) =>
       profileStartBlock(
@@ -575,6 +592,7 @@ export function ProfilesPage() {
       ),
     );
     const pick = circuit ?? blocked ?? profiles[0];
+    selectionLockedRef.current = true;
     setSelectedId(pick.id);
     if (
       profileStartBlock(
@@ -760,9 +778,7 @@ export function ProfilesPage() {
                           : "",
                       ].join(" ")}
                       onClick={() => {
-                        setSelectedId(profile.id);
-                        if (block) setReasonId(profile.id);
-                        else setReasonId("");
+                        lockSelection(profile.id, !!block);
                         document.getElementById(`profile-detail-${profile.id}`)?.scrollIntoView({
                           behavior: "smooth",
                           block: "nearest",
@@ -814,8 +830,7 @@ export function ProfilesPage() {
                               type="button"
                               disabled={!!busy}
                               onClick={() => {
-                                setSelectedId(profile.id);
-                                setReasonId(profile.id);
+                                lockSelection(profile.id, true);
                               }}
                               className={rowActionClass}
                             >

@@ -289,6 +289,7 @@ function rowButtons(name) {
 }
 
 function click(el) {
+  if (!el) throw new Error("cannot click a missing element");
   el.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 }
 
