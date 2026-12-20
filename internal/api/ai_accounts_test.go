@@ -630,3 +630,113 @@ func TestAIAccountAPIOmitsSecretsAndLocalPaths(t *testing.T) {
 	}
 	assertAIAccountAPINoSecretsOrPaths(t, recStop.Body.String(), cfgRoot, stateRoot, prof.Auth.Password, prof.Auth.Username)
 }
+
+func TestAIAccountBoundIPMismatchOmitsFullIPs(t *testing.T) {
+	cfgRoot, stateRoot, chainID := setupProfilesTestEnv(t)
+
+	const probeIP = "198.51.100.77"
+	const boundIP = "203.0.113.10"
+	probeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ip":"`+probeIP+`","country":"US"}`)
+	}))
+	defer probeSrv.Close()
+
+	var expectedAuth atomic.Value
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		want, _ := expectedAuth.Load().(string)
+		if want == "" || r.Header.Get("Proxy-Authorization") != want {
+			http.Error(w, "auth required", http.StatusProxyAuthRequired)
+			return
+		}
+		resp, err := probeSrv.Client().Get(probeSrv.URL)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer proxySrv.Close()
+
+	proxyURL, err := url.Parse(proxySrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyPort, err := strconv.Atoi(proxyURL.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewInProcessServer()
+	t.Cleanup(srv.Shutdown)
+	profID := createAITestProfile(t, srv, chainID, proxyPort, map[string]any{
+		"enabled": true, "bound_ipv4": boundIP, "allowed_countries": []string{"US"}, "timeout_sec": 5,
+	})
+	disk, err := store.Load(paths.StorePath(cfgRoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, _, ok := disk.FindProfile(profID)
+	if !ok {
+		t.Fatal("profile missing")
+	}
+	expectedAuth.Store("Basic " + base64.StdEncoding.EncodeToString([]byte(prof.Auth.Username+":"+prof.Auth.Password)))
+
+	createBody, _ := json.Marshal(map[string]any{
+		"name": "绑定出口账号", "platform": "claude", "profile_id": profID, "launch_method": "browser",
+	})
+	recCreate := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recCreate, httptest.NewRequest(http.MethodPost, "/api/ai-accounts", bytes.NewReader(createBody)))
+	if recCreate.Code != http.StatusOK {
+		t.Fatalf("create: %d %s", recCreate.Code, recCreate.Body.String())
+	}
+	var created struct {
+		Account struct {
+			ID string `json:"id"`
+		} `json:"account"`
+	}
+	if err := json.Unmarshal(recCreate.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	srv.profiles.coreAliveCheck = func(env) bool { return true }
+	srv.profiles.probeOpts = exitgate.ProbeOptions{
+		Endpoints:        []exitgate.ProbeEndpoint{{URL: probeSrv.URL, Kind: "country_is"}},
+		Timeout:          5 * time.Second,
+		AllowHTTPForTest: true,
+	}
+
+	assertNoFullExitIPs := func(label, body string) {
+		t.Helper()
+		assertAIAccountAPINoSecretsOrPaths(t, body, cfgRoot, stateRoot, prof.Auth.Password, prof.Auth.Username)
+		for _, ip := range []string{probeIP, boundIP} {
+			if strings.Contains(body, ip) {
+				t.Fatalf("security violation: %s leaked full IP %s: %s", label, ip, body)
+			}
+		}
+	}
+
+	recPreflight := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recPreflight, httptest.NewRequest(http.MethodPost, "/api/ai-accounts/"+created.Account.ID+"/preflight", bytes.NewReader([]byte("{}"))))
+	if recPreflight.Code != http.StatusOK {
+		t.Fatalf("preflight: %d %s", recPreflight.Code, recPreflight.Body.String())
+	}
+	assertNoFullExitIPs("preflight", recPreflight.Body.String())
+
+	recLaunch := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recLaunch, httptest.NewRequest(http.MethodPost, "/api/ai-accounts/"+created.Account.ID+"/launch", bytes.NewReader([]byte("{}"))))
+	if recLaunch.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on bound IP mismatch, got %d %s", recLaunch.Code, recLaunch.Body.String())
+	}
+	assertNoFullExitIPs("launch denial", recLaunch.Body.String())
+
+	recList := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recList, httptest.NewRequest(http.MethodGet, "/api/ai-accounts", nil))
+	if recList.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", recList.Code, recList.Body.String())
+	}
+	assertNoFullExitIPs("list", recList.Body.String())
+}

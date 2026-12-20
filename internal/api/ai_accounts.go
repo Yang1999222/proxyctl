@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Yang1999222/proxyctl/internal/browserlaunch"
+	"github.com/Yang1999222/proxyctl/internal/diag"
 	"github.com/Yang1999222/proxyctl/internal/exitgate"
 	"github.com/Yang1999222/proxyctl/internal/paths"
 	"github.com/Yang1999222/proxyctl/internal/store"
@@ -81,14 +82,32 @@ func redactAIAccountRuntime(rt browserlaunch.RuntimeStatus) browserlaunch.Runtim
 	return rt
 }
 
+func redactAIAccountText(s string) string {
+	return diag.ScrubText(s)
+}
+
 func redactAIAccountGate(g *exitgate.GateResult) *exitgate.GateResult {
 	if g == nil {
 		return nil
 	}
 	copyGate := *g
+	copyGate.Reason = redactAIAccountText(copyGate.Reason)
+	copyGate.Probe.Error = redactAIAccountText(copyGate.Probe.Error)
 	copyGate.Probe.EgressIP = ""
 	copyGate.Probe.SecondaryIPs = nil
 	return &copyGate
+}
+
+func redactAIAccountSteps(steps []aiAccountStep) []aiAccountStep {
+	if len(steps) == 0 {
+		return steps
+	}
+	out := make([]aiAccountStep, len(steps))
+	copy(out, steps)
+	for i := range out {
+		out[i].Detail = redactAIAccountText(out[i].Detail)
+	}
+	return out
 }
 
 func newAIStep(id, label, status, detail string) aiAccountStep {
@@ -139,7 +158,7 @@ func (s *Server) accountViewOf(a store.AIAccount, st store.Store, statuses map[s
 			view.Status = "precheck_ok"
 		} else {
 			view.Status = "blocked"
-			view.Reason = view.LastGate.Reason
+			view.Reason = redactAIAccountText(view.LastGate.Reason)
 		}
 		return view
 	}
@@ -427,7 +446,7 @@ func applyAIExitStep(steps []aiAccountStep, gate exitgate.GateResult) []aiAccoun
 			if reason == "" {
 				reason = "网络与出口预检未通过"
 			}
-			steps[i] = newAIStep("exit", "出口校验", aiStepBlocked, reason)
+			steps[i] = newAIStep("exit", "出口校验", aiStepBlocked, redactAIAccountText(reason))
 		}
 		return steps
 	}
@@ -447,6 +466,12 @@ func markAIProcessStep(steps []aiAccountStep, status, detail string) []aiAccount
 func writeAIAccountLaunchResult(w http.ResponseWriter, status int, payload map[string]any) {
 	if payload == nil {
 		payload = map[string]any{}
+	}
+	if errMsg, ok := payload["error"].(string); ok {
+		payload["error"] = redactAIAccountText(errMsg)
+	}
+	if steps, ok := payload["steps"].([]aiAccountStep); ok {
+		payload["steps"] = redactAIAccountSteps(steps)
 	}
 	writeJSON(w, status, payload)
 }
@@ -492,7 +517,7 @@ func (s *Server) handleAIAccountPreflight(w http.ResponseWriter, r *http.Request
 		"account_id": a.ID,
 		"profile_id": p.ID,
 		"gate":       redacted,
-		"steps":      steps,
+		"steps":      redactAIAccountSteps(steps),
 		"scope":      "network_path",
 	})
 }
@@ -561,11 +586,11 @@ func (s *Server) handleAIAccountLaunch(w http.ResponseWriter, r *http.Request) {
 		}
 		steps = markAIProcessStep(steps, aiStepSkipped, "尚未启动")
 		writeAIAccountLaunchResult(w, http.StatusForbidden, map[string]any{
-			"error":      reason,
+			"error":      redactAIAccountText(reason),
 			"gate":       redactAIAccountGate(&gate),
 			"account_id": a.ID,
 			"profile_id": p.ID,
-			"steps":      steps,
+			"steps":      redactAIAccountSteps(steps),
 			"scope":      "network_path",
 		})
 		return
@@ -613,7 +638,7 @@ func (s *Server) handleAIAccountLaunch(w http.ResponseWriter, r *http.Request) {
 		"profile_id": p.ID,
 		"runtime":    rt,
 		"gate":       redactAIAccountGate(&gate),
-		"steps":      steps,
+		"steps":      redactAIAccountSteps(steps),
 		"scope":      "network_path",
 	})
 }

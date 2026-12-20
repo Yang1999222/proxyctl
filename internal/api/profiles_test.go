@@ -882,3 +882,165 @@ func createTestProfile(t *testing.T, srv *Server, chainID, name string) string {
 	}
 	return createResp.Profile.ID
 }
+
+func TestProfileBoundIPMismatchOmitsFullIPsFromReasons(t *testing.T) {
+	cfgRoot, _, chainID := setupProfilesTestEnv(t)
+
+	const probeIP = "198.51.100.77"
+	const boundIP = "203.0.113.10"
+	probeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ip":"`+probeIP+`","country":"US"}`)
+	}))
+	defer probeSrv.Close()
+
+	var expectedAuth atomic.Value
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		want, _ := expectedAuth.Load().(string)
+		if want == "" || r.Header.Get("Proxy-Authorization") != want {
+			http.Error(w, "auth required", http.StatusProxyAuthRequired)
+			return
+		}
+		resp, err := probeSrv.Client().Get(probeSrv.URL)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer proxySrv.Close()
+
+	proxyURL, err := url.Parse(proxySrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyPort, err := strconv.Atoi(proxyURL.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewInProcessServer()
+	t.Cleanup(srv.Shutdown)
+	createBody, _ := json.Marshal(map[string]any{
+		"name":     "bound-ip-env",
+		"chain_id": chainID,
+		"port":     proxyPort,
+		"exit_policy": map[string]any{
+			"enabled": true, "bound_ipv4": boundIP, "allowed_countries": []string{"US"}, "timeout_sec": 5,
+		},
+		"apply": false,
+	})
+	recCreate := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recCreate, httptest.NewRequest(http.MethodPost, "/api/profiles", bytes.NewReader(createBody)))
+	if recCreate.Code != http.StatusOK {
+		t.Fatalf("create: %d %s", recCreate.Code, recCreate.Body.String())
+	}
+	var created struct {
+		Profile struct {
+			ID string `json:"id"`
+		} `json:"profile"`
+	}
+	if err := json.Unmarshal(recCreate.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	profID := created.Profile.ID
+
+	disk, err := store.Load(paths.StorePath(cfgRoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, _, ok := disk.FindProfile(profID)
+	if !ok {
+		t.Fatal("profile missing")
+	}
+	expectedAuth.Store("Basic " + base64.StdEncoding.EncodeToString([]byte(prof.Auth.Username+":"+prof.Auth.Password)))
+
+	srv.profiles.coreAliveCheck = func(env) bool { return true }
+	srv.profiles.probeOpts = exitgate.ProbeOptions{
+		Endpoints:        []exitgate.ProbeEndpoint{{URL: probeSrv.URL, Kind: "country_is"}},
+		Timeout:          5 * time.Second,
+		AllowHTTPForTest: true,
+	}
+
+	assertReasonOmitsFullIPs := func(label, text string) {
+		t.Helper()
+		for _, ip := range []string{probeIP, boundIP} {
+			if strings.Contains(text, ip) {
+				t.Fatalf("security violation: %s leaked full IP %s: %s", label, ip, text)
+			}
+		}
+		if strings.Contains(text, prof.Auth.Password) || strings.Contains(text, prof.Auth.Username) {
+			t.Fatalf("security violation: %s leaked proxy credentials: %s", label, text)
+		}
+	}
+
+	recPre := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recPre, httptest.NewRequest(http.MethodPost, "/api/profiles/"+profID+"/preflight", bytes.NewReader([]byte("{}"))))
+	if recPre.Code != http.StatusOK {
+		t.Fatalf("preflight: %d %s", recPre.Code, recPre.Body.String())
+	}
+	var pre struct {
+		Gate exitgate.GateResult `json:"gate"`
+	}
+	if err := json.Unmarshal(recPre.Body.Bytes(), &pre); err != nil {
+		t.Fatal(err)
+	}
+	if pre.Gate.Allowed {
+		t.Fatalf("expected bound IP mismatch to deny preflight: %+v", pre.Gate)
+	}
+	assertReasonOmitsFullIPs("preflight reason", pre.Gate.Reason)
+	assertReasonOmitsFullIPs("preflight error", pre.Gate.Probe.Error)
+
+	recLaunch := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recLaunch, httptest.NewRequest(http.MethodPost, "/api/profiles/"+profID+"/launch", bytes.NewReader([]byte("{}"))))
+	if recLaunch.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on bound IP mismatch, got %d %s", recLaunch.Code, recLaunch.Body.String())
+	}
+	var deny struct {
+		Error string              `json:"error"`
+		Gate  exitgate.GateResult `json:"gate"`
+	}
+	if err := json.Unmarshal(recLaunch.Body.Bytes(), &deny); err != nil {
+		t.Fatal(err)
+	}
+	assertReasonOmitsFullIPs("launch error", deny.Error)
+	assertReasonOmitsFullIPs("launch reason", deny.Gate.Reason)
+	assertReasonOmitsFullIPs("launch probe error", deny.Gate.Probe.Error)
+
+	recList := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recList, httptest.NewRequest(http.MethodGet, "/api/profiles", nil))
+	if recList.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", recList.Code, recList.Body.String())
+	}
+	var listed struct {
+		Profiles []struct {
+			ID       string               `json:"id"`
+			LastGate *exitgate.GateResult `json:"last_gate"`
+		} `json:"profiles"`
+	}
+	if err := json.Unmarshal(recList.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, p := range listed.Profiles {
+		if p.ID != profID || p.LastGate == nil {
+			continue
+		}
+		found = true
+		assertReasonOmitsFullIPs("list last_gate reason", p.LastGate.Reason)
+		assertReasonOmitsFullIPs("list last_gate probe error", p.LastGate.Probe.Error)
+	}
+	if !found {
+		t.Fatal("listed profile missing last_gate after mismatch")
+	}
+
+	recAudit := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recAudit, httptest.NewRequest(http.MethodPost, "/api/profiles/"+profID+"/audit-report", bytes.NewReader([]byte("{}"))))
+	if recAudit.Code != http.StatusOK {
+		t.Fatalf("audit-report: %d %s", recAudit.Code, recAudit.Body.String())
+	}
+	assertReasonOmitsFullIPs("audit report", recAudit.Body.String())
+}

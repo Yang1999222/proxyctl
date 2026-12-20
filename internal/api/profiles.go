@@ -15,6 +15,7 @@ import (
 
 	"github.com/Yang1999222/proxyctl/internal/browserlaunch"
 	"github.com/Yang1999222/proxyctl/internal/core"
+	"github.com/Yang1999222/proxyctl/internal/diag"
 	"github.com/Yang1999222/proxyctl/internal/exitgate"
 	"github.com/Yang1999222/proxyctl/internal/paths"
 	"github.com/Yang1999222/proxyctl/internal/probe"
@@ -124,8 +125,21 @@ func (ps *profileService) viewOf(p store.BrowserProfile, st store.Store, statuse
 	return profileView{
 		BrowserProfilePublic: pub,
 		Runtime:              rt,
-		LastGate:             ps.getLastGate(p.ID),
+		LastGate:             redactProfileGate(ps.getLastGate(p.ID)),
 	}
+}
+
+// redactProfileGate masks full IPs and credential-like text in gate reason/error
+// before the result is returned to the UI or audit drawer. Probe.EgressIP stays
+// available for the profiles page's dedicated egress field.
+func redactProfileGate(g *exitgate.GateResult) *exitgate.GateResult {
+	if g == nil {
+		return nil
+	}
+	copyGate := *g
+	copyGate.Reason = diag.ScrubText(copyGate.Reason)
+	copyGate.Probe.Error = diag.ScrubText(copyGate.Probe.Error)
+	return &copyGate
 }
 
 type profileInputBody struct {
@@ -452,7 +466,7 @@ func (s *Server) handleProfilePreflight(w http.ResponseWriter, r *http.Request) 
 	s.profiles.setLastGate(p.ID, gate)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"profile_id": p.ID,
-		"gate":       gate,
+		"gate":       redactProfileGate(&gate),
 	})
 }
 
@@ -514,8 +528,8 @@ func (s *Server) handleProfileLaunch(w http.ResponseWriter, r *http.Request) {
 				reason = "出口校验未通过，拒绝启动隔离浏览器"
 			}
 			writeJSON(w, http.StatusForbidden, map[string]any{
-				"error": reason,
-				"gate":  gate,
+				"error": diag.ScrubText(reason),
+				"gate":  redactProfileGate(&gate),
 			})
 			return
 		}
@@ -538,7 +552,7 @@ func (s *Server) handleProfileLaunch(w http.ResponseWriter, r *http.Request) {
 		"runtime":    rt,
 	}
 	if gatePtr != nil {
-		out["gate"] = gatePtr
+		out["gate"] = redactProfileGate(gatePtr)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
