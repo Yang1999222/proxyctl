@@ -19,6 +19,9 @@ jobs:
       - name: Typecheck desktop UI
         working-directory: ui/desktop
         run: npm ci && npm run typecheck && npm test
+      - name: UI no-runtime-YAML guard
+        working-directory: ui/desktop
+        run: node scripts/check-no-runtime-yaml-write.mjs
       - name: sync wails ui
         run: bash scripts/sync-wails-ui.sh
       - name: go vet
@@ -37,6 +40,103 @@ jobs:
         run: bash scripts/check-wails-build.sh
       - name: benchmark relays script
         run: bash -n scripts/benchmark-relays.sh
+
+  gate-api-no-credentials:
+    name: gate API responses contain no credentials
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+      - name: API responses contain no credentials
+        run: bash scripts/ci-architecture-gates.sh api-no-credentials
+      - name: reverse — gate fails when required redaction tests are missing
+        run: bash scripts/ci-architecture-gates.sh reverse api-no-credentials
+
+  gate-config-no-direct:
+    name: gate default/advanced-off config has no DIRECT
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - name: default/advanced-off config has no DIRECT
+        run: bash scripts/ci-architecture-gates.sh config-no-direct
+      - name: reverse — gate fails when DIRECT tests are missing or skipped
+        run: bash scripts/ci-architecture-gates.sh reverse config-no-direct
+
+  gate-advanced-off:
+    name: gate advanced off zero requests and omitted runtime
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+      - name: advanced off zero requests and omitted runtime
+        run: bash scripts/ci-architecture-gates.sh advanced-off
+      - name: reverse — gate fails when advanced-off tests are missing or skipped
+        run: bash scripts/ci-architecture-gates.sh reverse advanced-off
+
+  gate-core-sha256:
+    name: gate core SHA256 mismatch refuses start/reload
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - name: core SHA256 mismatch refuses start/reload
+        run: bash scripts/ci-architecture-gates.sh core-sha256
+      - name: reverse — gate fails when SHA256 tests are missing
+        run: bash scripts/ci-architecture-gates.sh reverse core-sha256
+
+  gate-dns-noleak:
+    name: gate DNS does not leak
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - name: DNS does not leak
+        run: bash scripts/ci-architecture-gates.sh dns-noleak
+      - name: reverse — gate fails when DNS tests are missing or skipped
+        run: bash scripts/ci-architecture-gates.sh reverse dns-noleak
+
+  gate-ui-no-runtime-yaml:
+    name: gate UI does not write runtime YAML
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+      - name: UI no-runtime-YAML guard
+        run: bash scripts/ci-architecture-gates.sh ui-no-runtime-yaml
+      - name: reverse — planted runtime YAML write fails the guard
+        run: bash scripts/ci-architecture-gates.sh reverse ui-no-runtime-yaml
+
+  gate-no-metacubex:
+    name: gate no metacubex imports
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - name: no metacubex deps
+        run: bash scripts/ci-architecture-gates.sh no-metacubex
+      - name: reverse — planted metacubex dependency fails the guard
+        run: bash scripts/ci-architecture-gates.sh reverse no-metacubex
 
   test-windows:
     runs-on: windows-latest
