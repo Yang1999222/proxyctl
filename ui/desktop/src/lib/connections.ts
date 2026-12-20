@@ -35,10 +35,27 @@ export function connectionTransport(c: ConnectionRow): string {
   return net ? net.toUpperCase() : "—";
 }
 
-export function connectionRuleExit(c: ConnectionRow): string {
-  const rule = [c.rule, c.rulePayload].filter((s) => !!s?.trim()).join(":");
+export function connectionRuleLabel(c: ConnectionRow): string {
+  const rule = (c.rule ?? "").trim();
+  const payload = (c.rulePayload ?? "").trim();
+  if (rule && payload) return `${rule}:${payload}`.toLowerCase();
+  if (rule) return rule.toLowerCase();
+  if (payload) return payload.toLowerCase();
+  return "";
+}
+
+export function connectionExitLabel(c: ConnectionRow): string {
   const chain = (c.chains ?? []).filter(Boolean);
-  const exit = chain.length > 0 ? chain[chain.length - 1] : "";
+  return chain.length > 0 ? chain[chain.length - 1] : "";
+}
+
+export function connectionExitIsReject(c: ConnectionRow): boolean {
+  return connectionExitLabel(c).toUpperCase() === "REJECT";
+}
+
+export function connectionRuleExit(c: ConnectionRow): string {
+  const rule = connectionRuleLabel(c);
+  const exit = connectionExitLabel(c);
   if (rule && exit) return `${rule} → ${exit}`;
   return rule || exit || "—";
 }
