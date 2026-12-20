@@ -18,7 +18,7 @@ export function AppShell() {
         <Sidebar />
         <button
           type="button"
-          className="fixed bottom-4 right-4 z-30 flex h-9 w-9 items-center justify-center rounded-full border border-outline-variant bg-surface-container-low font-mono-sm text-mono-sm text-on-surface-variant shadow-sm hover:bg-surface-container"
+          className="pc-btn pc-btn-secondary fixed bottom-4 right-4 z-30 h-9 w-9 rounded-full p-0 shadow-sm"
           title="小白向导 (?)"
           aria-label="打开小白向导"
           onClick={openHelp}
@@ -26,13 +26,13 @@ export function AppShell() {
           ?
         </button>
         <HelpModal open={helpOpen} onClose={closeHelp} />
-        <main className="ml-60 min-h-screen bg-background">
+        <main className="pc-main min-h-screen bg-background">
           {isFullWidth ? (
             <div className="min-h-screen w-full">
               <Outlet />
             </div>
           ) : (
-            <div className="mx-auto max-w-5xl px-8 py-10 lg:px-12 lg:py-14">
+            <div className="pc-page">
               <Outlet />
             </div>
           )}

@@ -13,6 +13,7 @@ import { ResidentialSlotsPage } from "./pages/ResidentialSlotsPage";
 import { SpeedtestPage } from "./pages/SpeedtestPage";
 import { RulesDnsPage } from "./pages/RulesDnsPage";
 import { AboutPage } from "./pages/AboutPage";
+import { AppearancePage } from "./pages/AppearancePage";
 import { AdvancedOnly } from "./lib/advanced";
 
 export default function App() {
@@ -38,6 +39,7 @@ export default function App() {
         <Route path="/connections" element={<ConnectionsPage />} />
         <Route path="/diagnostics" element={<DiagnosticsPage />} />
         <Route path="/rules-dns" element={<RulesDnsPage />} />
+        <Route path="/appearance" element={<AppearancePage />} />
         <Route path="/history" element={<HistoryPage />} />
         <Route path="/about" element={<AboutPage />} />
       </Route>

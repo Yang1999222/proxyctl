@@ -34,12 +34,9 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="mb-8">
+    <header className="mb-8" data-page-icon={icon}>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <div className="mb-2 text-on-surface-variant">
-            <span className="material-symbols-outlined text-[28px]">{icon}</span>
-          </div>
           <h1 className="font-headline-lg text-headline-lg text-on-surface">{title}</h1>
           {subtitle && (
             <p className="mt-2 max-w-2xl font-body-sm text-body-sm text-on-surface-variant">{subtitle}</p>

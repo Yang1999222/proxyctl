@@ -1,18 +1,18 @@
 export type StatusTone = "ok" | "warn" | "busy" | "fail" | "idle" | "current";
 
 const TONE: Record<StatusTone, string> = {
-  ok: "border-secondary/25 bg-secondary-container/30 text-secondary",
-  current: "border-secondary/25 bg-secondary-container/40 text-secondary",
-  warn: "border-amber-400/40 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  busy: "border-outline-variant bg-surface-container text-on-surface-variant",
-  fail: "border-danger/40 bg-danger/10 text-danger",
-  idle: "border-outline-variant bg-surface-container-low text-on-surface-variant",
+  ok: "pc-chip pc-chip-ok",
+  current: "pc-chip pc-chip-current",
+  warn: "pc-chip pc-chip-warn",
+  busy: "pc-chip pc-chip-busy",
+  fail: "pc-chip pc-chip-fail",
+  idle: "pc-chip pc-chip-idle",
 };
 
 const DOT: Record<StatusTone, string> = {
   ok: "bg-secondary",
   current: "bg-secondary",
-  warn: "bg-amber-500",
+  warn: "bg-warning",
   busy: "bg-outline",
   fail: "bg-danger",
   idle: "bg-outline",
@@ -26,12 +26,7 @@ export function StatusBadge({
   label: string;
 }) {
   return (
-    <span
-      className={[
-        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-label-sm text-label-sm",
-        TONE[tone],
-      ].join(" ")}
-    >
+    <span className={TONE[tone]}>
       <span className={`h-1.5 w-1.5 rounded-full ${DOT[tone]}`} />
       {label}
     </span>
