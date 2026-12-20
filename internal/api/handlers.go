@@ -59,7 +59,7 @@ func (s *Server) Handler() http.Handler {
 	if s.serveAuth != nil {
 		h = s.serveAuth.Wrap(h)
 	}
-	return h
+	return wrapAPIRedact(h)
 }
 
 func (s *Server) EnableServeAuth(token string) {
@@ -205,14 +205,22 @@ func (s *Server) routes() {
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	writeJSONValue(w, status, redactAPIValue(v))
 }
 
 func writeJSONNoStore(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, status, v)
+	// POST /api/proxy-url and POST /api/profiles/{id}/proxy-url keep local creds.
+	// mux.ServeHTTP reaches those handlers without the Handler() wrapper.
+	if allowPlaintextAPIResponse(w) {
+		writeJSONValue(w, status, v)
+		return
+	}
+	if _, wrapped := w.(*redactResponseWriter); !wrapped {
+		writeJSONValue(w, status, v)
+		return
+	}
+	writeJSONValue(w, status, redactAPIValue(v))
 }
 
 func writeMethodNotAllowed(w http.ResponseWriter) {
@@ -220,7 +228,11 @@ func writeMethodNotAllowed(w http.ResponseWriter) {
 }
 
 func writeErr(w http.ResponseWriter, status int, err error) {
-	writeJSON(w, status, map[string]string{"error": err.Error()})
+	msg := ""
+	if err != nil {
+		msg = store.RedactSecretURLs(redactAPIText(err.Error()))
+	}
+	writeJSON(w, status, map[string]string{"error": msg})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
