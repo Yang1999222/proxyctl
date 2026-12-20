@@ -2,7 +2,7 @@
 
 P3 本地桌面壳：**React + Vite + Tailwind v4**。
 
-现网桌面 UI 按 12 页 Notion 说明组织侧栏与页面（概览、住宅槽、来源、节点、测速、链路、环境、连接、诊断、规则与 DNS、更新记录、关于）。P9 确认后增加「AI 账号」页，绑定既有隔离环境；不改写为 Stitch 稿中的工作台 / 凭据管理侧栏。规则与 DNS 是链路子页：草稿横幅、应用配置、重置更改与逐行语法校验；只提供规则模式与全局代理，不提供直连模式。住宅槽、TUN、直连白名单仍在「高级」开关后，默认关闭。安全红线不变：仅回环、强制认证、无链路 MATCH,REJECT、失败不回退直连、控制面只用命名管道 / Unix socket。
+现网桌面 UI 按 12 页 Notion 说明组织侧栏与页面（概览、住宅槽、来源、节点、测速、链路、环境、连接、诊断、规则与 DNS、更新记录、关于）。P9 确认后增加「AI 账号」页，绑定既有隔离环境；客户端管理放在该页内，不改写为 Stitch 稿中的工作台 / 客户端管理 / 凭据管理侧栏。规则与 DNS 是链路子页：草稿横幅、应用配置、重置更改与逐行语法校验；只提供规则模式与全局代理，不提供直连模式。住宅槽、TUN、直连白名单仍在「高级」开关后，默认关闭。安全红线不变：仅回环、强制认证、无链路 MATCH,REJECT、失败不回退直连、控制面只用命名管道 / Unix socket。
 
 - **当前默认主题：** Notion 经典配色，明暗跟随系统（无本地偏好时为 `notion` + `system`）。本机系统为浅色时，界面为 Notion 亮色侧栏布局。Cage 暗色仍是可选配色，见 [UI-THEMES.md](./UI-THEMES.md)、[UI-DARK-CAGE.md](./UI-DARK-CAGE.md) 与 [UI-CHANGELOG.md](./UI-CHANGELOG.md)。
 - **Stitch 源稿：** 项目 **proxyctl 桌面 UI（Notion 风格）**（`projects/5361420927868697464`），亮色 HTML 在 `ui/desktop/stitch/`；Notion 同步多屏在 `ui/desktop/stitch/notion/`；暗色 Obsidian Proxy 五屏在 `ui/desktop/stitch/dark/`（含 **链路**）。

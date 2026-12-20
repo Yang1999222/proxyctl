@@ -543,6 +543,12 @@ export const api = {
       { method: "POST", body: "{}" },
     ),
   aiAccounts: () => req<AIAccountsListResponse>("/api/ai-accounts"),
+  aiClients: () => req<AIClientsScanResponse>("/api/ai-accounts/clients"),
+  scanAIClients: () =>
+    req<AIClientsScanResponse>("/api/ai-accounts/clients/scan", {
+      method: "POST",
+      body: "{}",
+    }),
   createAIAccount: (body: AIAccountInput) =>
     req<AIAccountMutationResponse>("/api/ai-accounts", {
       method: "POST",
@@ -820,6 +826,30 @@ export type AIAccountStopResponse = {
   account_id?: string;
   profile_id?: string;
   runtime?: BrowserRuntimeStatus;
+};
+
+export type AIClientCapability = {
+  id: string;
+  label: string;
+  value: string;
+  value_label: string;
+};
+
+export type AIClientView = {
+  id: string;
+  name: string;
+  summary: string;
+  detected: boolean;
+  status: string;
+  status_label: string;
+  launch_allowed: boolean;
+  reason?: string;
+  capabilities?: AIClientCapability[];
+  linked_accounts?: string[];
+};
+
+export type AIClientsScanResponse = {
+  clients: AIClientView[];
 };
 
 export type ResidentialSlotPublic = {
