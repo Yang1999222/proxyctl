@@ -68,9 +68,9 @@ export function ConfirmDialog({
               )}
             </>
           ) : isDelete ? (
-            "删除后将移除该环境的配置、独立回环监听器及本地代理认证凭据。此操作不可撤销。"
+            "将永久移除该隔离环境目录及全部本地数据，不可恢复。"
           ) : (
-            "将清空该隔离浏览器的 Cookie、本地存储与缓存目录，但保留环境配置、端口和链路绑定。"
+            "将清空该环境的本地 Cookie、缓存与会话存储，但保留环境配置与链路绑定。"
           )}
         </p>
         <div className="mt-5 flex items-center justify-end gap-2">
