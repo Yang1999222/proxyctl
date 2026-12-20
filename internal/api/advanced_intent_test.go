@@ -188,6 +188,7 @@ func TestAdvancedOffKeepsTunDirectResidentialForbidden(t *testing.T) {
 func assertAdvancedWritesForbidden(t *testing.T, srv *Server) {
 	t.Helper()
 	cases := []struct{ method, path, body string }{
+		{http.MethodGet, "/api/tun/capabilities", ""},
 		{http.MethodPost, "/api/diagnostics", `{"dns_policy":"off","tun_enabled":true}`},
 		{http.MethodPost, "/api/diagnostics/rules/apply", `{"direct_domains":["new.example"],"apply":false}`},
 		{http.MethodGet, "/api/residential/slots", ""},
