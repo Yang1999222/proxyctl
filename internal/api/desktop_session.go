@@ -18,10 +18,12 @@ const (
 
 // DesktopSession is persisted desktop launch / core preference (opt-in restore).
 type DesktopSession struct {
-	RestoreCoreOnLaunch bool   `json:"restore_core_on_launch"`
-	UpdateReminders     bool   `json:"update_reminders"`
-	AdvancedFeatures    bool   `json:"advanced_features"` // gates residential slots; default off
-	LastDesired         string `json:"last_desired,omitempty"` // running | stopped
+	RestoreCoreOnLaunch bool `json:"restore_core_on_launch"`
+	UpdateReminders     bool `json:"update_reminders"`
+	// AdvancedFeatures is filled from the store on API responses. It is not
+	// persisted in desktop-session.json; leftover or missing session values stay off.
+	AdvancedFeatures bool   `json:"advanced_features"`
+	LastDesired      string `json:"last_desired,omitempty"` // running | stopped
 }
 
 func defaultDesktopSession() DesktopSession {
@@ -44,6 +46,8 @@ func loadDesktopSession(stateRoot string) (DesktopSession, error) {
 	if s.LastDesired == "" {
 		s.LastDesired = coreDesiredStopped
 	}
+	// Session file is not authoritative for the advanced switch.
+	s.AdvancedFeatures = false
 	return s, nil
 }
 
@@ -51,6 +55,7 @@ func saveDesktopSession(stateRoot string, s DesktopSession) error {
 	if s.LastDesired != coreDesiredRunning && s.LastDesired != coreDesiredStopped {
 		return errors.New("invalid last_desired")
 	}
+	s.AdvancedFeatures = false
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err

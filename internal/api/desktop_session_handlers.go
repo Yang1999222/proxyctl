@@ -18,6 +18,7 @@ func (s *Server) handleDesktopSessionGet(w http.ResponseWriter, _ *http.Request)
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	sess.AdvancedFeatures = advancedEnabled(e)
 	writeJSON(w, http.StatusOK, sess)
 }
 
@@ -47,13 +48,17 @@ func (s *Server) handleDesktopSessionPatch(w http.ResponseWriter, r *http.Reques
 		if body.UpdateReminders != nil {
 			sess.UpdateReminders = *body.UpdateReminders
 		}
-		if body.AdvancedFeatures != nil {
-			sess.AdvancedFeatures = *body.AdvancedFeatures
-		}
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	if body.AdvancedFeatures != nil {
+		if err := setStoreAdvancedFeatures(e, *body.AdvancedFeatures); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	sess.AdvancedFeatures = advancedEnabled(e)
 	writeJSON(w, http.StatusOK, sess)
 }

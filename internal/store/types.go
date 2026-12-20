@@ -139,5 +139,8 @@ type Store struct {
 	AIAccounts    []AIAccount      `json:"ai_accounts,omitempty"`
 	Diagnostics   Diagnostics      `json:"diagnostics,omitempty"`
 	Residential   ResidentialSlots `json:"residential,omitempty"`
-	Sources       []Source         `json:"sources"`
+	// AdvancedFeatures gates TUN, the direct-domain whitelist, and residential slots.
+	// Default off. Missing field or unreadable store is treated as off by the API.
+	AdvancedFeatures bool     `json:"advanced_features,omitempty"`
+	Sources          []Source `json:"sources"`
 }

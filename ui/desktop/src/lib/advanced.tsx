@@ -14,7 +14,7 @@ const AdvancedContext = createContext<AdvancedState>({
   setEnabled: async () => {},
 });
 
-/** 「高级功能」开关（默认关闭），持久化在 desktop session；后端同样据此拒绝住宅槽 API。 */
+/** 「高级功能」开关（默认关闭），持久化在意图 store；PATCH /api/desktop/session 仍是写入路径。缺失或读取失败视为关闭。 */
 export function AdvancedProvider({ children }: { children: ReactNode }) {
   const [enabled, setEnabledState] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -22,14 +22,14 @@ export function AdvancedProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void api
       .desktopSession()
-      .then((s) => setEnabledState(!!s.advanced_features))
+      .then((s) => setEnabledState(s.advanced_features === true))
       .catch(() => setEnabledState(false))
       .finally(() => setLoaded(true));
   }, []);
 
   const setEnabled = useCallback(async (on: boolean) => {
     const s = await api.patchDesktopSession({ advanced_features: on });
-    setEnabledState(!!s.advanced_features);
+    setEnabledState(s.advanced_features === true);
   }, []);
 
   return (

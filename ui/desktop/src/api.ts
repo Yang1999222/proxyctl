@@ -111,6 +111,7 @@ export type TunCapabilities = {
 export type DesktopSession = {
   restore_core_on_launch: boolean;
   update_reminders?: boolean;
+  /** Advanced switch from the intent store. Missing or unreadable values are off. */
   advanced_features?: boolean;
   last_desired?: string;
 };
@@ -201,6 +202,7 @@ export const api = {
   status: (signal?: AbortSignal) => req<Status>("/api/status", signal ? { signal } : undefined),
   desktopApp: () => req<DesktopAppInfo>("/api/desktop/app"),
   desktopSession: () => req<DesktopSession>("/api/desktop/session"),
+  // PATCH remains the UI write path; the backend persists advanced_features on the store.
   patchDesktopSession: (body: {
     restore_core_on_launch?: boolean;
     update_reminders?: boolean;

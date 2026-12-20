@@ -18,10 +18,25 @@ func errAdvancedDisabled(feature string) error {
 	return fmt.Errorf("%s属于高级功能（默认关闭）；请先在诊断页开启「高级功能」", feature)
 }
 
-// advancedEnabled fails closed: an unreadable session counts as disabled.
+// advancedEnabled fails closed: a missing or unreadable store counts as disabled.
+// desktop-session.json is not a source of this flag.
 func advancedEnabled(e env) bool {
-	sess, err := loadDesktopSession(e.stateRoot)
-	return err == nil && sess.AdvancedFeatures
+	st, err := store.Load(e.storePath)
+	return err == nil && st.AdvancedFeatures
+}
+
+// setStoreAdvancedFeatures persists the advanced switch on the intent store.
+func setStoreAdvancedFeatures(e env, on bool) error {
+	st, err := e.loadStore()
+	if err != nil {
+		return err
+	}
+	if st.AdvancedFeatures == on {
+		return nil
+	}
+	expected := st.Revision
+	st.AdvancedFeatures = on
+	return st.Save(e.storePath, e.lockPath, expected)
 }
 
 func requireAdvanced(w http.ResponseWriter, e env, feature string) bool {

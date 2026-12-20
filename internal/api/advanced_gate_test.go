@@ -165,7 +165,7 @@ func TestTunAndDirectDomainsAllowedWhenAdvancedOn(t *testing.T) {
 	if rec := serveGate(srv, http.MethodPost, "/api/diagnostics", diagnosticsBody(t, savedGatedDiagnostics())); rec.Code != http.StatusOK {
 		t.Fatalf("diagnostics: %d %s", rec.Code, rec.Body.String())
 	}
-	assertGatedDiagnosticsKept(t, cfg, 2)
+	assertGatedDiagnosticsKept(t, cfg, 3)
 
 	rec := serveGate(srv, http.MethodPost, "/api/diagnostics/rules/apply",
 		`{"direct_domains":["keep.example","new.example"],"apply":false}`)
@@ -191,7 +191,7 @@ func TestAdvancedOffKeepsCompiledTunAndDirectConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	setAdvanced(t, srv, false)
-	assertGatedDiagnosticsKept(t, cfg, 1)
+	assertGatedDiagnosticsKept(t, cfg, 3)
 	after, err := e.compile(loadGateStore(t, cfg))
 	if err != nil {
 		t.Fatal(err)
@@ -217,8 +217,11 @@ func TestAdvancedOffDoesNotEnableTun(t *testing.T) {
 	setAdvanced(t, srv, false)
 
 	st := loadGateStore(t, cfg)
-	if st.Revision != 1 || st.Diagnostics.TunEnabled || len(st.Diagnostics.DirectDomains) != 0 {
-		t.Fatalf("toggling advanced changed store: rev=%d %+v", st.Revision, st.Diagnostics)
+	if st.Revision != 3 || st.Diagnostics.TunEnabled || len(st.Diagnostics.DirectDomains) != 0 {
+		t.Fatalf("toggling advanced changed tun/direct: rev=%d %+v", st.Revision, st.Diagnostics)
+	}
+	if st.AdvancedFeatures {
+		t.Fatal("advanced remained on after toggle off")
 	}
 	e, err := openEnv()
 	if err != nil {
