@@ -161,13 +161,16 @@ try {
   for (const needle of [
     "更新记录",
     "当前安装版本",
-    "0.0.0-dev",
+    "v0.0.0-dev",
     "Mihomo 核心兼容",
     "v1.19.34",
     "新增",
     "优化",
+    "修复",
+    "当前版本",
     "不是网络访问历史",
     "本地记录",
+    "记录不含网络流量或访问历史",
   ]) {
     if (!historyText.includes(needle)) {
       throw new Error(`history page missing ${JSON.stringify(needle)}: ${historyText.slice(0, 400)}`);
@@ -175,6 +178,17 @@ try {
   }
   if (historyText.includes("password") || historyText.includes("socks5://")) {
     throw new Error("history page leaked credential-like text");
+  }
+  if (historyText.includes("v0.0.9") || historyText.includes("v0.0.8") || historyText.includes("2025-03-18")) {
+    throw new Error("history page rendered Stitch sample versions instead of the local changelog");
+  }
+  const latestTitle = changelog
+    .split(/\r?\n/)
+    .find((line) => line.startsWith("## "))
+    ?.replace(/^##\s+\d{4}-\d{2}-\d{2}\s*[—–-]\s*/, "")
+    .trim();
+  if (latestTitle && !historyText.includes(latestTitle)) {
+    throw new Error(`history page missing latest local changelog title ${JSON.stringify(latestTitle)}`);
   }
   history.reactRoot.unmount();
   history.window.close();
