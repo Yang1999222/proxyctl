@@ -333,9 +333,9 @@ try {
   closed.window.close();
 
   closed = await renderPath(vite, "/credentials", false);
-  await waitFor(() => (document.body.textContent || "").includes("凭据管理") && (document.body.textContent || "").includes("核心保管边界"));
+  await waitFor(() => (document.body.textContent || "").includes("凭据管理") && (document.body.textContent || "").includes("会话管理方"));
   const credText = document.body.textContent || "";
-  if (credText.includes("password") || credText.includes("登录邮箱：")) {
+  if (credText.includes("password") || credText.includes("登录邮箱：") || document.querySelector('input[type="password"]') || document.querySelector('input[type="email"]')) {
     throw new Error("credentials page leaked secrets");
   }
   closed.reactRoot.unmount();

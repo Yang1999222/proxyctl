@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StatusBadge } from "../StatusBadge";
 import { api, type AIAccountView, type AIRunRecord, type AIWorkbenchResponse } from "../../api";
+import { sanitizeRunText } from "../../lib/aiRunRecords";
 import { accountTitle, launchLabel, primaryAction, statusBadge } from "./labels";
+import { RunRecordsPanel } from "./RunRecordsPanel";
 
 const POLL_INTERVAL_MS = 5000;
-
-type RecordFilter = "all" | "preflight" | "blocked_launch" | "start";
 
 function kindLabel(kind: string): string {
   switch (kind) {
@@ -18,23 +18,6 @@ function kindLabel(kind: string): string {
     default:
       return "记录";
   }
-}
-
-function resultLabel(record: AIRunRecord): string {
-  if (record.kind === "blocked_launch" || record.status === "blocked") {
-    if (record.kind === "blocked_launch") return "启动已拦截 (REJECT)";
-    return record.title || "已拦截";
-  }
-  if (record.kind === "preflight" && record.status === "ok") return "预检通过";
-  if (record.kind === "start") return "独立浏览器已启动";
-  return record.title || kindLabel(record.kind);
-}
-
-function kindTone(record: AIRunRecord): "ok" | "fail" | "warn" | "idle" {
-  if (record.kind === "blocked_launch" || record.status === "blocked") return "fail";
-  if (record.kind === "preflight" && record.status === "ok") return "ok";
-  if (record.kind === "start") return "ok";
-  return "idle";
 }
 
 function eventIcon(record: AIRunRecord): string {
@@ -60,12 +43,6 @@ function relativeTime(iso: string): string {
   return `${days} 天前`;
 }
 
-function envLabel(record: AIRunRecord, account?: AIAccountView): string {
-  const profile = record.profile_name || account?.profile_name || "未绑定";
-  const method = account ? launchLabel(account.launch_method) : "";
-  return method ? `${profile} · ${method}` : profile;
-}
-
 export type WorkbenchActions = {
   accounts: AIAccountView[];
   busyById: Record<string, string>;
@@ -83,7 +60,6 @@ export function AIAccountWorkbench({
   mode: "workbench" | "records";
   actions: WorkbenchActions;
 }) {
-  const [filter, setFilter] = useState<RecordFilter>("all");
   const [data, setData] = useState<AIWorkbenchResponse | null>(null);
   const [err, setErr] = useState("");
   const [detail, setDetail] = useState<AIRunRecord | null>(null);
@@ -99,6 +75,7 @@ export function AIAccountWorkbench({
   }, []);
 
   useEffect(() => {
+    if (mode === "records") return;
     let active = true;
     void fetchWorkbench();
     const timer = window.setInterval(() => {
@@ -108,7 +85,7 @@ export function AIAccountWorkbench({
       active = false;
       window.clearInterval(timer);
     };
-  }, [fetchWorkbench]);
+  }, [fetchWorkbench, mode]);
 
   useEffect(() => {
     if (!detail) return;
@@ -118,12 +95,6 @@ export function AIAccountWorkbench({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [detail]);
-
-  const records = data?.records ?? [];
-  const filtered = useMemo(() => {
-    if (filter === "all") return records;
-    return records.filter((item) => item.kind === filter);
-  }, [records, filter]);
 
   const accountById = useMemo(() => {
     const map = new Map<string, AIAccountView>();
@@ -210,7 +181,7 @@ export function AIAccountWorkbench({
                       <span className="material-symbols-outlined text-[18px] text-on-surface-variant" aria-hidden="true">
                         {eventIcon(item)}
                       </span>
-                      <span className="truncate text-on-surface">{item.title}</span>
+                      <span className="truncate text-on-surface">{sanitizeRunText(item.title) || "已记录"}</span>
                     </span>
                     <span className="shrink-0 text-on-surface-variant">{relativeTime(item.created_at)}</span>
                   </button>
@@ -221,81 +192,7 @@ export function AIAccountWorkbench({
           <p className="mt-3 font-label-sm text-label-sm text-outline">记录不含凭据、邮箱、完整 IP 或本地路径</p>
         </div>
       ) : (
-        <div>
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            {(
-              [
-                ["all", "全部记录"],
-                ["blocked_launch", "拦截"],
-                ["preflight", "预检"],
-                ["start", "启动"],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setFilter(id)}
-                className={[
-                  "rounded-full px-3 py-1 font-label-sm text-label-sm",
-                  filter === id
-                    ? "bg-secondary text-on-primary"
-                    : "border border-outline-variant text-on-surface-variant hover:bg-surface-container",
-                ].join(" ")}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {filtered.length === 0 ? (
-            <p className="py-6 text-center font-body-sm text-body-sm text-on-surface-variant">还没有本地运行记录。</p>
-          ) : (
-            <div className="overflow-x-auto rounded-xl border border-outline-variant">
-              <table className="w-full min-w-[40rem] text-left font-body-sm text-body-sm">
-                <thead className="border-b border-outline-variant bg-surface-container-low font-label-md text-label-md text-on-surface-variant">
-                  <tr>
-                    <th className="px-3 py-2">时间</th>
-                    <th className="px-3 py-2">账号</th>
-                    <th className="px-3 py-2">环境</th>
-                    <th className="px-3 py-2">结果</th>
-                    <th className="px-3 py-2">操作</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-outline-variant bg-surface-container-lowest">
-                  {filtered.map((item) => {
-                    const account = item.account_id ? accountById.get(item.account_id) : undefined;
-                    return (
-                      <tr key={item.id}>
-                        <td className="px-3 py-2 text-on-surface-variant">{relativeTime(item.created_at)}</td>
-                        <td className="px-3 py-2">{account ? accountTitle(account) : item.account_name || "—"}</td>
-                        <td className="px-3 py-2">{envLabel(item, account)}</td>
-                        <td className="px-3 py-2">
-                          <StatusBadge tone={kindTone(item)} label={resultLabel(item)} />
-                        </td>
-                        <td className="px-3 py-2">
-                          <button
-                            type="button"
-                            onClick={() => setDetail(item)}
-                            className="rounded-lg border border-outline-variant px-2.5 py-1 font-label-md text-label-md hover:bg-surface-container"
-                          >
-                            查看详情
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <section className="mt-4 rounded-xl border border-secondary/25 bg-secondary-container/20 px-4 py-3">
-            <div className="flex items-start gap-2">
-              <span className="material-symbols-outlined mt-0.5 text-[18px] text-secondary" aria-hidden="true">
-                info
-              </span>
-              <p className="font-body-sm text-body-sm text-on-surface-variant">记录不含凭据、邮箱、完整 IP 或本地路径。</p>
-            </div>
-          </section>
-        </div>
+        <RunRecordsPanel />
       )}
 
       {detail ? (
@@ -311,7 +208,7 @@ export function AIAccountWorkbench({
             onClick={(event) => event.stopPropagation()}
           >
             <h3 id="ai-run-detail-title" className="font-title-lg text-title-lg text-on-surface">
-              {detail.title}
+              {sanitizeRunText(detail.title) || "运行记录"}
             </h3>
             <dl className="mt-3 space-y-2 font-body-sm text-body-sm">
               <div>
@@ -320,19 +217,19 @@ export function AIAccountWorkbench({
               </div>
               <div>
                 <dt className="text-on-surface-variant">账号</dt>
-                <dd>{detail.account_name || "—"}</dd>
+                <dd>{sanitizeRunText(detail.account_name) || "—"}</dd>
               </div>
               <div>
                 <dt className="text-on-surface-variant">环境</dt>
-                <dd>{detail.profile_name || "未绑定"}</dd>
+                <dd>{sanitizeRunText(detail.profile_name) || "未绑定"}</dd>
               </div>
               <div>
                 <dt className="text-on-surface-variant">链路</dt>
-                <dd>{detail.chain_name || "—"}</dd>
+                <dd>{sanitizeRunText(detail.chain_name) || "—"}</dd>
               </div>
               <div>
                 <dt className="text-on-surface-variant">说明</dt>
-                <dd>{detail.reason || "无额外说明"}</dd>
+                <dd>{sanitizeRunText(detail.reason) || "无额外说明"}</dd>
               </div>
             </dl>
             <div className="mt-4 flex justify-end">
