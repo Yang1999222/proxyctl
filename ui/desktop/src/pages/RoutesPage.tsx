@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   type ChainView,
-  type DelayResult,
   type DiagnosticsPrefs,
   type NodeRow,
   type ResidentialSlotsResponse,
@@ -15,6 +14,7 @@ import {
   buildRuleRows,
   chainToDraft,
   createEmptyDraft,
+  DEFAULT_MIXED_PORT,
   draftToRouteHops,
   filterEntryCandidates,
   pickAutoResidentialDraft,
@@ -36,7 +36,6 @@ import { YamlPreviewModal } from "../components/chain-builder/YamlPreviewModal";
 import { useAdvanced } from "../lib/advanced";
 import { formatAppliedAt } from "../lib/format";
 import { Link } from "react-router-dom";
-import { StatusBadge } from "../components/StatusBadge";
 
 const DEFAULT_FILTER: EntryFilterState = {
   maxDelayMs: 200,
@@ -63,14 +62,11 @@ export function RoutesPage() {
   const [filter, setFilter] = useState<EntryFilterState>(DEFAULT_FILTER);
   const [delays, setDelays] = useState<NodeDelayMap>({});
   const [chainDelays, setChainDelays] = useState<NodeDelayMap>({});
-  const [egressResult, setEgressResult] = useState<DelayResult | null>(null);
-
   const [pickerMode, setPickerMode] = useState<NodePickerMode | null>(null);
   const [yamlOpen, setYamlOpen] = useState(false);
 
   const [applyBusy, setApplyBusy] = useState(false);
   const [probeBusy, setProbeBusy] = useState(false);
-  const [egressBusy, setEgressBusy] = useState(false);
   const [dnsBusy, setDnsBusy] = useState(false);
   const [rulesBusy, setRulesBusy] = useState(false);
 
@@ -173,8 +169,13 @@ export function RoutesPage() {
   );
 
   const ruleRows = useMemo(
-    () => buildRuleRows(diagnostics, draft.name, !!draft.landingNodeId.trim()),
-    [diagnostics, draft.name, draft.landingNodeId],
+    () =>
+      buildRuleRows(
+        diagnostics,
+        draft.name,
+        !!draft.landingNodeId.trim() && nodes.some((r) => r.node.id === draft.landingNodeId),
+      ),
+    [diagnostics, draft.name, draft.landingNodeId, nodes],
   );
 
   const snippet = useMemo(
@@ -190,8 +191,9 @@ export function RoutesPage() {
         filteredEntryCandidates,
         diagnostics,
         status,
+        advanced,
       ),
-    [draft, nodes, filteredEntryCandidates, diagnostics, status],
+    [draft, nodes, filteredEntryCandidates, diagnostics, status, advanced],
   );
 
   const selectedChain = useMemo(
@@ -411,23 +413,25 @@ export function RoutesPage() {
     }
   }
 
-  async function handleCheckEgress() {
-    setErr("");
-    setEgressBusy(true);
-    try {
-      const res = await api.check("https://api.ipify.org?format=json");
-      setEgressResult(res);
-      if (selectedChainId && typeof res.delay_ms === "number" && res.delay_ms > 0) {
-        setChainDelays((prev) => ({
-          ...prev,
-          [selectedChainId]: { ok: true, delay_ms: res.delay_ms },
-        }));
-      }
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setEgressBusy(false);
+  function handleChangeStrategy(strategy: "url-test" | "fallback") {
+    setDraft((prev) => {
+      if (prev.entryMode === "group" && prev.entryStrategy === strategy) return prev;
+      return {
+        ...prev,
+        entryMode: "group",
+        entrySourceId: prev.entrySourceId || defaultSourceId,
+        entryStrategy: strategy,
+        dirty: true,
+      };
+    });
+  }
+
+  function handleChangeStrategyMode(mode: "single" | "url-test" | "fallback") {
+    if (mode === "single") {
+      handleChangeEntryMode("single");
+      return;
     }
+    handleChangeStrategy(mode);
   }
 
   async function handleToggleDnsProtection(next: boolean) {
@@ -502,77 +506,102 @@ export function RoutesPage() {
     }
   }
 
-  const activeChainLatency =
-    (selectedChainId && chainDelays[selectedChainId]?.delay_ms) ||
-    (egressResult?.delay_ms && egressResult.delay_ms > 0 ? egressResult.delay_ms : undefined);
+  const listenPort = status?.port && status.port > 0 ? status.port : DEFAULT_MIXED_PORT;
+  const runningChain = chains.find((c) => c.id === activeChainId || c.active);
+  const runningName = runningChain?.name ?? "";
+  const runningPill = runningName
+    ? `当前运行：${runningName}（已应用）`
+    : "当前运行：无链路（MATCH,REJECT）";
+  const landingReady = !!draft.landingNodeId.trim() && nodes.some((r) => r.node.id === draft.landingNodeId);
+  const canvasStatus = applyBusy
+    ? "状态：应用中"
+    : isNewDraft
+      ? "状态：草稿"
+      : draft.dirty
+        ? "状态：待应用"
+        : isApplied
+          ? "状态：已应用（与当前运行一致）"
+          : !landingReady
+            ? "状态：失败（固定落地不可用，MATCH,REJECT）"
+            : "状态：已保存";
+  const panelCandidates =
+    draft.entryMode === "single" && draft.entryNodeId
+      ? nodes.filter((r) => r.node.id === draft.entryNodeId)
+      : filteredEntryCandidates;
 
   return (
     <div className="flex min-h-screen flex-col bg-surface lg:h-screen lg:overflow-hidden">
-      {/* Top Header */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-outline-variant bg-surface-container-lowest px-8 py-5">
-        <div>
-          <h1 className="font-headline-lg text-headline-lg text-on-surface">链路</h1>
-          <p className="mt-0.5 font-body-sm text-body-sm text-on-surface-variant">
-            用 dialer-proxy 把入口节点和固定 IP 落地串起来，无需写脚本
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setYamlOpen(true)}
-            className="rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-label-md text-label-md text-on-surface shadow-xs transition-colors duration-150 hover:bg-surface-container-low"
-          >
-            预览 YAML
-          </button>
-          {advanced ? (
+      <header className="shrink-0 border-b border-outline-variant bg-surface px-6 py-4">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <h1 className="font-headline-sm text-headline-sm text-on-surface">链路</h1>
+            <div className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-secondary/20 bg-secondary-container/40 px-2.5 py-1 font-label-md text-label-md text-secondary">
+              <span className="material-symbols-outlined text-[14px]">
+                {runningName ? "check_circle" : "block"}
+              </span>
+              <span className="truncate">{runningPill}</span>
+            </div>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
             <button
               type="button"
-              onClick={handleAutoGenerate}
-              className="flex items-center gap-1.5 rounded-lg border border-secondary/50 bg-surface-container-lowest px-3 py-1.5 font-label-md text-label-md text-secondary shadow-xs transition-colors duration-150 hover:bg-secondary-container/20"
+              onClick={() => setYamlOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-label-md text-label-md text-on-surface hover:bg-surface-container-low"
             >
-              <span className="material-symbols-outlined text-[16px]">auto_fix_high</span>
-              <span>一键生成住宅链</span>
+              <span className="material-symbols-outlined text-[16px]">code</span>
+              预览 YAML
             </button>
-          ) : null}
-          <button
-            type="button"
-            disabled={applyBusy}
-            onClick={() => void handleApplyConfig()}
-            className="rounded-lg bg-primary-container px-3.5 py-1.5 font-label-md text-label-md text-on-primary shadow-xs transition-colors duration-150 hover:bg-primary disabled:opacity-50"
-          >
-            {applyBusy ? "应用中…" : "应用配置"}
-          </button>
-          {applyBusy ? (
-            <StatusBadge tone="busy" label="应用中" />
-          ) : isNewDraft ? (
-            <StatusBadge tone="warn" label="草稿" />
-          ) : isApplied ? (
-            <StatusBadge tone="ok" label="已应用" />
-          ) : (
-            <StatusBadge tone="warn" label="待应用" />
-          )}
-          <Link
-            to="/rules-dns"
-            className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
-          >
-            规则与 DNS
-          </Link>
+            <button
+              type="button"
+              onClick={handleNewChain}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-label-md text-label-md text-on-surface hover:bg-surface-container-low"
+            >
+              <span className="material-symbols-outlined text-[16px]">edit_note</span>
+              草稿
+            </button>
+            {advanced ? (
+              <button
+                type="button"
+                onClick={handleAutoGenerate}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-secondary/50 bg-surface-container-lowest px-3 py-1.5 font-label-md text-label-md text-secondary hover:bg-secondary-container/20"
+              >
+                <span className="material-symbols-outlined text-[16px]">auto_fix_high</span>
+                一键生成住宅链
+              </button>
+            ) : null}
+            <Link
+              to="/rules-dns"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-label-md text-label-md text-on-surface hover:bg-surface-container-low"
+            >
+              <span className="material-symbols-outlined text-[16px]">rule</span>
+              规则与 DNS
+            </Link>
+            <button
+              type="button"
+              disabled={applyBusy}
+              onClick={() => void handleApplyConfig()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary-container px-3.5 py-1.5 font-label-md text-label-md text-on-primary hover:bg-primary disabled:opacity-50"
+            >
+              <span className="material-symbols-outlined text-[16px]">publish</span>
+              {applyBusy ? "应用中…" : "应用配置"}
+            </button>
+          </div>
         </div>
-      </header>
-
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-outline-variant bg-surface-container-lowest px-8 py-2">
-        <span className="font-label-md text-label-md text-on-surface-variant">状态图例</span>
-        <StatusBadge tone="warn" label="草稿" />
-        <StatusBadge tone="warn" label="待应用" />
-        <StatusBadge tone="busy" label="应用中" />
-        <StatusBadge tone="ok" label="已应用" />
-        <StatusBadge tone="fail" label="失败" />
-        <StatusBadge tone="idle" label="未测" />
-        <span className="ml-auto font-body-sm text-body-sm text-on-surface-variant">
-          最近应用 {lastAppliedLabel}
-        </span>
+        <div className="mt-3 flex items-center justify-between gap-4 border-t border-outline-variant/60 pt-2.5">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="font-label-sm text-label-sm text-on-surface-variant">状态图例：</span>
+            <span className="inline-flex items-center gap-1 font-label-sm text-label-sm text-on-surface-variant">草稿</span>
+            <span className="inline-flex items-center gap-1 font-label-sm text-label-sm text-amber-800">待应用</span>
+            <span className="inline-flex items-center gap-1 font-label-sm text-label-sm text-on-surface">应用中</span>
+            <span className="inline-flex items-center gap-1 font-label-sm text-label-sm text-secondary">已应用</span>
+            <span className="inline-flex items-center gap-1 font-label-sm text-label-sm text-danger">失败</span>
+          </div>
+          <div className="font-mono-sm text-mono-sm text-on-surface-variant">
+            本地监听 127.0.0.1:{listenPort}
+          </div>
+        </div>
         {err ? (
-          <span className="flex flex-wrap gap-2 font-body-sm text-body-sm">
+          <div className="mt-2 flex flex-wrap gap-2 font-body-sm text-body-sm">
             <Link className="text-secondary underline" to="/nodes">
               前往节点
             </Link>
@@ -581,9 +610,9 @@ export function RoutesPage() {
                 前往住宅槽
               </Link>
             ) : null}
-          </span>
+          </div>
         ) : null}
-      </div>
+      </header>
 
       {(err || notice) && (
         <div
@@ -610,7 +639,7 @@ export function RoutesPage() {
       )}
 
       {/* 3-Column Workspace */}
-      <div className="flex min-h-0 flex-1 lg:overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <ChainListSidebar
           chains={chains}
           nodes={nodes}
@@ -635,22 +664,20 @@ export function RoutesPage() {
           delays={delays}
           status={status}
           residential={residential}
-          ruleCount={ruleRows.length}
           dnsProtectionOn={dnsProtectionOn}
           dnsBusy={dnsBusy}
-          egressBusy={egressBusy}
           entryProbeBusy={probeBusy}
-          egressResult={egressResult}
-          chainLatencyMs={activeChainLatency}
+          statusLabel={canvasStatus}
+          chainIdLabel={selectedChainId || "未保存"}
           onRenameDraft={(name) =>
             setDraft((prev) => ({ ...prev, name, dirty: true }))
           }
           onChangeEntryMode={handleChangeEntryMode}
+          onChangeStrategy={handleChangeStrategy}
           onRemoveEntryHop={handleRemoveEntryHop}
           onAddEntryHop={handleAddEntryHop}
           onOpenPicker={(mode) => setPickerMode(mode)}
           onTestEntryBatch={() => void handleProbeEntry()}
-          onCheckEgress={() => void handleCheckEgress()}
           onToggleDnsProtection={(next) => void handleToggleDnsProtection(next)}
         />
 
@@ -661,8 +688,14 @@ export function RoutesPage() {
           snippet={snippet}
           probeBusy={probeBusy}
           rulesBusy={rulesBusy}
+          selectedName={draft.name || "未命名链路"}
+          runningName={runningName}
+          lastAppliedLabel={lastAppliedLabel}
+          candidates={panelCandidates}
+          delays={delays}
           onChangeFilter={setFilter}
           onProbeEntry={() => void handleProbeEntry()}
+          onChangeStrategyMode={handleChangeStrategyMode}
           onAddRule={handleAddRule}
           onDeleteRule={handleDeleteRule}
           allowDirect={advanced}

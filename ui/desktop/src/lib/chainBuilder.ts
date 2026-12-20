@@ -55,7 +55,8 @@ export type YamlSnippetLine = {
 };
 
 const RELAY_TEST_URL = "http://www.gstatic.com/generate_204";
-const RELAY_INTERVAL_SEC = 300;
+export const RELAY_INTERVAL_SEC = 300;
+export const DEFAULT_MIXED_PORT = 17890;
 const MAX_CHAIN_NAME_BYTES = 96;
 
 /** Mask IPv4/IPv6 and strip any credentials or URI schemes from a server string. */
@@ -587,12 +588,13 @@ export function buildFullYamlPreview(
   filteredEntryCandidates: NodeRow[],
   diagnostics: DiagnosticsPrefs | null,
   status: Status | null,
+  allowDirect = false,
 ): string {
   const nodeMap = getNodeIndex(nodes).byId;
 
   const landingRow = draft.landingNodeId ? nodeMap.get(draft.landingNodeId) : undefined;
   const hasLanding = !!landingRow;
-  const port = status?.port && status.port > 0 ? status.port : 17890;
+  const port = status?.port && status.port > 0 ? status.port : DEFAULT_MIXED_PORT;
 
   const lines: string[] = [
     "# proxyctl 运行配置预览（敏感凭证已脱敏）",
@@ -766,7 +768,7 @@ export function buildFullYamlPreview(
     for (const r of ruleRows) {
       if (r.kind === "route_domain" && r.domain && hasLanding) {
         ruleLines.push(`  - DOMAIN-SUFFIX,${r.domain},RESIDENTIAL`);
-      } else if (r.kind === "direct_domain" && r.domain) {
+      } else if (allowDirect && r.kind === "direct_domain" && r.domain) {
         ruleLines.push(`  - DOMAIN-SUFFIX,${r.domain},DIRECT`);
       }
     }
@@ -800,8 +802,9 @@ export function buildRuleRows(
   hasChain: boolean,
 ): RuleRowView[] {
   const rows: RuleRowView[] = [];
-  const fixedLabel = hasChain ? (chainName.trim() || "固定 IP 出口") : "REJECT";
+  const fixedLabel = hasChain ? "当前链路" : "REJECT";
   const fixedTarget: "fixed" | "reject" = hasChain ? "fixed" : "reject";
+  void chainName;
 
   if (diagnostics?.rule_presets?.claude) {
     rows.push({
@@ -855,9 +858,9 @@ export function buildRuleRows(
 
   rows.push({
     key: "default:match",
-    ruleSet: "MATCH (非直连流量)",
+    ruleSet: "MATCH",
     target: hasChain ? "fixed" : "reject",
-    targetLabel: hasChain ? fixedLabel : "REJECT",
+    targetLabel: hasChain ? "当前链路" : "REJECT",
     kind: "default",
   });
 
