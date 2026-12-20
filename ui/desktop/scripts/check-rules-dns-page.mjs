@@ -176,23 +176,43 @@ try {
   if (!text.includes("规则模式") || !text.includes("全局代理")) {
     throw new Error("missing rule/global mode cards");
   }
-  if (document.querySelector('[data-testid="mode-direct"]') || /直连模式/.test(text) && text.includes("绕过所有代理")) {
+  if (!text.includes("MATCH,REJECT") || !text.includes("不回退直连")) {
+    throw new Error("page must state fail-closed MATCH,REJECT");
+  }
+  if (
+    document.querySelector('[data-testid="mode-direct"]') ||
+    text.includes("直连模式") ||
+    text.includes("绕过所有代理")
+  ) {
     throw new Error("direct mode must not appear");
   }
-  if (document.querySelector('[data-testid="direct-domains"]')) {
+  if (document.querySelector('[data-testid="direct-domains"]') || text.includes("直连域名列表")) {
     throw new Error("direct_domains must stay hidden when advanced is off");
   }
   const listen = document.querySelector('[data-testid="dns-listen"]');
-  if (!listen || /0\.0\.0\.0/.test(listen.value)) {
-    throw new Error("DNS listen must not expose a non-loopback bind");
+  if (!listen || !listen.readOnly || /0\.0\.0\.0/.test(listen.value) || /:1053\b/.test(listen.value)) {
+    throw new Error("DNS listen must stay read-only and must not claim a DNS port");
+  }
+  const dnsPolicy = document.querySelector('[data-testid="dns-policy"]');
+  const dnsChoices = dnsPolicy ? Array.from(dnsPolicy.options).map((opt) => opt.textContent || "") : [];
+  if (dnsChoices.some((label) => label.includes("自定义") || label.includes("dns.example.test"))) {
+    throw new Error("DNS policy must not offer unsupported custom resolvers");
   }
 
   document.querySelector('[data-testid="mode-global"]').click();
   await waitFor(() => document.querySelector('[data-testid="pending-banner"]'));
+  const pendingText = document.querySelector('[data-testid="pending-banner"]').textContent || "";
+  if (!pendingText.includes("待应用") || !pendingText.includes("应用配置")) {
+    throw new Error("pending banner must explain draft apply");
+  }
 
   const route = document.querySelector('[data-testid="route-domains"]');
-  setTextarea(route, "*.example-proxy.test\ninvalid..domain_syntax\n*.registry.example.org");
+  setTextarea(route, "*.example-proxy.test\napi.dev-cluster.local\ninvalid..domain_syntax\n*.registry.example.org");
   await waitFor(() => document.querySelector('[data-testid="syntax-issues"]'));
+  const issueText = document.querySelector('[data-testid="syntax-issues"]').textContent || "";
+  if (!issueText.includes("第 3 行") || !issueText.includes("invalid..domain_syntax")) {
+    throw new Error("syntax error must name the invalid line");
+  }
   const apply = document.querySelector('[data-testid="apply-config"]');
   if (!apply.disabled) {
     throw new Error("apply must stay blocked while syntax is invalid");
@@ -214,6 +234,10 @@ try {
 const second = await renderPage(true);
 try {
   await waitFor(() => document.querySelector('[data-testid="direct-domains"]'));
+  const advancedText = document.body.textContent || "";
+  if (advancedText.includes("直连模式") || document.querySelector('[data-testid="mode-direct"]')) {
+    throw new Error("advanced mode must still omit direct routing mode");
+  }
   console.log("rules-dns shows direct_domains when advanced is on");
 } finally {
   second.reactRoot.unmount();
