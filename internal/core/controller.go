@@ -45,8 +45,12 @@ func NewController(controllerPath string) Controller {
 
 // API performs an HTTP request against the external controller.
 func API(ctx context.Context, c Controller, method, path string, body io.Reader) (*http.Response, error) {
+	// Each call uses a short-lived Transport. Keep-alives would park the
+	// controller socket in that discarded pool and leak handles, including
+	// Windows named-pipe connections, until the Transport is garbage-collected.
 	client := &http.Client{
 		Transport: &http.Transport{
+			DisableKeepAlives: true,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return c.Dial(ctx)
 			},
