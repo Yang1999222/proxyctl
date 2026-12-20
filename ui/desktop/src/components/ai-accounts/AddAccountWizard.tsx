@@ -1,9 +1,10 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import type { BrowserProfileView } from "../../api";
+import { buttonClass } from "../Button";
 import { launchLabel, platformLabel, type AccountForm } from "./labels";
 
-const STEPS = ["平台", "资料", "绑定环境", "启动方式"] as const;
+const STEPS = ["选择平台", "账号资料", "绑定环境", "启动方式"] as const;
 
 const PLATFORMS = [
   ["claude", "Claude"],
@@ -62,10 +63,10 @@ export function AddAccountWizard({
         <div className="flex items-center justify-between gap-3 border-b border-outline-variant px-5 py-4">
           <div>
             <h3 id="ai-account-modal-title" className="font-title-lg text-title-lg text-on-surface">
-              {editingName ? `编辑账号 · ${editingName}` : "添加账号"}
+              {editingName ? `编辑账号 · ${editingName}` : STEPS[step]}
             </h3>
             <p className="mt-0.5 font-label-sm text-label-sm text-on-surface-variant">
-              分步选择平台、资料、绑定环境和启动方式。请勿输入密码、令牌或邮箱。
+              第 {step + 1} 步，共 {STEPS.length} 步。请勿输入密码、令牌或邮箱。
             </p>
           </div>
           <button
@@ -77,23 +78,14 @@ export function AddAccountWizard({
             <span className="material-symbols-outlined text-[20px]">close</span>
           </button>
         </div>
-        <ol className="flex gap-2 border-b border-outline-variant px-5 py-3">
-          {STEPS.map((label, idx) => (
-            <li
-              key={label}
-              className={[
-                "flex-1 rounded-lg px-2 py-1 text-center font-label-sm text-label-sm",
-                idx === step
-                  ? "bg-primary-container text-on-primary"
-                  : idx < step
-                    ? "bg-secondary-container/40 text-secondary"
-                    : "bg-surface-container-low text-on-surface-variant",
-              ].join(" ")}
-            >
-              {idx + 1}. {label}
-            </li>
-          ))}
-        </ol>
+        <div className="px-5 pt-4">
+          <div className="h-1.5 overflow-hidden rounded-full bg-surface-container">
+            <div
+              className="h-full rounded-full bg-primary"
+              style={{ width: `${((step + 1) / STEPS.length) * 100}%` }}
+            />
+          </div>
+        </div>
         <form
           onSubmit={(e) => {
             if (!last) {
@@ -132,22 +124,24 @@ export function AddAccountWizard({
                     </button>
                   ))}
                 </div>
+                <p className="font-label-sm text-label-sm text-outline">仅添加本地资料。首次登录请在官方应用内完成。</p>
               </fieldset>
             ) : null}
 
             {step === 1 ? (
               <>
                 <label className="block font-label-md text-label-md text-on-surface-variant">
-                  账号名称
+                  账号别名
                   <input
                     value={form.name}
                     onChange={(e) => onChange({ ...form, name: e.target.value })}
                     autoComplete="off"
+                    placeholder="例如 产品研究"
                     className="mt-1 w-full rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-body-sm text-body-sm text-on-surface"
                   />
                 </label>
                 <label className="block font-label-md text-label-md text-on-surface-variant">
-                  订阅套餐（选填）
+                  订阅方案（可选）
                   <input
                     value={form.plan}
                     onChange={(e) => onChange({ ...form, plan: e.target.value })}
@@ -173,7 +167,7 @@ export function AddAccountWizard({
             {step === 2 ? (
               <>
                 <label className="block font-label-md text-label-md text-on-surface-variant">
-                  绑定环境
+                  运行环境
                   <select
                     value={form.profile_id}
                     onChange={(e) => onChange({ ...form, profile_id: e.target.value })}
@@ -198,7 +192,7 @@ export function AddAccountWizard({
                   </p>
                 ) : (
                   <p className="font-label-sm text-label-sm text-outline">
-                    启动时会走该环境绑定的链路做网络与出口预检，失败不会改用直连。
+                    启动时会走该环境绑定的链路做网络与出口预检，失败不会改用直连。更换绑定不会迁移 Cookie。
                   </p>
                 )}
               </>
@@ -231,6 +225,9 @@ export function AddAccountWizard({
                     </button>
                   ))}
                 </fieldset>
+                <p className="font-label-sm text-label-sm text-outline">
+                  原生方式只登记偏好。独立代理与登录隔离确认后才能启动。
+                </p>
                 <div className="rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2 font-label-sm text-label-sm text-on-surface-variant">
                   {platformLabel(form.platform)}
                   {form.plan ? ` · ${form.plan}` : ""} · {form.name || "未命名"} ·{" "}
@@ -244,24 +241,16 @@ export function AddAccountWizard({
               type="button"
               disabled={saving}
               onClick={() => (step === 0 ? onClose() : setStep((s) => s - 1))}
-              className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md"
+              className={buttonClass("secondary")}
             >
               {step === 0 ? "取消" : "上一步"}
             </button>
             {last ? (
-              <button
-                type="submit"
-                disabled={saving || !form.name.trim()}
-                className="rounded-lg bg-primary-container px-3 py-1.5 font-label-md text-label-md text-on-primary disabled:opacity-50"
-              >
-                {saving ? "保存中…" : "保存"}
+              <button type="submit" disabled={saving || !form.name.trim()} className={buttonClass("primary")}>
+                {saving ? "保存中…" : "保存账号"}
               </button>
             ) : (
-              <button
-                type="submit"
-                disabled={step === 1 && !form.name.trim()}
-                className="rounded-lg bg-primary-container px-3 py-1.5 font-label-md text-label-md text-on-primary disabled:opacity-50"
-              >
+              <button type="submit" disabled={step === 1 && !form.name.trim()} className={buttonClass("primary")}>
                 下一步
               </button>
             )}

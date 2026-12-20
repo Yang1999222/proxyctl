@@ -373,7 +373,7 @@ function WorkbenchCardButton({
   busy: string;
   actions: WorkbenchActions;
 }) {
-  const filled = actionId === "launch";
+  const filled = actionId === "preflight";
   const className = filled
     ? "rounded-lg bg-primary-container px-2.5 py-1 font-label-md text-label-md text-on-primary hover:bg-primary disabled:opacity-50"
     : "rounded-lg border border-outline-variant px-2.5 py-1 font-label-md text-label-md hover:bg-surface-container disabled:opacity-50";
@@ -383,7 +383,7 @@ function WorkbenchCardButton({
       disabled={!!busy}
       className={className}
       onClick={() => {
-        if (actionId === "launch") actions.onLaunch(account);
+        if (actionId === "preflight") actions.onLaunch(account);
         else if (actionId === "compat") actions.onCheckCompat();
         else if (actionId === "bind") actions.onBind(account);
         else if (actionId === "blocked") actions.onBlocked(account);
