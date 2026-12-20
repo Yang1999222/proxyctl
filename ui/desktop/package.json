@@ -8,7 +8,7 @@
     "build": "node ../../scripts/copy-changelog.mjs && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
-    "test": "node scripts/check-nodes-page.mjs && node scripts/check-secret-links.mjs && node scripts/check-connections-page.mjs && node scripts/check-sources-page.mjs && node scripts/check-overview-page.mjs && node scripts/check-routes-page.mjs && node scripts/check-changelog.mjs && node scripts/check-history-about.mjs && node scripts/check-nodes-a3.mjs && node scripts/check-ai-accounts-page.mjs && node scripts/check-profiles-page.mjs && node scripts/check-speedtest-page.mjs && node scripts/check-rules-dns-page.mjs && node scripts/check-diagnostics-page.mjs && node scripts/check-sidebar.mjs && node scripts/check-shared-styles.mjs"
+    "test": "node scripts/check-nodes-page.mjs && node scripts/check-secret-links.mjs && node scripts/check-connections-page.mjs && node scripts/check-sources-page.mjs && node scripts/check-overview-page.mjs && node scripts/check-routes-page.mjs && node scripts/check-changelog.mjs && node scripts/check-history-about.mjs && node scripts/check-nodes-a3.mjs && node scripts/check-ai-accounts-page.mjs && node scripts/check-profiles-page.mjs && node scripts/check-speedtest-page.mjs && node scripts/check-rules-dns-page.mjs && node scripts/check-diagnostics-page.mjs && node scripts/check-sidebar.mjs && node scripts/check-shared-styles.mjs && node scripts/check-residential-slots-page.mjs"
   },
   "dependencies": {
     "react": "^19.0.0",
