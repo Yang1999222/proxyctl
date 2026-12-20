@@ -41,7 +41,7 @@ export function tokensToCssVars(t: ThemeTokens): Record<string, string> {
   };
 }
 
-export type PaletteId = "notion" | "cage" | "ocean" | "sage" | "dusk";
+export type PaletteId = "windows" | "notion" | "cage" | "ocean" | "sage" | "dusk";
 
 export type PaletteDef = {
   id: PaletteId;
@@ -53,8 +53,51 @@ export type PaletteDef = {
 
 import { obsidianProxyDarkThemeTokens } from "./stitchObsidian";
 
-/** Notion-inspired palettes (warm neutrals + restrained accents). */
+/** Windows 11 Fluent shell first; remaining palettes stay available on the appearance page. */
 export const PALETTES: PaletteDef[] = [
+  {
+    id: "windows",
+    label: "Windows 11",
+    swatch: "#0067c0",
+    light: {
+      background: "#f3f4f6",
+      surface: "#f8f9fb",
+      surfaceContainerLow: "#f3f4f6",
+      surfaceContainer: "#edeef0",
+      surfaceContainerHigh: "#e7e8ea",
+      surfaceContainerHighest: "#e1e2e4",
+      surfaceContainerLowest: "#ffffff",
+      onSurface: "#191c1e",
+      onSurfaceVariant: "#414752",
+      outline: "#717783",
+      outlineVariant: "#e5e7eb",
+      primary: "#0067c0",
+      primaryContainer: "#0067c0",
+      onPrimary: "#ffffff",
+      secondary: "#107c10",
+      secondaryContainer: "#e2f4ec",
+      accent: "#0067c0",
+    },
+    dark: {
+      background: "#20252d",
+      surface: "#23282f",
+      surfaceContainerLow: "#252a32",
+      surfaceContainer: "#2b313a",
+      surfaceContainerHigh: "#323844",
+      surfaceContainerHighest: "#3a424c",
+      surfaceContainerLowest: "#1b2027",
+      onSurface: "#e8eef4",
+      onSurfaceVariant: "#b3bfc9",
+      outline: "#8b97a3",
+      outlineVariant: "rgba(255,255,255,0.10)",
+      primary: "#89c9fa",
+      primaryContainer: "#0067c0",
+      onPrimary: "#ffffff",
+      secondary: "#6ccb5f",
+      secondaryContainer: "#1f3d28",
+      accent: "#89c9fa",
+    },
+  },
   {
     id: "notion",
     label: "Notion 经典",

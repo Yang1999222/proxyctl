@@ -24,8 +24,6 @@ const files = [
   "src/components/ai-accounts/LaunchBlockedDialog.tsx",
   "src/components/ai-accounts/labels.ts",
 ];
-const navFiles = ["src/components/Sidebar.tsx", "src/App.tsx"];
-
 const sources = files.map((rel) => ({
   rel,
   text: readFileSync(resolve(root, rel), "utf8"),
@@ -79,16 +77,10 @@ if (!page.includes('["list", "账号列表"]') || !page.includes('["custody", "�
   throw new Error("AI accounts page must keep workbench, clients, records, and custody as in-page tabs");
 }
 
-for (const rel of navFiles) {
-  const text = readFileSync(resolve(root, rel), "utf8");
-  if (text.includes("凭据管理") || text.includes("/credentials")) {
-    throw new Error(`${rel} must not add a top-level credentials sidebar item`);
-  }
-  if (text.includes("客户端管理") || text.includes("/clients")) {
-    throw new Error(`${rel} must not add a top-level client management sidebar item`);
-  }
-  if (text.includes("运行记录") || text.includes("/run-records") || text.includes("工作台")) {
-    throw new Error(`${rel} must not add a top-level workbench or run-records sidebar item`);
+const appSrc = readFileSync(resolve(root, "src/App.tsx"), "utf8");
+for (const route of ["/workbench", "/clients", "/credentials", "/records"]) {
+  if (!appSrc.includes(`path="${route}"`)) {
+    throw new Error(`App must expose first-level route ${route}`);
   }
 }
 
@@ -536,9 +528,9 @@ try {
     throw new Error("credential custody tab is missing read-only boundary copy");
   }
 
-  const navText = document.querySelector("nav")?.textContent || "";
-  if (navText.includes("客户端管理") || navText.includes("运行记录") || navText.includes("凭据保管") || navText.includes("工作台")) {
-    throw new Error("AI account tabs must stay in-page and not become sidebar items");
+  const navText = document.querySelector('nav[aria-label="主导航"]')?.textContent || "";
+  if (!navText.includes("客户端管理") || !navText.includes("运行记录") || !navText.includes("凭据管理") || !navText.includes("工作台")) {
+    throw new Error("grouped sidebar must expose workbench, clients, credentials, and records");
   }
 
   click(tabNamed("账号列表"));

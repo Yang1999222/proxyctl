@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-/** Notion-style page chrome (sidebar lives in AppShell). */
+/** Shared page chrome (sidebar and top bar live in AppShell). */
 export function StitchLayout({
   icon,
   title,

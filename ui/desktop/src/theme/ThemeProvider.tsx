@@ -43,7 +43,7 @@ function readStoredPalette(): PaletteId {
   } catch {
     /* ignore */
   }
-  return "notion";
+  return "windows";
 }
 
 function systemPrefersDark(): boolean {
