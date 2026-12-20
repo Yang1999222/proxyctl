@@ -1,11 +1,12 @@
 import type { NodeRow } from "../api";
 import { delayTone } from "../components/StatusBadge";
+import { regionForNodeName } from "./region";
 
 export type NodeSortKey = "region" | "delay" | "name" | "source";
 
 export const NODE_SORT_OPTIONS: { key: NodeSortKey; label: string }[] = [
-  { key: "region", label: "默认（人工地区）" },
   { key: "delay", label: "延迟从低到高" },
+  { key: "region", label: "默认（人工地区）" },
   { key: "name", label: "名称" },
   { key: "source", label: "来源" },
 ];
@@ -38,9 +39,15 @@ export function sortNodeRows(
   sort: NodeSortKey,
   latencies: Record<string, string>,
 ): NodeRow[] {
-  if (sort === "region") return rows;
   const copy = [...rows];
   copy.sort((a, b) => {
+    if (sort === "region") {
+      const byRegion = regionForNodeName(a.node.name).label.localeCompare(
+        regionForNodeName(b.node.name).label,
+        "zh",
+      );
+      return byRegion !== 0 ? byRegion : a.node.name.localeCompare(b.node.name, "zh");
+    }
     if (sort === "name") {
       return a.node.name.localeCompare(b.node.name, "zh");
     }
