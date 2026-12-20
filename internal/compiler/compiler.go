@@ -223,6 +223,9 @@ func Compile(s store.Store, opt Options) ([]byte, error) {
 	if err := assertDNSListenLoopback(doc["dns"]); err != nil {
 		return nil, fmt.Errorf("编译断言失败：%w", err)
 	}
+	if err := VerifyRuntimeRedlines(out); err != nil {
+		return nil, fmt.Errorf("红线校验失败：%w", err)
+	}
 	return out, nil
 }
 

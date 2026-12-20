@@ -17,6 +17,7 @@ import (
 	"github.com/Yang1999222/proxyctl/internal/core"
 	"github.com/Yang1999222/proxyctl/internal/importx"
 	"github.com/Yang1999222/proxyctl/internal/paths"
+	"github.com/Yang1999222/proxyctl/internal/pipeline"
 	"github.com/Yang1999222/proxyctl/internal/store"
 )
 
@@ -563,11 +564,33 @@ func cmdSelect(args []string) error {
 	return nil
 }
 
+func pipelinePaths(e env) pipeline.Paths {
+	return pipeline.Paths{
+		ConfigRoot: e.configRoot,
+		StateRoot:  e.stateRoot,
+		DataRoot:   e.dataRoot,
+		StorePath:  e.storePath,
+		LockPath:   e.lockPath,
+		RuntimeDir: e.runtimeDir,
+		ConfigYAML: e.configYAML,
+		Sock:       e.sock,
+		PID:        e.pid,
+		Log:        e.log,
+	}
+}
+
 func compileTo(e env, s store.Store) ([]byte, error) {
 	if err := s.NormalizeRoute(); err != nil {
 		return nil, err
 	}
-	return compiler.Compile(s, compiler.Options{Controller: e.sock})
+	out, err := compiler.Compile(s, compiler.Options{Controller: e.sock})
+	if err != nil {
+		return nil, err
+	}
+	if err := compiler.VerifyRuntimeRedlines(out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func cmdApply(args []string) error {
@@ -580,58 +603,28 @@ func cmdApply(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := paths.EnsureDirs(e.configRoot, e.stateRoot); err != nil {
-		return err
-	}
 	s, err := loadStore(e)
 	if err != nil {
 		return err
 	}
-	expected := s.Revision
-	yamlBytes, err := compileTo(e, s)
+	res, err := pipeline.Apply(context.Background(), pipeline.ApplyRequest{
+		Paths:            pipelinePaths(e),
+		Store:            s,
+		ExplicitCore:     *corePath,
+		SaveStore:        true,
+		ExpectedRevision: s.Revision,
+	})
 	if err != nil {
 		return err
 	}
-
-	tmpCfg := e.configYAML + ".check"
-	if err := store.WriteBytes(tmpCfg, yamlBytes); err != nil {
-		return err
-	}
-	defer os.Remove(tmpCfg)
-	if bin, err := core.ResolveBinary(*corePath, paths.DefaultCore(e.dataRoot)); err == nil {
-		if err := core.TestConfig(bin, e.runtimeDir, tmpCfg); err != nil {
-			return err
-		}
-	}
-
-	ctrl := core.NewController(e.sock)
-	st := core.Inspect(e.pid, ctrl)
-	if st.ControllerAlive {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		if err := core.PersistAndReload(ctx, ctrl, e.configYAML, paths.ConfigBackup(e.stateRoot), yamlBytes); err != nil {
-			return err
-		}
-		closed, _ := core.FlushConnectionsAfterReload(ctx, ctrl, s.Diagnostics.FlushConnectionsAfterReload)
-		if err := s.Save(e.storePath, e.lockPath, expected); err != nil {
-			return err
-		}
-		_ = store.SaveAppliedRuntime(paths.AppliedRoute(e.stateRoot), s)
-		if closed > 0 {
-			fmt.Printf("已应用并热重载：%s（已关闭 %d 条连接）\n", e.configYAML, closed)
+	if res.Reloaded {
+		if res.ConnectionsClosed > 0 {
+			fmt.Printf("已应用并热重载：%s（已关闭 %d 条连接）\n", e.configYAML, res.ConnectionsClosed)
 		} else {
 			fmt.Printf("已应用并热重载：%s\n", e.configYAML)
 		}
 		return nil
 	}
-
-	if err := store.WriteBytes(e.configYAML, yamlBytes); err != nil {
-		return err
-	}
-	if err := s.Save(e.storePath, e.lockPath, expected); err != nil {
-		return err
-	}
-	_ = store.SaveAppliedRuntime(paths.AppliedRoute(e.stateRoot), s)
 	fmt.Printf("已写入运行时配置：%s\n提示：核心未运行，执行 proxyctl start\n", e.configYAML)
 	return nil
 }
@@ -650,18 +643,12 @@ func cmdStart(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := paths.EnsureDirs(e.configRoot, e.stateRoot); err != nil {
+	if _, err := pipeline.Apply(context.Background(), pipeline.ApplyRequest{
+		Paths:        pipelinePaths(e),
+		Store:        s,
+		ExplicitCore: *corePath,
+	}); err != nil {
 		return err
-	}
-	if _, err := os.Stat(e.configYAML); err != nil {
-		yamlBytes, err := compileTo(e, s)
-		if err != nil {
-			return err
-		}
-		if err := store.WriteBytes(e.configYAML, yamlBytes); err != nil {
-			return err
-		}
-		_ = store.SaveAppliedRuntime(paths.AppliedRoute(e.stateRoot), s)
 	}
 	resolved, err := core.ResolveCore(*corePath, paths.DefaultCore(e.dataRoot))
 	if err != nil {

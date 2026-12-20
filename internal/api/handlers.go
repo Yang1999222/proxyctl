@@ -21,6 +21,7 @@ import (
 	"github.com/Yang1999222/proxyctl/internal/core"
 	"github.com/Yang1999222/proxyctl/internal/importx"
 	"github.com/Yang1999222/proxyctl/internal/paths"
+	"github.com/Yang1999222/proxyctl/internal/pipeline"
 	"github.com/Yang1999222/proxyctl/internal/store"
 )
 
@@ -946,69 +947,27 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if err := paths.EnsureDirs(e.configRoot, e.stateRoot); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
 	st, err := e.loadStore()
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	expected := st.Revision
-	yamlBytes, err := e.compile(st)
+	res, err := pipeline.Apply(r.Context(), pipeline.ApplyRequest{
+		Paths:            e.pipelinePaths(),
+		Store:            st,
+		SaveStore:        true,
+		ExpectedRevision: st.Revision,
+	})
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeApplyErr(w, err)
 		return
 	}
-	tmpCfg := e.configYAML + ".check"
-	if err := store.WriteBytes(tmpCfg, yamlBytes); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	defer os.Remove(tmpCfg)
-	if r, err := core.ResolveCore("", paths.DefaultCore(e.dataRoot)); err == nil {
-		if runtime.GOOS == "windows" {
-			if err := checkSetupDigest(r); err != nil {
-				writeErr(w, http.StatusBadRequest, err)
-				return
-			}
-		}
-		if err := core.TestConfig(r.Path, e.runtimeDir, tmpCfg); err != nil {
-			writeErr(w, http.StatusBadRequest, err)
-			return
-		}
-	}
-	ctrl := core.NewController(e.sock)
-	cst := core.Inspect(e.pid, ctrl)
-	reloaded := false
-	connectionsClosed := 0
-	if cst.ControllerAlive {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		if err := core.PersistAndReload(ctx, ctrl, e.configYAML, paths.ConfigBackup(e.stateRoot), yamlBytes); err != nil {
-			writeErr(w, http.StatusBadRequest, err)
-			return
-		}
-		reloaded = true
-		connectionsClosed, _ = core.FlushConnectionsAfterReload(ctx, ctrl, st.Diagnostics.FlushConnectionsAfterReload)
-	} else {
-		if err := store.WriteBytes(e.configYAML, yamlBytes); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-	}
-	if err := st.Save(e.storePath, e.lockPath, expected); err != nil {
-		writeErr(w, http.StatusConflict, err)
-		return
-	}
-	e.recordApplied(st)
 	out := map[string]any{
 		"config_path": e.configYAML,
-		"reloaded":    reloaded,
+		"reloaded":    res.Reloaded,
 	}
-	if reloaded {
-		out["connections_closed"] = connectionsClosed
+	if res.Reloaded {
+		out["connections_closed"] = res.ConnectionsClosed
 	}
 	writeJSON(w, http.StatusOK, out)
 }

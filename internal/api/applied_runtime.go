@@ -8,10 +8,6 @@ import (
 	"github.com/Yang1999222/proxyctl/internal/store"
 )
 
-func (e env) recordApplied(st store.Store) {
-	_ = store.SaveAppliedRuntime(paths.AppliedRoute(e.stateRoot), st)
-}
-
 func (e env) runtimeApplyView(st store.Store) (pending bool, applied store.AppliedRuntime) {
 	compiled, compileErr := e.compile(st)
 	disk, readErr := os.ReadFile(e.configYAML)

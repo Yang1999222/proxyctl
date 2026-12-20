@@ -1,14 +1,15 @@
 package api
 
 import (
-	"os"
+	"context"
 
 	"github.com/Yang1999222/proxyctl/internal/core"
 	"github.com/Yang1999222/proxyctl/internal/paths"
-	"github.com/Yang1999222/proxyctl/internal/store"
+	"github.com/Yang1999222/proxyctl/internal/pipeline"
 )
 
 // startCoreEnv applies the same checks as POST /api/start (no HTTP).
+// Start always recompiles from intent; a leftover config.yaml is never booted.
 func startCoreEnv(e env) error {
 	if err := VerifyAndMigrateStartup(); err != nil {
 		return err
@@ -17,18 +18,11 @@ func startCoreEnv(e env) error {
 	if err != nil {
 		return err
 	}
-	if err := paths.EnsureDirs(e.configRoot, e.stateRoot); err != nil {
+	if _, err := pipeline.Apply(context.Background(), pipeline.ApplyRequest{
+		Paths: e.pipelinePaths(),
+		Store: st,
+	}); err != nil {
 		return err
-	}
-	if _, err := os.Stat(e.configYAML); err != nil {
-		yamlBytes, err := e.compile(st)
-		if err != nil {
-			return err
-		}
-		if err := store.WriteBytes(e.configYAML, yamlBytes); err != nil {
-			return err
-		}
-		e.recordApplied(st)
 	}
 	resolved, err := core.ResolveCore("", paths.DefaultCore(e.dataRoot))
 	if err != nil {
