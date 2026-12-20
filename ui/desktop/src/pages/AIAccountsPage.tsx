@@ -1,26 +1,27 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { StitchLayout } from "../components/StitchLayout";
 import { StatusBadge } from "../components/StatusBadge";
+import { EmptyState, InfoBanner } from "../components/EmptyState";
+import { buttonClass } from "../components/Button";
 import { AddAccountWizard } from "../components/ai-accounts/AddAccountWizard";
 import { AccountDetailDrawer } from "../components/ai-accounts/AccountDetailDrawer";
 import { AccountRowMenu } from "../components/ai-accounts/AccountRowMenu";
-import { ClientManagementPanel } from "../components/ai-accounts/ClientManagementPanel";
-import { AIAccountWorkbench } from "../components/ai-accounts/AIAccountWorkbench";
-import { CredentialCustodyNote } from "../components/ai-accounts/CredentialCustodyNote";
 import {
   LaunchBlockedDialog,
   fallbackLaunchSteps,
   stepsFromErrorData,
 } from "../components/ai-accounts/LaunchBlockedDialog";
 import {
-  STATUS_FILTERS,
-  accountTitle,
+  LIST_FILTERS,
   emptyAccountForm,
   formFromAccount,
   launchLabel,
+  matchesListFilter,
+  platformMark,
   primaryAction,
   statusBadge,
+  subscriptionLabel,
   type AccountForm,
 } from "../components/ai-accounts/labels";
 import {
@@ -34,25 +35,16 @@ import {
 
 const POLL_INTERVAL_MS = 5000;
 
-const PAGE_TABS = [
-  ["list", "账号列表"],
-  ["workbench", "工作台"],
-  ["clients", "客户端管理"],
-  ["records", "运行记录"],
-  ["custody", "凭据保管"],
-] as const;
-
-type PageTab = (typeof PAGE_TABS)[number][0];
-
-function parseTab(raw: string | null): PageTab {
-  if (raw === "workbench" || raw === "clients" || raw === "records" || raw === "custody") return raw;
-  return "list";
-}
+const PLATFORM_MARK: Record<string, string> = {
+  claude: "bg-warning-container text-warning",
+  chatgpt: "bg-secondary-container/50 text-secondary",
+  gemini: "bg-primary-container/20 text-primary",
+  cursor: "bg-surface-container text-on-surface",
+  other: "bg-surface-container text-on-surface-variant",
+};
 
 export function AIAccountsPage() {
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const pageTab = parseTab(searchParams.get("tab"));
   const [accounts, setAccounts] = useState<AIAccountView[]>([]);
   const [profiles, setProfiles] = useState<BrowserProfileView[]>([]);
   const [coreAlive, setCoreAlive] = useState<boolean | null>(null);
@@ -61,7 +53,7 @@ export function AIAccountsPage() {
   const [notice, setNotice] = useState("");
   const [query, setQuery] = useState("");
   const [platformFilter, setPlatformFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("all");
+  const [listFilter, setListFilter] = useState("all");
   const [busyById, setBusyById] = useState<Record<string, string>>({});
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<AIAccountView | null>(null);
@@ -122,21 +114,14 @@ export function AIAccountsPage() {
     const q = query.trim().toLowerCase();
     return accounts.filter((a) => {
       if (platformFilter !== "all" && a.platform !== platformFilter) return false;
-      if (statusFilter !== "all" && a.status !== statusFilter) return false;
+      if (!matchesListFilter(a, listFilter)) return false;
       if (!q) return true;
       const hay = `${a.name} ${a.platform} ${a.plan ?? ""} ${a.profile_name ?? ""} ${a.chain_name ?? ""}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [accounts, query, platformFilter, statusFilter]);
+  }, [accounts, query, platformFilter, listFilter]);
 
   const detail = accounts.find((a) => a.id === detailId) ?? null;
-
-  function setPageTab(next: PageTab) {
-    const nextParams = new URLSearchParams(searchParams);
-    if (next === "list") nextParams.delete("tab");
-    else nextParams.set("tab", next);
-    setSearchParams(nextParams, { replace: true });
-  }
 
   function setBusy(id: string, action: string) {
     setBusyById((prev) => {
@@ -307,34 +292,21 @@ export function AIAccountsPage() {
 
   function runPrimary(account: AIAccountView) {
     const action = primaryAction(account);
-    if (action.id === "launch") void handleLaunch(account);
-    else if (action.id === "compat") setPageTab("clients");
+    if (action.id === "preflight") void handlePreflight(account);
+    else if (action.id === "compat") navigate("/clients");
     else if (action.id === "bind" || action.id === "browser") openEdit(account);
     else if (action.id === "blocked") void handleLaunch(account);
     else setDetailId(account.id);
   }
-
-  const workbenchActions = {
-    accounts,
-    busyById,
-    onView: (account: AIAccountView) => setDetailId(account.id),
-    onLaunch: (account: AIAccountView) => void handleLaunch(account),
-    onCheckCompat: () => setPageTab("clients"),
-    onBind: (account: AIAccountView) => openEdit(account),
-    onBlocked: (account: AIAccountView) => void handleLaunch(account),
-  };
 
   return (
     <div>
       <StitchLayout
         icon="person"
         title="AI 账号"
+        subtitle="查看账号绑定的环境、链路与启动方式。"
         actions={
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-primary-container px-3 py-1.5 font-label-md text-label-md text-on-primary transition-colors hover:bg-primary"
-          >
+          <button type="button" onClick={openCreate} className={buttonClass("primary")}>
             <span className="material-symbols-outlined text-[16px]">add</span>
             <span>添加账号</span>
           </button>
@@ -365,174 +337,163 @@ export function AIAccountsPage() {
           </div>
         )}
 
-        <div className="mb-5 flex flex-wrap items-center gap-4 border-b border-outline-variant" role="tablist" aria-label="AI 账号页内页签">
-          {PAGE_TABS.map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={pageTab === id}
-              onClick={() => setPageTab(id)}
-              className={[
-                "-mb-px border-b-2 px-0.5 pb-2 font-label-md text-label-md",
-                pageTab === id ? "border-secondary text-secondary" : "border-transparent text-on-surface-variant hover:text-on-surface",
-              ].join(" ")}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg bg-surface-container p-0.5" role="group" aria-label="账号筛选">
+            {LIST_FILTERS.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                aria-pressed={listFilter === item.value}
+                onClick={() => setListFilter(item.value)}
+                className={[
+                  "rounded-md px-3 py-1 font-label-md text-label-md",
+                  listFilter === item.value
+                    ? "bg-surface-container-lowest font-medium text-on-surface shadow-sm"
+                    : "text-on-surface-variant hover:text-on-surface",
+                ].join(" ")}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <label className="relative min-w-[12rem] flex-1">
+            <span className="material-symbols-outlined pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[18px] text-outline">
+              search
+            </span>
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索账号、环境"
+              aria-label="搜索账号"
+              className="w-full rounded-lg border border-outline-variant bg-surface-container-lowest py-1.5 pl-9 pr-3 font-body-sm text-body-sm"
+            />
+          </label>
+          <select
+            value={platformFilter}
+            aria-label="全部平台"
+            onChange={(e) => setPlatformFilter(e.target.value)}
+            className="rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-body-sm text-body-sm"
+          >
+            <option value="all">全部平台</option>
+            <option value="claude">Claude</option>
+            <option value="chatgpt">ChatGPT</option>
+            <option value="gemini">Gemini</option>
+            <option value="cursor">Cursor</option>
+            <option value="other">其他</option>
+          </select>
         </div>
 
-        {pageTab === "list" ? (
-          <>
-            <div className="mb-4 flex flex-wrap items-center gap-2">
-              <label className="relative min-w-[16rem] flex-1">
-                <span className="material-symbols-outlined pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[18px] text-outline">
-                  search
-                </span>
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="搜索账号或环境"
-                  className="w-full rounded-lg border border-outline-variant bg-surface-container-lowest py-1.5 pl-9 pr-3 font-body-sm text-body-sm"
-                />
-              </label>
-              <select
-                value={platformFilter}
-                aria-label="全部平台"
-                onChange={(e) => setPlatformFilter(e.target.value)}
-                className="rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-body-sm text-body-sm"
-              >
-                <option value="all">全部平台</option>
-                <option value="claude">Claude</option>
-                <option value="chatgpt">ChatGPT</option>
-                <option value="gemini">Gemini</option>
-                <option value="cursor">Cursor</option>
-                <option value="other">其他</option>
-              </select>
-              <select
-                value={statusFilter}
-                aria-label="全部状态"
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-body-sm text-body-sm"
-              >
-                {STATUS_FILTERS.map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {!loaded ? (
-              <p className="py-6 font-body-sm text-body-sm text-on-surface-variant">加载账号列表…</p>
-            ) : accounts.length === 0 ? (
-              <section className="rounded-xl border border-dashed border-outline-variant bg-surface-container-lowest p-8 text-center">
-                <h2 className="font-title-lg text-title-lg text-on-surface">还没有 AI 账号</h2>
-                <p className="mx-auto mt-1.5 max-w-md font-body-sm text-body-sm text-on-surface-variant">
-                  按平台、资料、环境和启动方式分步添加。请勿在此输入密码、令牌或邮箱。
-                </p>
-                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={openCreate}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary-container px-3.5 py-1.5 font-label-md text-label-md text-on-primary hover:bg-primary"
-                  >
-                    添加第一个账号
-                  </button>
-                  <Link
-                    to="/profiles"
-                    className="inline-flex items-center gap-1 rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md text-on-surface-variant hover:bg-surface-container"
-                  >
-                    先去环境页创建环境
-                  </Link>
-                </div>
-              </section>
-            ) : (
-              <div className="overflow-x-auto rounded-xl border border-outline-variant">
-                <table className="w-full min-w-[44rem] text-left font-body-sm text-body-sm">
-                  <thead className="border-b border-outline-variant bg-surface-container-low font-label-md text-label-md text-on-surface-variant">
-                    <tr>
-                      <th className="px-3 py-2">账号 / 平台</th>
-                      <th className="px-3 py-2">绑定环境</th>
-                      <th className="px-3 py-2">启动方式</th>
-                      <th className="px-3 py-2">状态</th>
-                      <th className="px-3 py-2">操作</th>
+        {!loaded ? (
+          <p className="py-6 font-body-sm text-body-sm text-on-surface-variant">加载账号列表…</p>
+        ) : accounts.length === 0 ? (
+          <EmptyState
+            title="还没有 AI 账号"
+            description="按平台、资料、环境和启动方式分步添加。请勿在此输入密码、令牌或邮箱。"
+            actions={
+              <>
+                <button type="button" onClick={openCreate} className={buttonClass("primary")}>
+                  添加第一个账号
+                </button>
+                <Link to="/profiles" className={buttonClass("secondary")}>
+                  先去环境页创建环境
+                </Link>
+              </>
+            }
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left font-body-sm text-body-sm">
+              <thead className="font-label-md text-label-md text-on-surface-variant">
+                <tr>
+                  <th className="rounded-l-lg bg-surface-container-low px-3 py-2 font-medium">账号 / 订阅</th>
+                  <th className="bg-surface-container-low px-3 py-2 font-medium">运行环境</th>
+                  <th className="hidden bg-surface-container-low px-3 py-2 font-medium xl:table-cell">绑定链路</th>
+                  <th className="hidden bg-surface-container-low px-3 py-2 font-medium lg:table-cell">启动方式</th>
+                  <th className="bg-surface-container-low px-3 py-2 font-medium">状态</th>
+                  <th className="rounded-r-lg bg-surface-container-low px-3 py-2 text-right font-medium">下一步</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-outline-variant">
+                {filtered.map((account) => {
+                  const badge = statusBadge(account);
+                  const busy = busyById[account.id] ?? "";
+                  const action = primaryAction(account);
+                  const running = account.status === "running";
+                  const markClass = PLATFORM_MARK[account.platform] || PLATFORM_MARK.other;
+                  return (
+                    <tr key={account.id} className="cursor-pointer hover:bg-surface-container-low" onClick={() => setDetailId(account.id)}>
+                      <td className="px-3 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-sm font-semibold ${markClass}`}
+                            aria-hidden="true"
+                          >
+                            {platformMark(account.platform)}
+                          </span>
+                          <span>
+                            <span className="block font-medium text-on-surface">{account.name}</span>
+                            <span className="mt-0.5 block font-label-sm text-label-sm text-on-surface-variant">
+                              {subscriptionLabel(account)}
+                            </span>
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-3">
+                        {account.profile_bound ? account.profile_name || "已绑定" : <span className="text-outline">未绑定</span>}
+                      </td>
+                      <td className="hidden px-3 py-3 xl:table-cell">{account.chain_name || "—"}</td>
+                      <td className="hidden px-3 py-3 lg:table-cell">{launchLabel(account.launch_method)}</td>
+                      <td className="px-3 py-3">
+                        <StatusBadge tone={badge.tone} label={badge.label} />
+                      </td>
+                      <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={!!busy}
+                            onClick={() => runPrimary(account)}
+                            className={buttonClass(action.id === "preflight" ? "primary" : "secondary")}
+                          >
+                            {busy === "preflight" ? "预检中…" : busy === "launch" ? "启动中…" : action.label}
+                          </button>
+                          <div className="hidden lg:block">
+                          <AccountRowMenu
+                            items={[
+                              { id: "detail", label: "详情", onSelect: () => setDetailId(account.id) },
+                              ...(account.profile_bound && account.launch_method === "browser"
+                                ? [{ id: "preflight", label: busy === "preflight" ? "预检中…" : "预检", disabled: !!busy, onSelect: () => void handlePreflight(account) }]
+                                : []),
+                              ...(account.launch_ready && !running
+                                ? [{ id: "launch", label: busy === "launch" ? "启动中…" : "启动", disabled: !!busy, onSelect: () => void handleLaunch(account) }]
+                                : []),
+                              ...(running
+                                ? [{ id: "stop", label: busy === "stop" ? "停止中…" : "停止", disabled: !!busy, onSelect: () => void handleStop(account) }]
+                                : []),
+                              { id: "edit", label: "编辑", onSelect: () => openEdit(account) },
+                              { id: "delete", label: "删除", danger: true, onSelect: () => setDeleteTarget(account) },
+                            ]}
+                          />
+                          </div>
+                        </div>
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-outline-variant bg-surface-container-lowest">
-                    {filtered.map((account) => {
-                      const badge = statusBadge(account);
-                      const busy = busyById[account.id] ?? "";
-                      const action = primaryAction(account);
-                      const running = account.status === "running";
-                      return (
-                        <tr key={account.id} className="cursor-pointer hover:bg-surface-container-low" onClick={() => setDetailId(account.id)}>
-                          <td className="px-3 py-2 font-medium text-on-surface">{accountTitle(account)}</td>
-                          <td className="px-3 py-2">
-                            {account.profile_bound ? account.profile_name || "已绑定" : <span className="text-outline">未绑定</span>}
-                          </td>
-                          <td className="px-3 py-2">{launchLabel(account.launch_method)}</td>
-                          <td className="px-3 py-2">
-                            <StatusBadge tone={badge.tone} label={badge.label} />
-                          </td>
-                          <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
-                            <div className="flex flex-wrap items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                disabled={!!busy}
-                                onClick={() => runPrimary(account)}
-                                className={
-                                  action.id === "launch"
-                                    ? "rounded-lg bg-primary-container px-2.5 py-1 font-label-md text-label-md text-on-primary hover:bg-primary disabled:opacity-50"
-                                    : "rounded-lg border border-outline-variant px-2.5 py-1 font-label-md text-label-md hover:bg-surface-container disabled:opacity-50"
-                                }
-                              >
-                                {busy === "launch" ? "启动中…" : action.label}
-                              </button>
-                              <AccountRowMenu
-                                items={[
-                                  { id: "detail", label: "详情", onSelect: () => setDetailId(account.id) },
-                                  ...(account.profile_bound && account.launch_method === "browser"
-                                    ? [{ id: "preflight", label: busy === "preflight" ? "预检中…" : "预检", disabled: !!busy, onSelect: () => void handlePreflight(account) }]
-                                    : []),
-                                  ...(running
-                                    ? [{ id: "stop", label: busy === "stop" ? "停止中…" : "停止", disabled: !!busy, onSelect: () => void handleStop(account) }]
-                                    : []),
-                                  { id: "edit", label: "编辑", onSelect: () => openEdit(account) },
-                                  { id: "delete", label: "删除", danger: true, onSelect: () => setDeleteTarget(account) },
-                                ]}
-                              />
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-                {filtered.length === 0 ? (
-                  <p className="px-3 py-4 font-body-sm text-body-sm text-on-surface-variant">没有符合筛选条件的账号。</p>
-                ) : null}
-              </div>
+                  );
+                })}
+              </tbody>
+            </table>
+            {filtered.length === 0 ? (
+              <p className="px-3 py-4 font-body-sm text-body-sm text-on-surface-variant">没有匹配的账号。请调整搜索词或筛选条件。</p>
+            ) : (
+              <p className="px-1 py-3 font-label-sm text-label-sm text-on-surface-variant">
+                显示 {filtered.length} / {accounts.length} 个账号
+              </p>
             )}
+          </div>
+        )}
 
-            <section className="mt-4 rounded-xl border border-secondary/25 bg-secondary-container/20 px-4 py-3">
-              <div className="flex items-start gap-2">
-                <span className="material-symbols-outlined mt-0.5 text-[18px] text-secondary" aria-hidden="true">
-                  info
-                </span>
-                <p className="font-body-sm text-body-sm text-on-surface-variant">
-                  启动前检查环境和出口。打开应用后仍需确认登录状态。核心不读取或托管登录令牌。
-                </p>
-              </div>
-            </section>
-          </>
-        ) : null}
-
-        {pageTab === "workbench" ? <AIAccountWorkbench mode="workbench" actions={workbenchActions} /> : null}
-        {pageTab === "clients" ? <ClientManagementPanel onUseBrowser={() => setPageTab("list")} /> : null}
-        {pageTab === "records" ? <AIAccountWorkbench mode="records" actions={workbenchActions} /> : null}
-        {pageTab === "custody" ? <CredentialCustodyNote /> : null}
+        <div className="mt-4">
+          <InfoBanner>每次启动都要重新检查出口。登录身份请在官方应用内确认。</InfoBanner>
+        </div>
       </StitchLayout>
 
       <AddAccountWizard
@@ -556,6 +517,7 @@ export function AIAccountsPage() {
         onLaunch={() => detail && void handleLaunch(detail)}
         onStop={() => detail && void handleStop(detail)}
         onDelete={() => detail && setDeleteTarget(detail)}
+        onNext={() => detail && runPrimary(detail)}
       />
 
       {blocked ? (

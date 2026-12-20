@@ -2,8 +2,9 @@ import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import type { AIAccountView } from "../../api";
 import { StatusBadge } from "../StatusBadge";
+import { buttonClass } from "../Button";
 import { CredentialCustodyNote } from "./CredentialCustodyNote";
-import { launchLabel, loginStatusLabel, platformLabel, statusBadge } from "./labels";
+import { launchLabel, loginStatusLabel, platformLabel, primaryAction, statusBadge } from "./labels";
 
 function preflightLabel(account: AIAccountView): string {
   if (!account.profile_bound) return "未绑定环境";
@@ -15,6 +16,15 @@ function preflightLabel(account: AIAccountView): string {
   return account.last_gate.reason || "预检未通过";
 }
 
+function DetailRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-start justify-between gap-4 border-b border-outline-variant py-3">
+      <dt className="font-body-sm text-body-sm text-on-surface-variant">{label}</dt>
+      <dd className="max-w-[60%] text-right font-body-sm text-body-sm text-on-surface break-words">{value}</dd>
+    </div>
+  );
+}
+
 export function AccountDetailDrawer({
   account,
   busy,
@@ -24,6 +34,7 @@ export function AccountDetailDrawer({
   onLaunch,
   onStop,
   onDelete,
+  onNext,
 }: {
   account: AIAccountView | null;
   busy: string;
@@ -33,6 +44,7 @@ export function AccountDetailDrawer({
   onLaunch: () => void;
   onStop: () => void;
   onDelete: () => void;
+  onNext: () => void;
 }) {
   useEffect(() => {
     if (!account) return;
@@ -46,6 +58,7 @@ export function AccountDetailDrawer({
   if (!account) return null;
   const badge = statusBadge(account);
   const running = account.status === "running";
+  const next = primaryAction(account);
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-on-surface/20" onClick={onClose}>
@@ -57,9 +70,12 @@ export function AccountDetailDrawer({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-3 border-b border-outline-variant px-5 py-4">
-          <h3 id="ai-account-drawer-title" className="font-title-lg text-title-lg text-on-surface">
-            账号详情
-          </h3>
+          <div>
+            <h3 id="ai-account-drawer-title" className="font-title-lg text-title-lg text-on-surface">
+              {account.name}
+            </h3>
+            <p className="mt-0.5 font-label-sm text-label-sm text-on-surface-variant">账号详情</p>
+          </div>
           <button
             type="button"
             aria-label="关闭详情"
@@ -70,115 +86,32 @@ export function AccountDetailDrawer({
           </button>
         </div>
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
-          <div>
-            <div className="font-title-lg text-title-lg text-on-surface">{account.name}</div>
-            <div className="mt-0.5 font-label-sm text-label-sm text-outline">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge tone={badge.tone} label={badge.label} />
+            <span className="font-label-sm text-label-sm text-on-surface-variant">
               {platformLabel(account.platform)}
               {account.plan ? ` · ${account.plan}` : ""}
-            </div>
-            <div className="mt-2">
-              <StatusBadge tone={badge.tone} label={badge.label} />
-            </div>
+            </span>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={!!busy || !account.profile_bound}
-              onClick={onPreflight}
-              className="rounded-lg bg-primary-container px-3 py-1.5 font-label-md text-label-md text-on-primary disabled:opacity-50"
-            >
-              {busy === "preflight" ? "预检中…" : "检查网络与出口"}
-            </button>
-            <button
-              type="button"
-              onClick={onEdit}
-              className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md"
-            >
-              编辑账号
-            </button>
-            {running ? (
-              <button
-                type="button"
-                disabled={!!busy}
-                onClick={onStop}
-                className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md disabled:opacity-50"
-              >
-                {busy === "stop" ? "停止中…" : "停止"}
-              </button>
-            ) : account.launch_ready ? (
-              <button
-                type="button"
-                disabled={!!busy}
-                onClick={onLaunch}
-                className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md disabled:opacity-50"
-              >
-                {busy === "launch" ? "启动中…" : "启动"}
-              </button>
-            ) : null}
-          </div>
-
-          <dl className="grid grid-cols-3 gap-2 rounded-xl border border-outline-variant px-3 py-3 text-center">
-            <div>
-              <dt className="font-label-sm text-label-sm text-outline">登录状态</dt>
-              <dd className="mt-1 font-label-md text-label-md text-on-surface">{loginStatusLabel(account)}</dd>
-            </div>
-            <div>
-              <dt className="font-label-sm text-label-sm text-outline">出口预检</dt>
-              <dd className="mt-1 font-label-md text-label-md text-on-surface">{preflightLabel(account)}</dd>
-            </div>
-            <div>
-              <dt className="font-label-sm text-label-sm text-outline">启动方式</dt>
-              <dd className="mt-1 font-label-md text-label-md text-on-surface">{launchLabel(account.launch_method)}</dd>
-            </div>
+          <dl>
+            <DetailRow label="平台" value={platformLabel(account.platform)} />
+            <DetailRow label="订阅 · 手动记录" value={account.plan || "未填写"} />
+            <DetailRow label="运行环境" value={account.profile_bound ? account.profile_name || "已绑定" : "未绑定"} />
+            <DetailRow
+              label="绑定链路"
+              value={`${account.chain_name || (account.profile_bound ? "链路未解析" : "—")}${
+                account.profile_bound && account.chain_valid === false ? " · 无效" : ""
+              }`}
+            />
+            <DetailRow label="启动偏好" value={launchLabel(account.launch_method)} />
+            <DetailRow label="当前状态" value={badge.label} />
+            <DetailRow label="登录身份" value={loginStatusLabel(account)} />
+            <DetailRow label="出口预检" value={preflightLabel(account)} />
           </dl>
 
-          <section>
-            <h4 className="mb-2 font-label-md text-label-md text-on-surface">基本信息</h4>
-            <dl className="space-y-2 font-body-sm text-body-sm">
-              <div className="flex justify-between gap-3">
-                <dt className="text-on-surface-variant">登录状态</dt>
-                <dd>{loginStatusLabel(account)}</dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-on-surface-variant">订阅套餐</dt>
-                <dd>{account.plan || "未填写"}</dd>
-              </div>
-            </dl>
-          </section>
-
-          <section>
-            <div className="mb-2 flex items-center justify-between">
-              <h4 className="font-label-md text-label-md text-on-surface">运行环境</h4>
-              <Link to="/profiles" className="font-label-sm text-label-sm underline">
-                更换环境
-              </Link>
-            </div>
-            <dl className="space-y-2 font-body-sm text-body-sm">
-              <div className="flex justify-between gap-3">
-                <dt className="text-on-surface-variant">环境名称</dt>
-                <dd>{account.profile_bound ? account.profile_name || "已绑定" : "未绑定"}</dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-on-surface-variant">绑定链路</dt>
-                <dd>
-                  {account.chain_name || (account.profile_bound ? "链路未解析" : "未绑定")}
-                  {account.profile_bound && account.chain_valid === false ? " · 无效" : ""}
-                </dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-on-surface-variant">出口预检</dt>
-                <dd>{preflightLabel(account)}</dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-on-surface-variant">启动方式</dt>
-                <dd>{launchLabel(account.launch_method)}</dd>
-              </div>
-            </dl>
-          </section>
-
-          <p className="rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2 font-label-sm text-label-sm text-on-surface-variant">
-            登录请在官方客户端或独立浏览器内确认。本页不收集密码、令牌或邮箱，也不展示本地环境路径。
+          <p className="rounded-lg bg-surface-container-low px-3 py-2 font-label-sm text-label-sm text-on-surface-variant">
+            会话由官方应用或浏览器目录保管。更换环境不会迁移 Cookie。本页不收集密码、令牌或邮箱，也不展示本地环境路径。
           </p>
 
           <CredentialCustodyNote compact headingId="ai-account-drawer-custody-title" />
@@ -189,12 +122,39 @@ export function AccountDetailDrawer({
             </p>
           ) : null}
 
-          <button
-            type="button"
-            onClick={onDelete}
-            className="font-label-md text-label-md text-danger underline"
-          >
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={!!busy || !account.profile_bound}
+              onClick={onPreflight}
+              className={buttonClass("secondary")}
+            >
+              {busy === "preflight" ? "预检中…" : "检查网络与出口"}
+            </button>
+            <button type="button" onClick={onEdit} className={buttonClass("secondary")}>
+              编辑资料
+            </button>
+            <Link to="/profiles" className={buttonClass("secondary")}>
+              更换环境
+            </Link>
+            {running ? (
+              <button type="button" disabled={!!busy} onClick={onStop} className={buttonClass("secondary")}>
+                {busy === "stop" ? "停止中…" : "停止"}
+              </button>
+            ) : account.launch_ready ? (
+              <button type="button" disabled={!!busy} onClick={onLaunch} className={buttonClass("secondary")}>
+                {busy === "launch" ? "启动中…" : "启动"}
+              </button>
+            ) : null}
+          </div>
+
+          <button type="button" onClick={onDelete} className="font-label-md text-label-md text-danger underline">
             移除账号关联
+          </button>
+        </div>
+        <div className="border-t border-outline-variant px-5 py-3">
+          <button type="button" disabled={!!busy} onClick={onNext} className={buttonClass("primary", "w-full")}>
+            {next.label}
           </button>
         </div>
       </aside>
