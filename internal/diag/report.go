@@ -313,6 +313,11 @@ func maskAddr(addr netip.Addr, bits int) string {
 	return p.String()
 }
 
+// ScrubText removes credential-like tokens and replaces bare IPv4/IPv6 literals with masks.
+func ScrubText(s string) string {
+	return scrubText(s)
+}
+
 // scrubText removes credential-like tokens and replaces bare IPv4/IPv6 literals with masks.
 func scrubText(s string) string {
 	if s == "" {
