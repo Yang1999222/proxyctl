@@ -3,6 +3,7 @@ import type { ChainView, NodeRow } from "../../api";
 import {
   buildNodeIndex,
   classifyChainHealth,
+  isFailedChainHealth,
   type NodeDelayMap,
   type NodeIndex,
 } from "../../lib/chainBuilder";
@@ -15,6 +16,9 @@ type ChainListSidebarProps = {
   selectedChainId: string;
   coreAlive: boolean;
   chainDelays: NodeDelayMap;
+  selectedDirty?: boolean;
+  selectedIsNew?: boolean;
+  applying?: boolean;
   onSelectChain: (chain: ChainView) => void;
   onNewChain: () => void;
   onRepairChain: (chain: ChainView) => void;
@@ -29,6 +33,9 @@ export function ChainListSidebar({
   selectedChainId,
   coreAlive,
   chainDelays,
+  selectedDirty = false,
+  selectedIsNew = false,
+  applying = false,
   onSelectChain,
   onNewChain,
   onRepairChain,
@@ -52,6 +59,7 @@ export function ChainListSidebar({
           activeChainId,
           coreAlive,
           resolvedNodeIndex,
+          chainDelays[chain.id]?.ok === false,
         ),
       }))
       .filter(({ chain, health }) => {
@@ -62,7 +70,7 @@ export function ChainListSidebar({
           health.landingHost.toLowerCase().includes(q)
         );
       });
-  }, [chains, nodes, resolvedNodeIndex, activeChainId, coreAlive, query]);
+  }, [chains, nodes, resolvedNodeIndex, activeChainId, coreAlive, chainDelays, query]);
 
   return (
     <section className="flex min-h-0 w-[248px] shrink-0 flex-col gap-3.5 border-r border-outline-variant bg-surface p-5">
@@ -88,6 +96,21 @@ export function ChainListSidebar({
       </div>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-0.5">
+        {selectedIsNew ? (
+          <div className="rounded-lg border border-amber-300/60 bg-amber-500/10 p-3 shadow-xs">
+            <div className="mb-1 flex items-center justify-between gap-1.5">
+              <span className="font-body-md text-body-md font-semibold text-on-surface">未保存链路</span>
+              <span className="inline-flex items-center gap-1 rounded border border-amber-300/60 bg-amber-500/10 px-1.5 py-0.5 font-label-sm text-label-sm text-amber-700 dark:text-amber-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                {applying ? "应用中" : "草稿"}
+              </span>
+            </div>
+            <div className="font-body-sm text-body-sm text-on-surface-variant">
+              尚未写入已保存列表，应用配置后才会生效
+            </div>
+          </div>
+        ) : null}
+
         {items.length === 0 ? (
           <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-3 text-center font-body-sm text-body-sm text-on-surface-variant">
             {chains.length === 0 ? "暂无已保存链路" : "未找到匹配链路"}
@@ -101,12 +124,18 @@ export function ChainListSidebar({
                 ? `${delayInfo.delay_ms} ms`
                 : null;
 
-            const barColor =
-              health.status === "running"
-                ? "bg-secondary"
-                : health.status === "missing"
-                  ? "bg-amber-400"
-                  : "bg-outline-variant";
+            const failed = isFailedChainHealth(health.status);
+            const isApplying = applying && isSelected;
+            const isDraft = !isApplying && isSelected && (selectedDirty || selectedIsNew);
+            const barColor = isApplying
+              ? "bg-outline"
+              : isDraft
+                ? "bg-amber-400"
+                : health.status === "running"
+                  ? "bg-secondary"
+                  : failed
+                    ? "bg-danger"
+                    : "bg-outline-variant";
 
             return (
               <div
@@ -134,15 +163,28 @@ export function ChainListSidebar({
                     {chain.name}
                   </span>
                   <div className="flex shrink-0 items-center gap-1">
-                    {health.status === "running" ? (
-                      <span className="inline-flex items-center gap-1 font-label-sm text-label-sm text-secondary">
-                        <span className="h-1.5 w-1.5 rounded-full bg-secondary" />
-                        运行中
+                    {isApplying ? (
+                      <span className="inline-flex items-center gap-1 font-label-sm text-label-sm text-on-surface-variant">
+                        <span className="h-1.5 w-1.5 rounded-full bg-outline" />
+                        应用中
                       </span>
-                    ) : health.status === "missing" ? (
+                    ) : isDraft ? (
                       <span className="inline-flex items-center gap-1 rounded border border-amber-300/60 bg-amber-500/10 px-1.5 py-0.5 font-label-sm text-label-sm text-amber-700 dark:text-amber-300">
                         <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                        落地缺失
+                        草稿
+                      </span>
+                    ) : health.status === "running" ? (
+                      <span className="inline-flex items-center gap-1 font-label-sm text-label-sm text-secondary">
+                        <span className="h-1.5 w-1.5 rounded-full bg-secondary" />
+                        已应用
+                      </span>
+                    ) : failed ? (
+                      <span
+                        className="inline-flex items-center gap-1 rounded border border-danger/40 bg-danger/10 px-1.5 py-0.5 font-label-sm text-label-sm text-danger"
+                        title={health.missingReason}
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full bg-danger" />
+                        失败
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 font-label-sm text-label-sm text-on-surface-variant">
@@ -174,14 +216,14 @@ export function ChainListSidebar({
 
                 <div className="flex items-center justify-between font-mono-sm text-mono-sm text-on-surface-variant">
                   <span className="truncate">{health.landingHost}</span>
-                  {health.status === "missing" ? (
+                  {failed ? (
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         onRepairChain(chain);
                       }}
-                      className="shrink-0 font-label-sm text-label-sm text-amber-700 hover:underline dark:text-amber-300"
+                      className="shrink-0 font-label-sm text-label-sm text-danger hover:underline"
                     >
                       去修复 →
                     </button>

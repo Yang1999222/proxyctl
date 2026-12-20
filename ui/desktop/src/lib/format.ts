@@ -21,6 +21,22 @@ export function formatCoreVersion(raw: string | undefined): string {
   return t;
 }
 
+/** Format last-applied RFC3339 time for the routes page. */
+export function formatAppliedAt(iso?: string): string {
+  if (!iso?.trim()) return "尚未应用";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "尚未应用";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const clock = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) return `今天 ${clock}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${clock}`;
+}
+
 /** Human-readable latency from check / node-delay API payloads. */
 export function formatDelayLabel(
   payload: { delay_ms?: number; delay_body?: string } | null | undefined,

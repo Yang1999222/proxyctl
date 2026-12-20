@@ -304,6 +304,10 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	out["pending_apply"] = pending
 	out["applied_selected"] = applied.Selected
 	out["applied_hops"] = applied.Hops
+	// Last successful apply is the compiled config mtime. Never return the path.
+	if info, err := os.Stat(e.configYAML); err == nil && !info.IsDir() {
+		out["applied_at"] = info.ModTime().UTC().Format(time.RFC3339)
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
