@@ -1,4 +1,5 @@
 import type {
+  AppliedHop,
   ChainView,
   DiagnosticsPrefs,
   NodeRow,
@@ -438,6 +439,31 @@ export function classifyChainHealth(
 
 export function isFailedChainHealth(status: ChainHealth): boolean {
   return status === "missing" || status === "failed";
+}
+
+/** Last applied hop names, joined for the chains-page running label. */
+export function appliedHopDisplayName(hops: AppliedHop[] | undefined): string {
+  if (!hops?.length) return "";
+  return hops
+    .map((h) => (h.name || "").trim())
+    .filter(Boolean)
+    .join(" → ");
+}
+
+/**
+ * Chains page "当前运行" follows the last applied runtime hops.
+ * Named-chain identity is optional: Nodes-page 使用 writes a route and clears
+ * active_chain_id, so an empty chain list is not the same as MATCH,REJECT.
+ * Empty applied hops stay fail-closed.
+ */
+export function runningAppliedRouteLabel(
+  appliedHops: AppliedHop[] | undefined,
+  namedChainName?: string,
+): string {
+  if (!appliedHops?.length) return "";
+  const named = (namedChainName || "").trim();
+  if (named) return named;
+  return appliedHopDisplayName(appliedHops);
 }
 
 export function filterEntryCandidates(

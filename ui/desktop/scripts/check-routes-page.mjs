@@ -97,41 +97,81 @@ const NODES = [
   },
 ];
 
-function mockFetch(advanced) {
+const NAMED_CHAIN_STATUS = {
+  core: { controller_alive: true, message: "ok" },
+  selected: "n-land",
+  port: 17890,
+  revision: 3,
+  sources: 1,
+  active_chain_id: "ch-ok",
+  applied_selected: "n-land",
+  applied_hops: [
+    { id: "n-entry", name: "HK-Entry", type: "ss", source_name: "机场订阅", role: "transit" },
+    { id: "n-land", name: "US-Land", type: "socks5", source_name: "机场订阅", role: "exit" },
+  ],
+  applied_at: "2026-12-20T06:32:08Z",
+  diagnostics: { static_ip: false, dns_policy: "off", rule_presets: { google: true } },
+};
+
+const NODE_APPLIED_STATUS = {
+  core: { controller_alive: true, message: "ok" },
+  selected: "n-land",
+  port: 17890,
+  revision: 4,
+  sources: 1,
+  active_chain_id: "",
+  applied_selected: "n-land",
+  applied_hops: [
+    { id: "n-land", name: "local-test-node", type: "ss", source_name: "clash", role: "exit" },
+  ],
+  applied_at: "2026-12-21T06:03:53Z",
+  diagnostics: { static_ip: false, dns_policy: "off", rule_presets: { google: true } },
+};
+
+const EMPTY_ROUTE_STATUS = {
+  core: { controller_alive: true, message: "ok" },
+  selected: "",
+  port: 17890,
+  revision: 1,
+  sources: 1,
+  active_chain_id: "",
+  applied_selected: "",
+  applied_hops: [],
+  applied_at: "2026-12-21T06:00:00Z",
+  diagnostics: { static_ip: false, dns_policy: "off", rule_presets: { google: true } },
+};
+
+function mockFetch(advanced, scenario = "named-chain") {
   const fetchImpl = async (input) => {
     const url = String(input);
     if (url.includes("/api/chains") && !url.includes("/delay") && !url.includes("/resolve")) {
-      return jsonResponse({
-        active_chain_id: "ch-ok",
-        chains: [
-          {
-            id: "ch-ok",
-            name: "美国住宅链",
-            hops: [{ node_id: "n-entry" }, { node_id: "n-land" }],
-            active: true,
-            route_matching: true,
-          },
-          {
-            id: "ch-fail",
-            name: "欧洲备用链",
-            hops: [{ node_id: "n-entry" }, { node_id: "missing-land" }],
-            active: false,
-            route_matching: false,
-          },
-        ],
-      });
+      if (scenario === "named-chain") {
+        return jsonResponse({
+          active_chain_id: "ch-ok",
+          chains: [
+            {
+              id: "ch-ok",
+              name: "美国住宅链",
+              hops: [{ node_id: "n-entry" }, { node_id: "n-land" }],
+              active: true,
+              route_matching: true,
+            },
+            {
+              id: "ch-fail",
+              name: "欧洲备用链",
+              hops: [{ node_id: "n-entry" }, { node_id: "missing-land" }],
+              active: false,
+              route_matching: false,
+            },
+          ],
+        });
+      }
+      return jsonResponse({ active_chain_id: "", chains: [] });
     }
     if (url.includes("/api/status")) {
-      return jsonResponse({
-        core: { controller_alive: true, message: "ok" },
-        selected: "n-land",
-        port: 17890,
-        revision: 3,
-        sources: 1,
-        active_chain_id: "ch-ok",
-        applied_at: "2026-12-20T06:32:08Z",
-        diagnostics: { static_ip: false, dns_policy: "off", rule_presets: { google: true } },
-      });
+      if (scenario === "node-applied") return jsonResponse(NODE_APPLIED_STATUS);
+      if (scenario === "empty-route") return jsonResponse(EMPTY_ROUTE_STATUS);
+      return jsonResponse(NAMED_CHAIN_STATUS);
     }
     if (url.includes("/api/nodes") && !url.includes("/delay")) {
       return jsonResponse({ nodes: NODES });
@@ -192,6 +232,13 @@ function assertNoDirect(text, html, advanced) {
   }
 }
 
+function assertRunningPill(expected) {
+  const text = document.body.textContent || "";
+  if (!text.includes(expected)) {
+    throw new Error(`running chain pill missing ${JSON.stringify(expected)}: ${text.slice(0, 280)}`);
+  }
+}
+
 function assertPage(advanced) {
   const text = document.body.textContent || "";
   const html = document.body.innerHTML || "";
@@ -216,8 +263,9 @@ function assertPage(advanced) {
       throw new Error(`routes polish missing ${JSON.stringify(label)}`);
     }
   }
-  if (!text.includes("当前运行：美国住宅链（已应用）")) {
-    throw new Error("running chain pill missing");
+  assertRunningPill("当前运行：美国住宅链（已应用）");
+  if (text.includes("当前运行：无链路（MATCH,REJECT）")) {
+    throw new Error("named applied chain still showed MATCH,REJECT");
   }
   for (const label of ["草稿", "待应用", "应用中", "已应用", "失败"]) {
     if (!text.includes(label)) {
@@ -287,8 +335,8 @@ async function assertIncompleteReject() {
   }
 }
 
-async function renderRoutes(vite, advanced) {
-  mockFetch(advanced);
+async function renderRoutes(vite, advanced, scenario = "named-chain") {
+  mockFetch(advanced, scenario);
   const { ThemeProvider } = await vite.ssrLoadModule("/src/theme/ThemeProvider.tsx");
   const { default: App } = await vite.ssrLoadModule("/src/App.tsx");
   const rootEl = document.getElementById("root");
@@ -306,9 +354,37 @@ async function renderRoutes(vite, advanced) {
   );
   await waitFor(() => {
     const text = document.body.textContent || "";
-    return text.includes("链路列表") && text.includes("欧洲备用链");
+    if (scenario === "named-chain") {
+      return text.includes("链路列表") && text.includes("欧洲备用链");
+    }
+    return text.includes("链路列表") && text.includes("当前运行");
   });
   await new Promise((r) => setTimeout(r, 200));
+  if (scenario === "node-applied") {
+    const text = document.body.textContent || "";
+    const html = document.body.innerHTML || "";
+    assertRunningPill("当前运行：local-test-node（已应用）");
+    if (text.includes("当前运行：无链路（MATCH,REJECT）")) {
+      throw new Error("node-page apply still showed MATCH,REJECT on chains page");
+    }
+    if (!text.includes("当前运行中") || !text.includes("local-test-node")) {
+      throw new Error("properties panel did not show the applied node route");
+    }
+    assertNoDirect(text, html, advanced);
+    reactRoot.unmount();
+    return;
+  }
+  if (scenario === "empty-route") {
+    const text = document.body.textContent || "";
+    const html = document.body.innerHTML || "";
+    assertRunningPill("当前运行：无链路（MATCH,REJECT）");
+    if (text.includes("（已应用）")) {
+      throw new Error("empty applied route claimed a chain was applied");
+    }
+    assertNoDirect(text, html, advanced);
+    reactRoot.unmount();
+    return;
+  }
   assertPage(advanced);
   if (!advanced) {
     await assertIncompleteReject();
@@ -328,6 +404,10 @@ try {
   await renderRoutes(vite, false);
   document.body.innerHTML = '<div id="root"></div>';
   await renderRoutes(vite, true);
+  document.body.innerHTML = '<div id="root"></div>';
+  await renderRoutes(vite, false, "node-applied");
+  document.body.innerHTML = '<div id="root"></div>';
+  await renderRoutes(vite, false, "empty-route");
   console.log("routes page polish checks passed");
 } catch (err) {
   console.error(err);
