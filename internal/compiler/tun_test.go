@@ -19,6 +19,7 @@ func TestCompileTunSection(t *testing.T) {
 		}},
 	}}
 	_ = s.SelectNode("n")
+	s.AdvancedFeatures = true
 	s.Diagnostics.TunEnabled = true
 	out, err := Compile(s, Options{Controller: "mihomo.sock"})
 	if err != nil {

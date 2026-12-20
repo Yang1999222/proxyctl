@@ -51,10 +51,13 @@ func Compile(s store.Store, opt Options) ([]byte, error) {
 	}
 	ApplyExternalController(doc, opt.Controller)
 
-	if s.Diagnostics.TunEnabled && len(s.RouteHops) == 0 {
+	// TUN, the DIRECT whitelist, and residential slots are advanced-only.
+	// Saved intent stays on the store; runtime YAML omits them while off.
+	advanced := s.AdvancedFeatures
+	if advanced && s.Diagnostics.TunEnabled && len(s.RouteHops) == 0 {
 		return nil, fmt.Errorf("启用 TUN 需要先配置有效 route")
 	}
-	if block := TunBlock(s.Diagnostics); block != nil {
+	if block := TunBlock(advanced, s.Diagnostics); block != nil {
 		doc["tun"] = block
 	}
 
@@ -65,7 +68,7 @@ func Compile(s store.Store, opt Options) ([]byte, error) {
 	} else {
 		doc["mode"] = "rule"
 	}
-	rules, err := BuildRules(hasRoute, false, s.Diagnostics)
+	rules, err := BuildRules(hasRoute, false, advanced, s.Diagnostics)
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +153,7 @@ func Compile(s store.Store, opt Options) ([]byte, error) {
 		}
 		proxies = append(proxies, resProxies...)
 		hasResidential := len(resNames) > 0
-		rules, err = BuildRules(hasRoute, hasResidential, s.Diagnostics)
+		rules, err = BuildRules(hasRoute, hasResidential, advanced, s.Diagnostics)
 		if err != nil {
 			return nil, err
 		}
@@ -208,6 +211,11 @@ func Compile(s store.Store, opt Options) ([]byte, error) {
 	}
 	if err := assertConfigNoDirectLeak(doc, rules); err != nil {
 		return nil, fmt.Errorf("编译断言失败：%w", err)
+	}
+	if !advanced {
+		if err := assertAdvancedOffRuntime(doc, rules); err != nil {
+			return nil, fmt.Errorf("编译断言失败：%w", err)
+		}
 	}
 	if err := assertCompiledModeSafe(doc); err != nil {
 		return nil, fmt.Errorf("编译断言失败：%w", err)

@@ -14,7 +14,11 @@ func ResidentialSlotMihomoName(index int) string {
 }
 
 // BuildResidentialSlots compiles configured slots into Mihomo proxies with dialer-proxy.
+// Saved slots stay on the store; they are omitted from runtime while advanced is off.
 func BuildResidentialSlots(s store.Store, dialerProxy string) ([]map[string]any, []string, string, error) {
+	if !s.AdvancedFeatures {
+		return nil, nil, "", nil
+	}
 	res := s.Residential
 	if len(res.Slots) == 0 {
 		return nil, nil, "", nil

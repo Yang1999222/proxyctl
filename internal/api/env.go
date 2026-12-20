@@ -67,5 +67,8 @@ func (e env) compile(s store.Store) ([]byte, error) {
 	if err := s.NormalizeRoute(); err != nil {
 		return nil, err
 	}
+	// AdvancedFeatures lives on the intent store. Compile omits TUN, the
+	// direct-domain whitelist, and residential slots while the switch is off;
+	// saved intent is left untouched for the next advanced-on compile.
 	return compiler.Compile(s, compiler.Options{Controller: e.sock})
 }

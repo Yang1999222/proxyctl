@@ -22,6 +22,7 @@ func TestCompileResidentialDialerProxy(t *testing.T) {
 	if err := s.SelectNode("n1"); err != nil {
 		t.Fatal(err)
 	}
+	s.AdvancedFeatures = true
 	res := store.DefaultResidentialSlots()
 	res.Slots[0].URI = "socks5h://u:p@203.0.113.9:1080"
 	s.Residential = res
