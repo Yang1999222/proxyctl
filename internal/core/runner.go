@@ -111,8 +111,12 @@ func installDirCore() string {
 	return filepath.Join(filepath.Dir(exe), "core", "mihomo.exe")
 }
 
-// TestConfig runs mihomo -t.
+// TestConfig re-checks the core.lock SHA-256, then runs mihomo -t.
+// Apply and hot reload go through this gate so a replaced binary is never executed.
 func TestConfig(bin, home, config string) error {
+	if err := verifyCoreSHA256(bin); err != nil {
+		return err
+	}
 	cmd := exec.Command(bin, "-t", "-d", home, "-f", config)
 	cmd.SysProcAttr = probeProcessAttributes()
 	out, err := cmd.CombinedOutput()
@@ -120,6 +124,46 @@ func TestConfig(bin, home, config string) error {
 		return fmt.Errorf("mihomo 配置预检失败：%w\n%s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// verifyCoreSHA256 never executes the selected core. A missing lock or hash
+// mismatch fails closed. PATH lookup in ResolveCore is unchanged.
+func verifyCoreSHA256(bin string) error {
+	lockPath, err := FindLockPath()
+	if err != nil {
+		return err
+	}
+	lock, err := LoadLock(lockPath)
+	if err != nil {
+		return err
+	}
+	err = VerifyDigest(bin, lock)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, ErrCoreMismatch) {
+		return err
+	}
+	if r, rerr := ResolveCore("", ""); rerr == nil && sameCorePath(r.Path, bin) {
+		return explainMismatch(r, lock, err)
+	}
+	return err
+}
+
+func sameCorePath(a, b string) bool {
+	aa, errA := filepath.Abs(a)
+	bb, errB := filepath.Abs(b)
+	if errA != nil {
+		aa = a
+	}
+	if errB != nil {
+		bb = b
+	}
+	aa, bb = filepath.Clean(aa), filepath.Clean(bb)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(aa, bb)
+	}
+	return aa == bb
 }
 
 // Start detaches mihomo and writes a pidfile.
