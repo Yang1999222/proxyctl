@@ -1,7 +1,7 @@
 /**
  * A6: /speedtest splits batch latency and bandwidth, supports per-row retry/stop,
- * never auto-switches exit, warns about temporary routing, and does not request
- * residential slots while advanced features are off.
+ * never auto-switches exit, warns about temporary routing, and issues zero
+ * bandwidth requests while advanced features are off.
  */
 import { createServer } from "vite";
 import { Window } from "happy-dom";
@@ -12,6 +12,7 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const LEAKED_IP = "203.0.113.9";
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -80,11 +81,16 @@ function installDom() {
 const requested = [];
 let hangDelay = false;
 let hangBandwidth = false;
+let advancedOn = false;
 
 function abortError() {
   const err = new Error("aborted");
   err.name = "AbortError";
   return err;
+}
+
+function bandwidthRequests() {
+  return requested.filter((r) => r.url.includes("/bandwidth"));
 }
 
 function mockFetch() {
@@ -95,7 +101,7 @@ function mockFetch() {
     if (signal?.aborted) throw abortError();
 
     if (url.includes("/api/residential/slots")) {
-      throw new Error("speedtest must not request residential slots while advanced is off");
+      throw new Error("speedtest must not request residential slots");
     }
     if (url.includes("/api/benchmark/switch-relay") || url.includes("/api/select") || url.includes("/api/route")) {
       throw new Error(`speedtest must not change exit: ${url}`);
@@ -107,19 +113,19 @@ function mockFetch() {
             source_id: "s1",
             source_name: "airport1",
             selected: true,
-            node: { id: "n1", name: "新加坡 01", type: "ss", config: {} },
+            node: { id: "n1", name: "新加坡 01", type: "ss", config: { server: LEAKED_IP } },
           },
           {
             source_id: "s1",
             source_name: "airport1",
             selected: false,
-            node: { id: "n2", name: "日本 01", type: "ss", config: {} },
+            node: { id: "n2", name: "日本 01", type: "ss", config: { server: "198.51.100.20" } },
           },
         ],
       });
     }
     if (url.includes("/api/desktop/session")) {
-      return jsonResponse({ restore_core_on_launch: false, advanced_features: false });
+      return jsonResponse({ restore_core_on_launch: false, advanced_features: advancedOn });
     }
     if (url.includes("/api/desktop/setup")) {
       return jsonResponse({ windows: true, needs_init: false, core: "missing" });
@@ -155,6 +161,9 @@ function mockFetch() {
       });
     }
     if (url.includes("/bandwidth")) {
+      if (!advancedOn) {
+        throw new Error("speedtest must not request bandwidth while advanced is off");
+      }
       if (hangBandwidth) {
         await new Promise((resolve, reject) => {
           const t = setTimeout(() => resolve(undefined), 8000);
@@ -192,6 +201,16 @@ function clickButton(label) {
   btn.click();
 }
 
+function hasButton(label) {
+  return [...document.querySelectorAll("button")].some((b) => (b.textContent || "").trim() === label);
+}
+
+function assertNoExitChange() {
+  if (requested.some((r) => r.url.includes("/api/benchmark/switch-relay") || r.url.includes("/api/select") || r.url.includes("/api/route"))) {
+    throw new Error("finishing a test changed the exit");
+  }
+}
+
 const window = installDom();
 mockFetch();
 
@@ -203,7 +222,7 @@ const vite = await createServer({
   logLevel: "error",
 });
 
-try {
+async function mountApp() {
   const { ThemeProvider } = await vite.ssrLoadModule("/src/theme/ThemeProvider.tsx");
   const { default: App } = await vite.ssrLoadModule("/src/App.tsx");
   const rootEl = document.getElementById("root");
@@ -219,21 +238,35 @@ try {
       ),
     ),
   );
+}
+
+try {
+  advancedOn = false;
+  await mountApp();
 
   await waitFor(() => (document.body.textContent || "").includes("批量延迟测速"));
   await waitFor(() => (document.body.textContent || "").includes("新加坡 01"));
+  await waitFor(() => (document.body.textContent || "").includes("高级功能"));
   const text = document.body.textContent || "";
   for (const needle of [
-    "批量带宽测速",
-    "临时切换测试路由",
-    "不会自动更改当前已生效的出口节点",
     "测延迟",
-    "测带宽",
     "新加坡 01",
     "未测",
     "状态说明",
+    "测速不会切换当前出口",
+    "SG",
+    "JP",
   ]) {
     if (!text.includes(needle)) throw new Error(`missing ${needle}`);
+  }
+  if (text.includes(LEAKED_IP) || text.includes("198.51.100.20")) {
+    throw new Error("speedtest page leaked a node server address");
+  }
+  if (hasButton("批量带宽测速") || hasButton("测带宽") || hasButton("带宽")) {
+    throw new Error("bandwidth controls must stay hidden while advanced is off");
+  }
+  if (bandwidthRequests().length !== 0) {
+    throw new Error("advanced-off speedtest issued bandwidth requests");
   }
   if (requested.some((r) => r.url.includes("/api/residential/slots"))) {
     throw new Error("requested residential slots while advanced is off");
@@ -247,6 +280,10 @@ try {
   if (!(table.className || "").includes("table-fixed")) {
     throw new Error("speedtest table should use fixed layout so columns fit the content width");
   }
+  const headers = [...table.querySelectorAll("th")].map((el) => (el.textContent || "").trim());
+  if (!headers.includes("节点") || !headers.includes("地区") || !headers.includes("延迟") || headers.includes("带宽")) {
+    throw new Error(`advanced-off speedtest headers were ${headers.join("|")}`);
+  }
 
   hangDelay = true;
   clickButton("批量延迟测速");
@@ -259,18 +296,44 @@ try {
   await waitFor(() => (document.body.textContent || "").includes("48 ms"));
   await waitFor(() => (document.body.textContent || "").includes("重试延迟"));
 
+  if (bandwidthRequests().length !== 0) {
+    throw new Error("latency tests issued bandwidth requests while advanced is off");
+  }
+  assertNoExitChange();
+
+  reactRoot.unmount();
+  reactRoot = null;
+  document.body.innerHTML = '<div id="root"></div>';
+  requested.length = 0;
+  advancedOn = true;
+  mockFetch();
+  await mountApp();
+
+  await waitFor(() => (document.body.textContent || "").includes("批量带宽测速"));
+  await waitFor(() => hasButton("带宽"));
+  clickButton("带宽");
+  await waitFor(() => hasButton("测带宽"));
+  const onText = document.body.textContent || "";
+  for (const needle of ["临时切换测试路由", "不会自动更改当前已生效的出口节点", "测带宽"]) {
+    if (!onText.includes(needle)) throw new Error(`advanced-on missing ${needle}`);
+  }
+
   clickButton("批量带宽测速");
   await waitFor(() => (document.body.textContent || "").includes("86.4 MB/s"));
   await waitFor(() => (document.body.textContent || "").includes("重试带宽"));
   await waitFor(() => (document.body.textContent || "").includes("失败"));
 
-  if (requested.some((r) => r.url.includes("/api/benchmark/switch-relay") || r.url.includes("/api/select"))) {
-    throw new Error("finishing a test changed the exit");
+  if (bandwidthRequests().length === 0) {
+    throw new Error("advanced-on speedtest did not request bandwidth");
   }
+  assertNoExitChange();
   if (requested.some((r) => r.url.includes("/api/residential/slots"))) {
     throw new Error("requested residential slots after tests");
   }
-  console.log("speedtest page split tests, stop, retry, and advanced gate ok");
+  if ((document.body.textContent || "").includes(LEAKED_IP)) {
+    throw new Error("speedtest page leaked a node server address after bandwidth");
+  }
+  console.log("speedtest page split tests, stop, retry, advanced-off zero bandwidth, and advanced gate ok");
 } catch (err) {
   console.error(err);
   process.exitCode = 1;

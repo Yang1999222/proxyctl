@@ -237,6 +237,18 @@ try {
   if (!text.includes("已导入") || !text.includes("部分跳过")) {
     throw new Error("sources page lost imported / partial-skip status");
   }
+  if (!text.includes("已导入 3 个节点") || !text.includes("跳过 1 个重复项")) {
+    throw new Error("sources page lost imported / skipped summary");
+  }
+  if (!text.includes("订阅 · 已脱敏")) {
+    throw new Error("sources page lost masked subscription type label");
+  }
+  if (!text.includes("添加订阅") || !text.includes("本地 YAML") || !text.includes("代理链接")) {
+    throw new Error("sources page lost add subscription / YAML / proxy-link import copy");
+  }
+  if (!text.includes("查看明细") || !text.includes("前往节点")) {
+    throw new Error("sources page lost skip details or nodes link");
+  }
   if (text.includes("订阅 URL")) {
     throw new Error("add-source form is visible before clicking 添加订阅");
   }

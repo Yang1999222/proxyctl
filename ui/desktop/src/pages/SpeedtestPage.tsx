@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { StitchLayout } from "../components/StitchLayout";
+import { StatusBadge } from "../components/StatusBadge";
 import { api, type NodeRow } from "../api";
+import { useAdvanced } from "../lib/advanced";
 import { chunkNodeIds, DEFAULT_DELAY_BATCH_CONCURRENCY } from "../lib/delayBatch";
 import { formatDelayLabel } from "../lib/format";
 import { regionForNodeName } from "../lib/region";
 
 type TestKind = "latency" | "bandwidth";
+type Metric = "latency" | "bandwidth";
 
 type RowState = {
   delayMs?: number;
@@ -46,10 +49,14 @@ function isAbortError(err: unknown): boolean {
   );
 }
 
-function sourceRegionLabel(row: NodeRow): string {
+function regionCode(row: NodeRow): string {
   const region = regionForNodeName(row.node.name);
-  const regionLabel = region.key === "OTHER" ? "未标记地区" : `${region.label}（人工标记）`;
-  return `${row.source_name} · ${regionLabel}`;
+  return region.key === "OTHER" ? "—" : region.key;
+}
+
+function regionManualLabel(row: NodeRow): string {
+  const region = regionForNodeName(row.node.name);
+  return region.key === "OTHER" ? "未标记地区" : `${region.label}（人工标记）`;
 }
 
 function rowStatus(state: RowState | undefined): { tone: StatusTone; label: string } {
@@ -61,40 +68,8 @@ function rowStatus(state: RowState | undefined): { tone: StatusTone; label: stri
   }
   if (state.delayOk === false) return { tone: "fail", label: "超时" };
   if (state.speedOk === false) return { tone: "fail", label: "失败" };
-  if (state.delayOk || state.speedOk) return { tone: "ok", label: "已完成" };
+  if (state.delayOk || state.speedOk) return { tone: "ok", label: "可用" };
   return { tone: "idle", label: "未测" };
-}
-
-const STATUS_ICON: Record<StatusTone, string> = {
-  ok: "check_circle",
-  busy: "progress_activity",
-  fail: "cancel",
-  idle: "radio_button_unchecked",
-};
-
-const STATUS_TONE: Record<StatusTone, string> = {
-  ok: "text-secondary",
-  busy: "text-on-surface-variant",
-  fail: "text-danger",
-  idle: "text-outline",
-};
-
-function SpeedStatus({ tone, label }: { tone: StatusTone; label: string }) {
-  const timeout = label === "超时";
-  return (
-    <span className={["inline-flex min-w-0 items-center gap-1 font-label-md text-label-md", STATUS_TONE[tone]].join(" ")}>
-      <span
-        className={[
-          "material-symbols-outlined shrink-0 text-[16px]",
-          tone === "busy" ? "animate-spin" : "",
-        ].join(" ")}
-        aria-hidden
-      >
-        {timeout ? "timer_off" : STATUS_ICON[tone]}
-      </span>
-      <span className="min-w-0 truncate">{label}</span>
-    </span>
-  );
 }
 
 function ActionLink({
@@ -124,6 +99,9 @@ function ActionLink({
 }
 
 export function SpeedtestPage() {
+  const { enabled: advanced, loaded: advancedLoaded } = useAdvanced();
+  const bandwidthAllowed = advancedLoaded && advanced;
+  const [metric, setMetric] = useState<Metric>("latency");
   const [nodes, setNodes] = useState<NodeRow[]>([]);
   const [states, setStates] = useState<Record<string, RowState>>({});
   const [err, setErr] = useState("");
@@ -142,7 +120,12 @@ export function SpeedtestPage() {
       .catch((e) => setLoadErr(e instanceof Error ? e.message : String(e)));
   }, []);
 
+  useEffect(() => {
+    if (!bandwidthAllowed && metric === "bandwidth") setMetric("latency");
+  }, [bandwidthAllowed, metric]);
+
   const busy = busyKind != null;
+  const showBandwidth = bandwidthAllowed && metric === "bandwidth";
 
   function patchRow(id: string, patch: Partial<RowState>) {
     setStates((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
@@ -222,6 +205,10 @@ export function SpeedtestPage() {
   }
 
   async function runBandwidth(ids: string[], batch: boolean) {
+    if (!bandwidthAllowed) {
+      setErr("带宽测试属于高级功能，当前已关闭。");
+      return;
+    }
     if (!ids.length) {
       setErr("无节点可测");
       return;
@@ -283,13 +270,14 @@ export function SpeedtestPage() {
   const nodeIds = useMemo(() => nodes.map((n) => n.node.id), [nodes]);
   const progressPct =
     progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
+  const colCount = showBandwidth ? 6 : 5;
 
   return (
     <div className="min-w-0">
       <StitchLayout
         icon="speed"
         title="测速"
-        subtitle="延迟检测与带宽测速（区分测试类型，不自动切换当前出口）"
+        subtitle="延迟检测。带宽测试仅在高级功能开启后可用。测速不会切换当前出口。"
         actions={
           <>
             <button
@@ -300,26 +288,76 @@ export function SpeedtestPage() {
             >
               批量延迟测速
             </button>
-            <button
-              type="button"
-              disabled={busy || nodes.length === 0}
-              className="rounded-lg bg-primary px-3 py-1.5 font-label-md text-label-md text-on-primary hover:opacity-90 disabled:opacity-40"
-              onClick={() => void runBandwidth(nodeIds, true)}
-            >
-              批量带宽测速
-            </button>
+            {bandwidthAllowed ? (
+              <button
+                type="button"
+                disabled={busy || nodes.length === 0}
+                className="rounded-lg bg-primary px-3 py-1.5 font-label-md text-label-md text-on-primary hover:opacity-90 disabled:opacity-40"
+                onClick={() => {
+                  setMetric("bandwidth");
+                  void runBandwidth(nodeIds, true);
+                }}
+              >
+                批量带宽测速
+              </button>
+            ) : null}
           </>
         }
       />
 
-      <p className="mb-4 flex items-start gap-2 rounded-xl border border-amber-200/80 bg-[#f6f1e4] px-3 py-2.5 font-body-sm text-body-sm text-[#6b5a3e] dark:border-amber-400/40 dark:bg-amber-500/10 dark:text-amber-300">
-        <span className="material-symbols-outlined mt-0.5 shrink-0 text-[18px]" aria-hidden>
-          info
-        </span>
-        <span>
-          带宽测试影响说明：执行带宽测速时将临时切换测试路由并占用本地带宽，可能影响当前正在进行的连接；测速完成后不会自动更改当前已生效的出口节点。
-        </span>
-      </p>
+      <div className="mb-4 inline-flex rounded-lg bg-surface-container p-0.5" data-speedtest-metric>
+        <button
+          type="button"
+          className={[
+            "rounded-md px-3 py-1 font-label-md text-label-md",
+            metric === "latency" ? "bg-surface-container-lowest text-on-surface shadow-sm" : "text-on-surface-variant",
+          ].join(" ")}
+          onClick={() => setMetric("latency")}
+        >
+          延迟
+        </button>
+        {bandwidthAllowed ? (
+          <button
+            type="button"
+            className={[
+              "rounded-md px-3 py-1 font-label-md text-label-md",
+              metric === "bandwidth" ? "bg-surface-container-lowest text-on-surface shadow-sm" : "text-on-surface-variant",
+            ].join(" ")}
+            onClick={() => setMetric("bandwidth")}
+          >
+            带宽
+          </button>
+        ) : (
+          <Link
+            to="/diagnostics"
+            className="rounded-md px-3 py-1 font-label-md text-label-md text-on-surface-variant hover:text-on-surface"
+          >
+            高级功能
+          </Link>
+        )}
+      </div>
+
+      {showBandwidth ? (
+        <p className="mb-4 flex items-start gap-2 rounded-xl border border-amber-200/80 bg-[#f6f1e4] px-3 py-2.5 font-body-sm text-body-sm text-[#6b5a3e] dark:border-amber-400/40 dark:bg-amber-500/10 dark:text-amber-300">
+          <span className="material-symbols-outlined mt-0.5 shrink-0 text-[18px]" aria-hidden>
+            info
+          </span>
+          <span>
+            带宽测试影响说明：执行带宽测速时将临时切换测试路由并占用本地带宽，可能影响当前正在进行的连接；测速完成后不会自动更改当前已生效的出口节点。
+          </span>
+        </p>
+      ) : (
+        <p className="mb-4 flex items-start gap-2 rounded-xl border border-outline-variant bg-surface-container-low px-3 py-2.5 font-body-sm text-body-sm text-on-surface-variant">
+          <span className="material-symbols-outlined mt-0.5 shrink-0 text-[18px]" aria-hidden>
+            info
+          </span>
+          <span>
+            {bandwidthAllowed
+              ? "测速不会切换当前出口。"
+              : "带宽测试属于高级功能，关闭时不发起带宽请求。测速不会切换当前出口。"}
+          </span>
+        </p>
+      )}
 
       {progress ? (
         <div className="mb-4 rounded-xl border border-outline-variant bg-surface-container-lowest px-4 py-3">
@@ -369,27 +407,27 @@ export function SpeedtestPage() {
       <div data-speedtest-table className="min-w-0 overflow-hidden rounded-xl border border-outline-variant">
         <table className="w-full table-fixed text-left font-body-sm text-body-sm">
           <colgroup>
-            <col className="w-[13%]" />
-            <col className="w-[25%]" />
-            <col className="w-[11%]" />
-            <col className="w-[16%]" />
-            <col className="w-[15%]" />
-            <col className="w-[20%]" />
+            <col className={showBandwidth ? "w-[18%]" : "w-[22%]"} />
+            <col className={showBandwidth ? "w-[16%]" : "w-[18%]"} />
+            <col className={showBandwidth ? "w-[14%]" : "w-[16%]"} />
+            {showBandwidth ? <col className="w-[14%]" /> : null}
+            <col className={showBandwidth ? "w-[16%]" : "w-[18%]"} />
+            <col className={showBandwidth ? "w-[22%]" : "w-[26%]"} />
           </colgroup>
           <thead className="border-b border-outline-variant bg-surface-container-low font-label-md text-label-md text-on-surface-variant">
             <tr>
-              <th className="px-3 py-2.5 font-medium">节点名称</th>
-              <th className="px-3 py-2.5 font-medium">来源 / 地区标记</th>
-              <th className="px-3 py-2.5 font-medium">延迟测试</th>
-              <th className="px-3 py-2.5 font-medium">带宽测试</th>
+              <th className="px-3 py-2.5 font-medium">节点</th>
+              <th className="px-3 py-2.5 font-medium">地区</th>
+              <th className="px-3 py-2.5 font-medium">延迟</th>
+              {showBandwidth ? <th className="px-3 py-2.5 font-medium">带宽</th> : null}
               <th className="px-3 py-2.5 font-medium">状态</th>
-              <th className="px-3 py-2.5 font-medium">操作</th>
+              <th className="px-3 py-2.5 text-right font-medium">操作</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-outline-variant/60">
             {nodes.length === 0 && !loadErr && (
               <tr>
-                <td colSpan={6} className="px-3 py-8 text-center text-outline">
+                <td colSpan={colCount} className="px-3 py-8 text-center text-outline">
                   暂无节点。请先在来源页导入订阅。
                 </td>
               </tr>
@@ -417,28 +455,45 @@ export function SpeedtestPage() {
                     : "—";
               return (
                 <tr key={id} className="hover:bg-surface-container-low/80">
-                  <td className="break-words px-3 py-2.5 font-medium">{row.node.name}</td>
-                  <td className="break-words px-3 py-2.5 text-on-surface-variant">{sourceRegionLabel(row)}</td>
+                  <td className="break-words px-3 py-2.5 font-medium">
+                    <div>{row.node.name}</div>
+                    <div className="mt-0.5 font-body-sm text-body-sm font-normal text-on-surface-variant">
+                      {row.source_name}
+                    </div>
+                  </td>
+                  <td className="break-words px-3 py-2.5 text-on-surface-variant">
+                    <div className="font-mono-sm text-mono-sm text-on-surface">{regionCode(row)}</div>
+                    <div className="mt-0.5 font-label-sm text-label-sm">{regionManualLabel(row)}</div>
+                  </td>
                   <td className={["break-words px-3 py-2.5 font-mono-md", delayFailed ? "text-danger" : ""].join(" ")}>
                     {delayText}
                   </td>
-                  <td className={["break-words px-3 py-2.5 font-mono-md", speedFailed ? "text-danger" : ""].join(" ")}>
-                    {speedText}
+                  {showBandwidth ? (
+                    <td className={["break-words px-3 py-2.5 font-mono-md", speedFailed ? "text-danger" : ""].join(" ")}>
+                      {speedText}
+                    </td>
+                  ) : null}
+                  <td className="px-3 py-2.5">
+                    <StatusBadge
+                      tone={status.tone === "busy" ? "busy" : status.tone === "fail" ? "fail" : status.tone === "ok" ? "ok" : "idle"}
+                      label={status.label}
+                    />
                   </td>
                   <td className="px-3 py-2.5">
-                    <SpeedStatus tone={status.tone} label={status.label} />
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 xl:flex-nowrap">
+                    <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-1.5 gap-y-1">
                       {rowTesting ? (
                         <>
-                          {state.speedTesting ? (
+                          {showBandwidth && state.speedTesting ? (
                             <ActionLink disabled onClick={() => void runLatency([id], false)}>
                               测延迟
                             </ActionLink>
-                          ) : (
+                          ) : showBandwidth ? (
                             <ActionLink disabled onClick={() => void runBandwidth([id], false)}>
                               测带宽
+                            </ActionLink>
+                          ) : (
+                            <ActionLink disabled onClick={() => void runLatency([id], false)}>
+                              测延迟
                             </ActionLink>
                           )}
                           <span className="text-outline" aria-hidden>
@@ -453,12 +508,16 @@ export function SpeedtestPage() {
                           <ActionLink disabled={busy} onClick={() => void runLatency([id], false)}>
                             {delayFailed ? "重试延迟" : "测延迟"}
                           </ActionLink>
-                          <span className="text-outline" aria-hidden>
-                            ·
-                          </span>
-                          <ActionLink disabled={busy} onClick={() => void runBandwidth([id], false)}>
-                            {speedFailed ? "重试带宽" : "测带宽"}
-                          </ActionLink>
+                          {showBandwidth ? (
+                            <>
+                              <span className="text-outline" aria-hidden>
+                                ·
+                              </span>
+                              <ActionLink disabled={busy} onClick={() => void runBandwidth([id], false)}>
+                                {speedFailed ? "重试带宽" : "测带宽"}
+                              </ActionLink>
+                            </>
+                          ) : null}
                         </>
                       )}
                     </div>
@@ -476,7 +535,9 @@ export function SpeedtestPage() {
           <span className="text-danger">超时</span>（规定时间内未收到节点响应）、
           <span className="text-danger">失败</span>（握手异常或连接被重置）。
         </p>
-        <p>若单节点出现超时或失败，可点击对应行的「重试延迟 / 重试带宽」单独复测，或前往诊断页面排查本地路由与连通性。</p>
+        <p>
+          测速不会切换当前出口。若单节点出现超时或失败，可点击对应行复测，或前往诊断页面排查本地路由与连通性。
+        </p>
       </div>
     </div>
   );

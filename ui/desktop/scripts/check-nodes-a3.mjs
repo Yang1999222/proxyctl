@@ -314,7 +314,7 @@ try {
 
   await waitFor(() => {
     const text = document.body.textContent || "";
-    return text.includes("东京 日本") && text.includes("当前出口") && text.includes("节点名称");
+    return text.includes("东京 日本") && text.includes("当前出口") && text.includes("全部节点");
   }, 5000, "nodes page with sample nodes");
 
   let text = document.body.textContent || "";
@@ -324,8 +324,18 @@ try {
   if (text.includes("从 Clash 配置导入") && text.includes("导入此配置")) {
     throw new Error("Clash import should stay collapsed until the current-exit entry is opened");
   }
-  if (!document.querySelector("table") || !text.includes("来源 / 地区标记") || !text.includes("协议")) {
-    throw new Error("nodes table is missing");
+  const headerCells = [...document.querySelectorAll("table thead th")].map((el) => (el.textContent || "").trim());
+  if (!document.querySelector("table") || !headerCells.includes("节点") || !headerCells.includes("地区") || !headerCells.includes("延迟")) {
+    throw new Error("nodes table is missing redesigned columns");
+  }
+  if (!text.includes("vless") || !text.includes("airport-a")) {
+    throw new Error("nodes page lost protocol or source labels");
+  }
+  if (!text.includes("NF±") || !text.includes("批量测速")) {
+    throw new Error("nodes page lost unlock marks or batch tests");
+  }
+  if (!text.includes("JP") || !text.includes("US") || !text.includes("HK")) {
+    throw new Error("nodes page should show region codes");
   }
   if (text.includes("203.0.113.9")) {
     throw new Error("nodes page leaked a node server address");
