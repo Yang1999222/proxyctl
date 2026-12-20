@@ -1,6 +1,4 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { StitchLayout } from "../components/StitchLayout";
-import { StatusBadge } from "../components/StatusBadge";
 import { api, type DesktopAppInfo, type Status } from "../api";
 import { changelogInlineParts, parseChangelog, type ChangelogCard } from "../lib/changelog";
 import { formatCoreVersion } from "../lib/format";
@@ -12,11 +10,20 @@ function dash(v?: string | null): string {
   return t ? t : "—";
 }
 
+/** Display a version with a leading v, matching the polish changelog bar. */
+function versionLabel(raw?: string | null): string {
+  const t = dash(raw);
+  if (t === "—") return t;
+  if (/^v/i.test(t)) return t[0] === "V" ? `v${t.slice(1)}` : t;
+  if (/^(mihomo|Mihomo)\b/.test(t)) return t;
+  return `v${t}`;
+}
+
 function coreCompatLabel(app: DesktopAppInfo | null, status: Status | null): string {
   const locked = app?.core_compat?.trim();
-  if (locked) return locked;
+  if (locked) return versionLabel(locked);
   const live = formatCoreVersion(status?.core.version);
-  if (live) return live;
+  if (live) return versionLabel(live);
   return FALLBACK_CORE_COMPAT;
 }
 
@@ -46,11 +53,11 @@ function InlineText({ text }: { text: string }) {
 
 function GroupBlock({ label, items }: { label: string; items: string[] }) {
   return (
-    <div className="mt-4">
-      <p className="mb-1.5 inline-flex rounded-md bg-surface-container px-1.5 py-0.5 font-label-sm text-label-sm text-on-surface-variant">
+    <div className="flex flex-col gap-1.5">
+      <span className="inline-flex w-fit items-center rounded-lg border border-outline-variant bg-surface-container-low px-2 py-0.5 font-label-sm text-label-sm text-on-surface">
         {label}
-      </p>
-      <ul className="list-disc space-y-1 pl-5 font-body-sm text-body-sm text-on-surface-variant">
+      </span>
+      <ul className="list-inside list-disc space-y-1 pl-1 font-body-sm text-body-sm text-on-surface-variant">
         {items.map((item, i) => (
           <li key={`${label}-${i}`}>
             <InlineText text={item} />
@@ -58,6 +65,21 @@ function GroupBlock({ label, items }: { label: string; items: string[] }) {
         ))}
       </ul>
     </div>
+  );
+}
+
+function CurrentVersionBadge() {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-lg border border-outline-variant bg-surface-container-low px-2 py-0.5 font-label-sm text-label-sm text-secondary">
+      <span
+        className="material-symbols-outlined text-secondary"
+        style={{ fontSize: 14, fontVariationSettings: "'FILL' 1" }}
+        aria-hidden="true"
+      >
+        check_circle
+      </span>
+      当前版本
+    </span>
   );
 }
 
@@ -89,7 +111,7 @@ export function HistoryPage() {
       });
   }, []);
 
-  const version = dash(app?.app_version);
+  const version = versionLabel(app?.app_version);
   const compat = coreCompatLabel(app, status);
 
   let body: ReactNode = null;
@@ -106,56 +128,70 @@ export function HistoryPage() {
   }
 
   return (
-    <div>
-      <StitchLayout
-        icon="history"
-        title="更新记录"
-        subtitle="proxyctl 软件版本迭代与功能变更说明（仅展示本地版本记录，非网络访问历史）。"
-      />
-
-      <section className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-outline-variant bg-surface-container-low px-4 py-3">
-        <p className="flex items-center gap-2 font-body-sm text-body-sm text-on-surface">
-          <span className="h-1.5 w-1.5 rounded-full bg-secondary" />
-          当前安装版本：<span className="font-mono-sm text-mono-sm">{version}</span>
-          <span className="text-on-surface-variant">· Mihomo 核心兼容 {compat}</span>
+    <div className="mx-auto flex max-w-[768px] flex-col gap-6">
+      <header className="flex flex-col gap-2">
+        <h1 className="font-headline-lg text-headline-lg text-on-surface">更新记录</h1>
+        <p className="font-body-md text-body-md text-on-surface-variant">
+          proxyctl 软件版本迭代与功能变更说明（仅展示本地版本记录，非网络访问历史）
         </p>
-        <span className="rounded-md border border-outline-variant px-2 py-0.5 font-label-sm text-label-sm text-on-surface-variant">
+      </header>
+
+      <section
+        aria-label="当前版本摘要"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-outline-variant bg-surface-container-lowest px-4 py-3"
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-secondary" />
+          <p className="font-body-sm text-body-sm text-on-surface">
+            当前安装版本：
+            <span className="whitespace-nowrap font-mono-sm text-mono-sm font-medium text-primary">{version}</span>
+            <span className="text-on-surface-variant"> · Mihomo 核心兼容 </span>
+            <span className="whitespace-nowrap font-mono-sm text-mono-sm text-on-surface-variant">{compat}</span>
+          </p>
+        </div>
+        <span className="shrink-0 rounded-lg border border-outline-variant bg-surface-container-low px-2 py-0.5 font-mono-sm text-mono-sm text-on-surface-variant">
           本地记录
         </span>
       </section>
 
       {body}
 
-      <div className="space-y-4">
+      <section aria-label="版本迭代列表" className="flex flex-col gap-4">
         {cards.map((card, i) => (
           <article
             key={`${card.title}-${i}`}
-            className="rounded-xl border border-outline-variant bg-surface-container-low p-5"
+            className="flex flex-col gap-4 rounded-xl border border-outline-variant bg-surface-container-lowest p-6"
           >
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant pb-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-3">
                 <h2 className="font-headline-sm text-headline-sm text-on-surface">
                   {card.headline || card.title}
                 </h2>
-                {i === 0 ? <StatusBadge tone="current" label="当前版本" /> : null}
+                {i === 0 ? <CurrentVersionBadge /> : null}
               </div>
               {card.date ? (
-                <p className="font-body-sm text-body-sm text-on-surface-variant">{card.date}</p>
+                <p className="font-mono-sm text-mono-sm text-on-surface-variant">{card.date}</p>
               ) : null}
             </div>
             {card.groups.length === 0 ? (
-              <p className="mt-3 font-body-sm text-on-surface-variant">本条没有更多说明。</p>
+              <p className="font-body-sm text-on-surface-variant">本条没有更多说明。</p>
             ) : (
-              card.groups.map((g) => <GroupBlock key={g.kind} label={g.label} items={g.items} />)
+              <div className="flex flex-col gap-4">
+                {card.groups.map((g) => (
+                  <GroupBlock key={g.kind} label={g.label} items={g.items} />
+                ))}
+              </div>
             )}
           </article>
         ))}
-      </div>
+      </section>
 
       {!loading && !err && cards.length > 0 ? (
-        <p className="mt-8 border-t border-outline-variant pt-4 text-center font-body-sm text-body-sm text-on-surface-variant">
-          版本记录仅用于本地软件更新参考，不包含任何网络流量或访问历史数据
-        </p>
+        <footer className="border-t border-outline-variant pt-4">
+          <p className="text-center font-body-sm text-body-sm text-on-surface-variant">
+            记录不含网络流量或访问历史
+          </p>
+        </footer>
       ) : null}
     </div>
   );
