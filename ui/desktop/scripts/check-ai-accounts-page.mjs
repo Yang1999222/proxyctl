@@ -10,9 +10,11 @@ const files = [
   "src/pages/AIAccountsPage.tsx",
   "src/components/ai-accounts/AddAccountWizard.tsx",
   "src/components/ai-accounts/AccountDetailDrawer.tsx",
+  "src/components/ai-accounts/CredentialCustodyNote.tsx",
   "src/components/ai-accounts/LaunchBlockedDialog.tsx",
   "src/components/ai-accounts/labels.ts",
 ];
+const navFiles = ["src/components/Sidebar.tsx", "src/App.tsx"];
 
 const sources = files.map((rel) => ({
   rel,
@@ -28,10 +30,24 @@ const required = [
   "平台",
   "资料",
   "绑定环境",
+  "凭据保管",
+  "登录状态由官方客户端或独立浏览器数据目录保管",
 ];
 for (const needle of required) {
   if (!joined.includes(needle)) {
     throw new Error(`AI accounts UI missing required copy: ${needle}`);
+  }
+}
+
+const page = sources.find((f) => f.rel === "src/pages/AIAccountsPage.tsx")?.text ?? "";
+if (!page.includes("CredentialCustodyNote")) {
+  throw new Error("AI accounts page must show the read-only credential custody note");
+}
+
+for (const rel of navFiles) {
+  const text = readFileSync(resolve(root, rel), "utf8");
+  if (text.includes("凭据管理") || text.includes("/credentials")) {
+    throw new Error(`${rel} must not add a top-level credentials sidebar item`);
   }
 }
 

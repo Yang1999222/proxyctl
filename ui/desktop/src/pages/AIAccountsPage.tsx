@@ -4,6 +4,7 @@ import { StitchLayout } from "../components/StitchLayout";
 import { StatusBadge } from "../components/StatusBadge";
 import { AddAccountWizard } from "../components/ai-accounts/AddAccountWizard";
 import { AccountDetailDrawer } from "../components/ai-accounts/AccountDetailDrawer";
+import { CredentialCustodyNote } from "../components/ai-accounts/CredentialCustodyNote";
 import {
   LaunchBlockedDialog,
   fallbackLaunchSteps,
@@ -523,7 +524,11 @@ export function AIAccountsPage() {
           </div>
         )}
 
-        <section className="mt-6 rounded-xl border border-secondary/25 bg-secondary-container/20 px-4 py-3">
+        <div className="mt-6">
+          <CredentialCustodyNote />
+        </div>
+
+        <section className="mt-4 rounded-xl border border-secondary/25 bg-secondary-container/20 px-4 py-3">
           <div className="font-label-md text-label-md text-on-surface">
             点击「启动」将自动执行网络与出口预检，异常时自动阻断
           </div>
