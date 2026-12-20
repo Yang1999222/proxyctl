@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { StitchLayout } from "../components/StitchLayout";
-import { ProgressBar, StatusBadge } from "../components/StatusBadge";
 import {
   api,
   diagnosticsFromUI,
@@ -13,7 +12,7 @@ import {
 } from "../api";
 import { useAdvanced } from "../lib/advanced";
 import { buildDiagnosticSummary, redactDiagnosticText } from "../lib/diagnosticSummary";
-import { formatDelayLabel } from "../lib/format";
+import { formatCoreVersion, formatDelayLabel } from "../lib/format";
 
 const SYMPTOM_CHIPS = [
   { id: "checkout", title: "结账失败", static: true },
@@ -26,6 +25,7 @@ const DNS_OPTIONS = ["系统默认", "1.1.1.1 (Cloudflare)", "8.8.8.8 (Google)",
 const LS = "proxyctl-ui-diagnostics";
 const STEP_IDS = ["core", "port", "egress", "dns"] as const;
 const CHECK_URL = "https://api.ipify.org?format=json";
+const REJECT_NOTE = "固定落地节点不可用，链路处于 REJECT 阻断状态";
 
 type StepId = (typeof STEP_IDS)[number];
 type StepState = "idle" | "busy" | "ok" | "fail" | "stopped";
@@ -43,15 +43,29 @@ const IDLE_STEPS: CheckStep[] = [
   { id: "core", title: "本机 Mihomo 核心状态", state: "idle", detail: "尚未检查", recoveries: [] },
   { id: "port", title: "本地代理端口与连通性", state: "idle", detail: "尚未检查", recoveries: [] },
   { id: "egress", title: "当前出口链路验证", state: "idle", detail: "尚未检查", recoveries: [] },
-  { id: "dns", title: "DNS 解析与防泄漏检查", state: "idle", detail: "尚未检查", recoveries: [] },
+  { id: "dns", title: "DNS 解析与防泄漏", state: "idle", detail: "尚未检查", recoveries: [] },
 ];
 
-function stepBadge(state: StepState): { tone: "ok" | "fail" | "busy" | "idle"; label: string } {
-  if (state === "ok") return { tone: "ok", label: "通过" };
-  if (state === "fail") return { tone: "fail", label: "失败" };
-  if (state === "busy") return { tone: "busy", label: "检查中" };
-  if (state === "stopped") return { tone: "idle", label: "已停止" };
-  return { tone: "idle", label: "未检查" };
+const WAITING_DETAIL: Record<StepId, string> = {
+  core: "尚未检查",
+  port: "等待核心状态检查完成后执行",
+  egress: "等待前置连通性检查完成后执行",
+  dns: "等待前置连通性检查完成后执行",
+};
+
+const BUSY_DETAIL: Record<StepId, string> = {
+  core: "正在读取核心状态…",
+  port: "正在核对混合端口…",
+  egress: "正在通过当前生效链路验证出口可达性",
+  dns: "正在读取 DNS 偏好…",
+};
+
+function stepBadge(state: StepState): { label: string } {
+  if (state === "ok") return { label: "通过" };
+  if (state === "fail") return { label: "失败" };
+  if (state === "busy") return { label: "检查中…" };
+  if (state === "stopped") return { label: "已停止" };
+  return { label: "未检查" };
 }
 
 function errText(e: unknown): string {
@@ -73,6 +87,16 @@ function dnsStepLabel(policy?: string): string {
     default:
       return "关闭";
   }
+}
+
+function withReject(detail: string): string {
+  if (detail.includes("REJECT")) return detail;
+  return `${detail}（${REJECT_NOTE}）`;
+}
+
+function listenLabel(status: Status | null): string {
+  const port = status?.port ?? 0;
+  return port > 0 ? `127.0.0.1:${port}` : "127.0.0.1";
 }
 
 type Saved = {
@@ -126,6 +150,87 @@ function loadSaved(): Saved {
   }
 }
 
+function Toggle({
+  checked,
+  disabled,
+  label,
+  onClick,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      className={[
+        "relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-40",
+        checked ? "bg-secondary" : "bg-surface-container-highest",
+      ].join(" ")}
+      onClick={onClick}
+    >
+      <span
+        className={[
+          "absolute top-1 h-5 w-5 rounded-full bg-primary-container transition-transform",
+          checked ? "left-6" : "left-1",
+        ].join(" ")}
+      />
+    </button>
+  );
+}
+
+function StepGlyph({ state }: { state: StepState }) {
+  if (state === "ok") {
+    return (
+      <span className="material-symbols-outlined mt-0.5 shrink-0 text-[20px] text-secondary" style={{ fontVariationSettings: '"FILL" 1' }}>
+        check_circle
+      </span>
+    );
+  }
+  if (state === "fail") {
+    return (
+      <span className="material-symbols-outlined mt-0.5 shrink-0 text-[20px] text-danger" style={{ fontVariationSettings: '"FILL" 1' }}>
+        cancel
+      </span>
+    );
+  }
+  if (state === "busy") {
+    return (
+      <span className="material-symbols-outlined mt-0.5 shrink-0 animate-spin text-[20px] text-on-surface-variant">
+        progress_activity
+      </span>
+    );
+  }
+  return (
+    <span className="material-symbols-outlined mt-0.5 shrink-0 text-[20px] text-outline">radio_button_unchecked</span>
+  );
+}
+
+function StepBadge({ state }: { state: StepState }) {
+  const badge = stepBadge(state);
+  const cls =
+    state === "ok"
+      ? "bg-secondary-container/40 text-secondary"
+      : state === "fail"
+        ? "bg-danger/10 text-danger"
+        : state === "busy"
+          ? "bg-surface-container text-on-surface-variant"
+          : "bg-surface-container-low text-outline";
+  const icon =
+    state === "ok" ? "check" : state === "fail" ? "close" : state === "busy" ? "progress_activity" : "radio_button_unchecked";
+  return (
+    <span className={["inline-flex shrink-0 items-center gap-1 rounded px-2 py-0.5 font-label-md text-label-md", cls].join(" ")}>
+      <span className={["material-symbols-outlined text-[14px]", state === "busy" ? "animate-spin" : ""].join(" ")}>{icon}</span>
+      <span>{badge.label}</span>
+    </span>
+  );
+}
+
 export function DiagnosticsPage() {
   const { enabled: advanced, loaded: advancedLoaded, setEnabled: setAdvanced } = useAdvanced();
   const [advancedErr, setAdvancedErr] = useState("");
@@ -164,6 +269,7 @@ export function DiagnosticsPage() {
   const [steps, setSteps] = useState<CheckStep[]>(IDLE_STEPS);
   const [stepBusy, setStepBusy] = useState(false);
   const [copyHint, setCopyHint] = useState("");
+  const [liveStatus, setLiveStatus] = useState<Status | null>(null);
   const ready = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const runGen = useRef(0);
@@ -173,6 +279,13 @@ export function DiagnosticsPage() {
   useEffect(() => {
     void api.diagnosticPresets().then((r) => setPresets(r.presets)).catch(() => {});
     void api.tunCapabilities().then((c) => setTunCap(c.notes ?? "")).catch(() => {});
+    void api
+      .status()
+      .then((s) => {
+        lastStatus.current = s;
+        setLiveStatus(s);
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -338,34 +451,41 @@ export function DiagnosticsPage() {
       prev.map((s) =>
         s.state === "busy"
           ? { ...s, state: "stopped", detail: "检查已停止。", recoveries: [] }
-          : s,
+          : s.state === "idle"
+            ? { ...s, detail: "检查已停止。" }
+            : s,
       ),
     );
   }
 
+  function rememberStatus(status: Status | null) {
+    lastStatus.current = status;
+    if (status) setLiveStatus(status);
+  }
+
   async function runCoreStep(signal: AbortSignal, gen: number): Promise<Status | null> {
-    patchStep("core", { state: "busy", detail: "正在读取核心状态…", recoveries: [] });
+    patchStep("core", { state: "busy", detail: BUSY_DETAIL.core, recoveries: [] });
     try {
       const status = await api.status(signal);
       if (!stillCurrent(gen)) return null;
-      lastStatus.current = status;
+      rememberStatus(status);
       const coreOk = !!status.core.controller_alive;
+      const ver = formatCoreVersion(status.core.version);
+      const listen = listenLabel(status);
       patchStep("core", {
         state: coreOk ? "ok" : "fail",
-        detail: redactDiagnosticText(
-          coreOk
-            ? status.core.message || "核心运行中"
-            : status.core.message || "核心未运行。请先在概览启动核心。",
-        ),
+        detail: coreOk
+          ? `核心运行中${ver ? ` · ${ver}` : ""} · 仅回环监听 · ${listen}`
+          : withReject(redactDiagnosticText(status.core.message || "核心未运行。请先在概览启动核心。")),
         recoveries: coreOk ? [] : [{ to: "/overview", label: "前往概览" }],
       });
       return status;
     } catch (e) {
       if (isAbortError(e) || !stillCurrent(gen)) return null;
-      lastStatus.current = null;
+      rememberStatus(null);
       patchStep("core", {
         state: "fail",
-        detail: errText(e),
+        detail: withReject(errText(e)),
         recoveries: [{ to: "/overview", label: "前往概览" }],
       });
       return null;
@@ -373,18 +493,18 @@ export function DiagnosticsPage() {
   }
 
   async function runPortStep(signal: AbortSignal, gen: number, statusHint?: Status | null) {
-    patchStep("port", { state: "busy", detail: "正在核对混合端口…", recoveries: [] });
+    patchStep("port", { state: "busy", detail: BUSY_DETAIL.port, recoveries: [] });
     let status = statusHint ?? lastStatus.current;
     if (!status) {
       try {
         status = await api.status(signal);
         if (!stillCurrent(gen)) return;
-        lastStatus.current = status;
+        rememberStatus(status);
       } catch (e) {
         if (!stillCurrent(gen) || isAbortError(e)) return;
         patchStep("port", {
           state: "fail",
-          detail: errText(e),
+          detail: withReject(errText(e)),
           recoveries: [{ to: "/overview", label: "前往概览" }],
         });
         return;
@@ -396,26 +516,31 @@ export function DiagnosticsPage() {
     patchStep("port", {
       state: portOk ? "ok" : "fail",
       detail: !coreOk
-        ? "核心未运行，本机 mixed 端口未监听。"
+        ? withReject("核心未运行，本机 mixed 端口未监听。")
         : port > 0
-          ? "本机 mixed 端口已配置。"
+          ? `本机 mixed 端口已在回环监听 · ${listenLabel(status)}`
           : "尚未分配 mixed 端口。",
-      recoveries: portOk ? [] : [{ to: "/overview", label: "前往概览" }],
+      recoveries: portOk
+        ? []
+        : [
+            { to: "/overview", label: "前往概览" },
+            { to: "/routes", label: "前往「链路」排查" },
+          ],
     });
   }
 
   async function runEgressStep(signal: AbortSignal, gen: number, statusHint?: Status | null) {
-    patchStep("egress", { state: "busy", detail: "正在经当前链路检测出口…", recoveries: [] });
+    patchStep("egress", { state: "busy", detail: BUSY_DETAIL.egress, recoveries: [] });
     const status = statusHint ?? lastStatus.current;
     const coreOk = !!status?.core.controller_alive;
     if (!coreOk) {
       lastCheck.current = null;
       patchStep("egress", {
         state: "fail",
-        detail: "核心未运行，无法检测出口。",
+        detail: withReject("核心未运行，无法检测出口。"),
         recoveries: [
           { to: "/overview", label: "前往概览" },
-          { to: "/routes", label: "前往链路" },
+          { to: "/routes", label: "前往「链路」排查" },
         ],
       });
       return;
@@ -431,18 +556,18 @@ export function DiagnosticsPage() {
         detail: redactDiagnosticText(
           egressOk
             ? `出口可达${delay !== "未测速" ? ` · ${delay}` : ""}`
-            : check.fetch_error || check.error || "出口检测未通过。请检查当前链路。",
+            : withReject(check.fetch_error || check.error || "出口检测未通过。请检查当前链路。"),
         ),
-        recoveries: egressOk ? [] : [{ to: "/routes", label: "前往链路" }],
+        recoveries: egressOk ? [] : [{ to: "/routes", label: "前往「链路」排查" }],
       });
     } catch (e) {
       if (!stillCurrent(gen) || isAbortError(e)) return;
       lastCheck.current = null;
       patchStep("egress", {
         state: "fail",
-        detail: errText(e),
+        detail: withReject(errText(e)),
         recoveries: [
-          { to: "/routes", label: "前往链路" },
+          { to: "/routes", label: "前往「链路」排查" },
           { to: "/overview", label: "前往概览" },
         ],
       });
@@ -450,7 +575,7 @@ export function DiagnosticsPage() {
   }
 
   async function runDnsStep(signal: AbortSignal, gen: number, statusHint?: Status | null) {
-    patchStep("dns", { state: "busy", detail: "正在读取 DNS 偏好…", recoveries: [] });
+    patchStep("dns", { state: "busy", detail: BUSY_DETAIL.dns, recoveries: [] });
     const status = statusHint ?? lastStatus.current;
     const coreOk = !!status?.core.controller_alive;
     try {
@@ -473,24 +598,24 @@ export function DiagnosticsPage() {
       patchStep("dns", {
         state: dnsOk ? "ok" : "fail",
         detail: !coreOk
-          ? `已读取偏好「${policy}」，但核心未运行，未能完成解析检查。`
+          ? withReject(`已读取偏好「${policy}」，但核心未运行，未能完成解析检查。`)
           : dnsOk
             ? `当前档位「${policy}」；经链路主机名探测已完成。`
-            : `当前档位「${policy}」。出口探测未完成，DNS 解析未能确认。`,
+            : withReject(`当前档位「${policy}」。出口探测未完成，DNS 解析未能确认。`),
         recoveries: dnsOk
           ? []
           : [
               { to: "/rules-dns", label: "前往规则与 DNS" },
               ...(!coreOk
                 ? [{ to: "/overview" as const, label: "前往概览" }]
-                : [{ to: "/routes" as const, label: "前往链路" }]),
+                : [{ to: "/routes" as const, label: "前往「链路」排查" }]),
             ],
       });
     } catch (e) {
       if (!stillCurrent(gen) || isAbortError(e)) return;
       patchStep("dns", {
         state: "fail",
-        detail: errText(e),
+        detail: withReject(errText(e)),
         recoveries: [{ to: "/rules-dns", label: "前往规则与 DNS" }],
       });
     }
@@ -498,7 +623,13 @@ export function DiagnosticsPage() {
 
   async function runStepCheck() {
     const { signal, gen } = beginRun();
-    setSteps(IDLE_STEPS.map((s) => ({ ...s, state: "busy", detail: "检查中…" })));
+    setSteps(
+      IDLE_STEPS.map((s, i) =>
+        i === 0
+          ? { ...s, state: "busy", detail: BUSY_DETAIL.core }
+          : { ...s, state: "idle", detail: WAITING_DETAIL[s.id] },
+      ),
+    );
     lastStatus.current = null;
     lastCheck.current = null;
 
@@ -580,99 +711,285 @@ export function DiagnosticsPage() {
   }
 
   const stepDone = steps.filter((s) => s.state === "ok" || s.state === "fail").length;
-
-  const startStopButton = (
-    <button
-      type="button"
-      className={
-        stepBusy
-          ? "rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
-          : "rounded-lg bg-secondary px-4 py-2 font-label-md text-label-md text-on-secondary"
-      }
-      onClick={() => (stepBusy ? stopChecks() : void runStepCheck())}
-    >
-      {stepBusy ? "停止检查" : "开始诊断"}
-    </button>
-  );
+  const stepPassed = steps.filter((s) => s.state === "ok").length;
+  const stepFailed = steps.filter((s) => s.state === "fail").length;
+  const progressPct = Math.round((stepDone / 4) * 100);
+  const listen = listenLabel(liveStatus);
+  const progressLead = stepBusy
+    ? "检查进行中"
+    : stepDone === 0
+      ? "尚未检查"
+      : stepDone < 4
+        ? "检查未完成"
+        : "检查完成";
 
   return (
     <div>
       <StitchLayout
         icon="stethoscope"
         title="诊断"
-        subtitle="检查核心、端口、出口与 DNS；下方可做症状排查并调整诊断偏好。"
+        subtitle="围绕本机 Mihomo 核心、连通性与当前出口链路的分步检查"
         actions={
           <>
             <button
               type="button"
-              className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-low"
               onClick={() => void copySummary()}
             >
+              <span className="material-symbols-outlined text-[16px] text-on-surface-variant">content_copy</span>
               复制诊断摘要
             </button>
-            {startStopButton}
+            <button
+              type="button"
+              disabled={stepBusy}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary-container px-3 py-1.5 font-label-md text-label-md text-on-primary hover:bg-primary disabled:opacity-40"
+              onClick={() => void runStepCheck()}
+            >
+              <span className="material-symbols-outlined text-[16px]">play_arrow</span>
+              开始诊断
+            </button>
           </>
         }
       />
-      {syncHint && <p className="-mt-4 mb-6 font-body-sm text-body-sm text-outline">{syncHint}</p>}
-      {copyHint && <p className="-mt-4 mb-6 font-body-sm text-body-sm text-outline">{copyHint}</p>}
+      {(copyHint || (syncHint && syncHint !== "已与 store 同步")) && (
+        <p className="-mt-4 mb-4 min-h-[18px] font-body-sm text-body-sm text-outline">
+          {copyHint || syncHint}
+        </p>
+      )}
 
-      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
-        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="font-headline-sm text-headline-sm">分步检查</h2>
-            <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-              依次核对核心、本机端口、当前出口与 DNS。失败项可单项重试；无链路时出站保持 REJECT。
+      <section
+        aria-label="诊断进度概览"
+        className="mb-6 flex flex-col gap-3 rounded-xl border border-outline-variant bg-surface-container-lowest p-4"
+      >
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-2">
+            {stepBusy ? (
+              <span className="material-symbols-outlined animate-spin text-[18px] text-on-surface-variant">
+                progress_activity
+              </span>
+            ) : (
+              <span className="material-symbols-outlined text-[18px] text-on-surface-variant">checklist</span>
+            )}
+            <p className="font-body-md text-body-md text-on-surface">
+              {progressLead}：已完成{" "}
+              <span className="font-mono-md text-mono-md font-medium">
+                {stepDone} / 4
+              </span>{" "}
+              项（
+              <span className="text-secondary">通过 {stepPassed} 项</span>
+              {" · "}
+              <span className={stepFailed ? "text-danger" : "text-on-surface-variant"}>失败 {stepFailed} 项</span>
+              ）
             </p>
           </div>
+          {stepBusy && (
+            <button
+              type="button"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-outline-variant bg-surface-container-lowest px-2.5 py-1 font-label-md text-label-md text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
+              onClick={() => stopChecks()}
+            >
+              <span className="material-symbols-outlined text-[15px]">stop_circle</span>
+              停止检查
+            </button>
+          )}
         </div>
-        <ProgressBar value={stepDone} max={4} label={stepBusy ? "检查进度" : "完成步骤"} />
-        <ul className="space-y-3">
-          {steps.map((step) => {
-            const badge = stepBadge(step.state);
-            const canRetry = !stepBusy && (step.state === "fail" || step.state === "stopped");
-            return (
-              <li
-                key={step.id}
-                className="rounded-lg border border-outline-variant bg-surface px-4 py-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="font-body-md text-body-md font-medium">{step.title}</p>
-                  <StatusBadge tone={badge.tone} label={badge.label} />
-                </div>
-                <p className="mt-1 font-body-sm text-body-sm text-on-surface-variant">
-                  {redactDiagnosticText(step.detail)}
-                </p>
-                {(step.state === "fail" || canRetry) && (
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {step.state === "fail" &&
-                      step.recoveries.map((r) => (
-                        <Link
-                          key={`${step.id}-${r.to}`}
-                          to={r.to}
-                          className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
-                        >
-                          {r.label}
-                        </Link>
-                      ))}
-                    {canRetry && (
-                      <button
-                        type="button"
-                        className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
-                        onClick={() => void retryStep(step.id)}
-                      >
-                        重试此项
-                      </button>
-                    )}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+        <div className="h-1.5 overflow-hidden rounded-full bg-surface-container-high">
+          <div
+            className="h-full rounded-full bg-primary-container transition-[width] duration-200"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
       </section>
 
-      <section className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-outline-variant bg-surface px-4 py-3">
+      <section
+        aria-label="诊断检查项列表"
+        className="mb-6 divide-y divide-outline-variant rounded-xl border border-outline-variant bg-surface-container-lowest"
+      >
+        {steps.map((step) => {
+          const canRetry = !stepBusy && (step.state === "fail" || step.state === "stopped");
+          return (
+            <div
+              key={step.id}
+              className={[
+                "flex items-start justify-between gap-4 p-4",
+                step.state === "fail" ? "bg-danger/5" : "",
+                step.state === "idle" ? "opacity-90" : "",
+              ].join(" ")}
+            >
+              <div className="flex min-w-0 items-start gap-3">
+                <StepGlyph state={step.state} />
+                <div className="flex min-w-0 flex-col gap-2">
+                  <div className="flex flex-col gap-1">
+                    <p className="font-title-lg text-title-lg text-on-surface">{step.title}</p>
+                    <p
+                      className={[
+                        "font-body-sm text-body-sm",
+                        step.state === "fail" ? "text-danger" : "text-on-surface-variant",
+                      ].join(" ")}
+                    >
+                      {step.detail}
+                    </p>
+                  </div>
+                  {(step.state === "fail" || canRetry) && (
+                    <div className="flex flex-wrap gap-2">
+                      {step.state === "fail" &&
+                        step.recoveries.map((r) => (
+                          <Link
+                            key={`${step.id}-${r.to}`}
+                            to={r.to}
+                            className="inline-flex items-center gap-1 rounded-lg border border-outline-variant bg-surface-container-lowest px-2.5 py-1 font-label-md text-label-md hover:bg-surface-container-low"
+                          >
+                            {r.to === "/routes" && (
+                              <span className="material-symbols-outlined text-[15px] text-on-surface-variant">route</span>
+                            )}
+                            {r.label}
+                          </Link>
+                        ))}
+                      {canRetry && (
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 rounded-lg border border-outline-variant bg-surface-container-lowest px-2.5 py-1 font-label-md text-label-md hover:bg-surface-container-low"
+                          onClick={() => void retryStep(step.id)}
+                        >
+                          <span className="material-symbols-outlined text-[15px] text-on-surface-variant">refresh</span>
+                          重试此项
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <StepBadge state={step.state} />
+            </div>
+          );
+        })}
+      </section>
+
+      <section
+        aria-label="辅助排查与设置"
+        className="mb-6 divide-y divide-outline-variant rounded-xl border border-outline-variant bg-surface-container-lowest"
+      >
+        <div className="flex flex-col gap-2.5 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-on-surface">
+              <span className="material-symbols-outlined text-[18px] text-on-surface-variant">manage_search</span>
+              <h2 className="font-title-lg text-title-lg">症状排查</h2>
+            </div>
+            <span className="font-label-md text-label-md text-on-surface-variant">
+              异常时链路默认 REJECT 阻断（Fail-Closed）
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={presetBusy}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant/60 bg-surface-container-low px-2.5 py-1 font-body-sm text-body-sm text-on-surface disabled:opacity-40"
+              onClick={() => runSymptom(SYMPTOM_CHIPS[1])}
+            >
+              <span className="material-symbols-outlined text-[15px] text-danger">link_off</span>
+              <span>无法连接</span>
+              <span className="text-on-surface-variant">· 检查固定落地节点或核心状态</span>
+            </button>
+            <Link
+              to="/speedtest"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant/60 bg-surface-container-low px-2.5 py-1 font-body-sm text-body-sm text-on-surface"
+            >
+              <span className="material-symbols-outlined text-[15px] text-on-surface-variant">speed</span>
+              <span>延迟过高</span>
+              <span className="text-on-surface-variant">· 前往「测速」筛选可用节点</span>
+            </Link>
+            <Link
+              to="/routes"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-outline-variant/60 bg-surface-container-low px-2.5 py-1 font-body-sm text-body-sm text-on-surface"
+            >
+              <span className="material-symbols-outlined text-[15px] text-on-surface-variant">alt_route</span>
+              <span>出口异常</span>
+              <span className="text-on-surface-variant">· 前往「链路」核验当前出口</span>
+            </Link>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {SYMPTOM_CHIPS.map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                disabled={presetBusy}
+                title={chip.id === "checkout" ? "静态占位" : undefined}
+                className={[
+                  "rounded-lg border px-3 py-1.5 font-label-md text-label-md disabled:opacity-40",
+                  activeSymptom === chip.id
+                    ? "border-secondary bg-secondary-container text-secondary"
+                    : "border-outline-variant hover:bg-surface-container-high",
+                ].join(" ")}
+                onClick={() => runSymptom(chip)}
+              >
+                {chip.title}
+              </button>
+            ))}
+          </div>
+          {presetRun && (
+            <div className="mt-1 rounded-lg border border-dashed border-outline-variant bg-surface-container p-4">
+              <p className="mb-2 font-body-md text-body-md font-medium">{presetRun.title}</p>
+              <ul className="mb-2 space-y-1 font-body-sm text-body-sm">
+                {presetRun.steps.map((s, i) => (
+                  <li key={i} className={s.ok ? "text-accent" : "text-danger"}>
+                    {s.ok ? "✓" : "✗"} {s.title}：{s.detail}
+                  </li>
+                ))}
+              </ul>
+              <p className="font-body-sm text-body-sm text-on-surface-variant">{presetRun.summary}</p>
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-start gap-2.5 bg-surface-container-low p-4">
+          <span className="material-symbols-outlined mt-0.5 shrink-0 text-[18px] text-on-surface-variant">info</span>
+          <div className="flex min-w-0 flex-1 flex-col gap-3">
+            <div className="flex flex-col gap-0.5">
+              <h2 className="font-title-lg text-title-lg text-on-surface">系统代理提示</h2>
+              <p className="font-body-sm text-body-sm text-on-surface-variant">
+                proxyctl 仅在本机回环{" "}
+                <span className="rounded border border-outline-variant/60 bg-surface-container-lowest px-1.5 py-0.5 font-mono-sm text-mono-sm text-on-surface">
+                  {listen}
+                </span>{" "}
+                监听，不自动修改系统全局代理，需在客户端或浏览器环境中手动配置。
+              </p>
+            </div>
+            <label className="flex cursor-pointer items-center justify-between gap-4">
+              <p className="font-body-sm text-body-sm text-on-surface-variant">
+                在概览复制 mixed 代理 URL，手动写入系统/浏览器代理
+              </p>
+              <Toggle
+                checked={systemProxyHint}
+                label="系统代理提示"
+                onClick={() => setSystemProxyHint((v) => !v)}
+              />
+            </label>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 p-4">
+          <div className="flex flex-col gap-0.5">
+            <h2 className="font-title-lg text-title-lg text-on-surface">高级功能</h2>
+            <p className="font-body-sm text-body-sm text-on-surface-variant">
+              关闭时隐藏「住宅槽」、「直连白名单」与「TUN」等高级功能入口。已保存的配置保留且照常生效。
+            </p>
+            {advancedErr && <p className="mt-1 font-body-sm text-body-sm text-danger">{advancedErr}</p>}
+          </div>
+          <Toggle
+            checked={advanced}
+            disabled={!advancedLoaded}
+            label="切换高级功能"
+            onClick={() => {
+              setAdvancedErr("");
+              void setAdvanced(!advanced).catch((e) =>
+                setAdvancedErr(e instanceof Error ? e.message : String(e)),
+              );
+            }}
+          />
+        </div>
+      </section>
+
+      <section className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-outline-variant bg-surface-container-lowest px-4 py-3">
         <div>
           <p className="font-body-md font-medium">极速刷新</p>
           <p className="font-body-sm text-body-sm text-on-surface-variant">
@@ -684,53 +1001,14 @@ export function DiagnosticsPage() {
         <button
           type="button"
           disabled={applyBusy}
-          className="rounded-lg bg-secondary px-4 py-2 font-label-md text-label-md text-on-secondary disabled:opacity-40"
+          className="rounded-lg bg-primary-container px-4 py-2 font-label-md text-label-md text-on-primary disabled:opacity-40"
           onClick={() => void fastApply()}
         >
           {applyBusy ? "刷新中…" : "应用并刷新"}
         </button>
       </section>
 
-      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
-        <h2 className="mb-2 font-headline-sm text-headline-sm">症状排查</h2>
-        <p className="mb-4 font-body-sm text-body-sm text-on-surface-variant">
-          预设步骤串联 /api/check 与同 store 诊断项（Workbench 症状驱动思路）。
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {SYMPTOM_CHIPS.map((chip) => (
-            <button
-              key={chip.id}
-              type="button"
-              disabled={presetBusy}
-              title={chip.id === "checkout" ? "静态占位" : undefined}
-              className={[
-                "rounded-lg border px-3 py-1.5 font-label-md text-label-md disabled:opacity-40",
-                activeSymptom === chip.id
-                  ? "border-secondary bg-secondary-container text-secondary"
-                  : "border-outline-variant hover:bg-surface-container-high",
-              ].join(" ")}
-              onClick={() => runSymptom(chip)}
-            >
-              {chip.title}
-            </button>
-          ))}
-        </div>
-        {presetRun && (
-          <div className="mt-4 rounded-lg border border-dashed border-outline-variant bg-surface-container p-4">
-            <p className="mb-2 font-body-md text-body-md font-medium">{presetRun.title}</p>
-            <ul className="mb-2 space-y-1 font-body-sm text-body-sm">
-              {presetRun.steps.map((s, i) => (
-                <li key={i} className={s.ok ? "text-accent" : "text-danger"}>
-                  {s.ok ? "✓" : "✗"} {s.title}：{s.detail}
-                </li>
-              ))}
-            </ul>
-            <p className="font-body-sm text-body-sm text-on-surface-variant">{presetRun.summary}</p>
-          </div>
-        )}
-      </section>
-
-      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
+      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-lowest p-5">
         <h2 className="mb-1 font-headline-sm text-headline-sm">IP 变化规则</h2>
         <p className="mb-4 font-body-sm text-body-sm text-on-surface-variant">
           中国大陆出口禁止放行；静态 IP 和不限地区也必须确认出口国家。
@@ -742,23 +1020,7 @@ export function DiagnosticsPage() {
               绑定当前最终出口节点；同一节点的 IPv4 变化时暂停外网
             </p>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={staticIp}
-            className={[
-              "relative h-7 w-12 shrink-0 rounded-full transition-colors",
-              staticIp ? "bg-secondary" : "bg-surface-container-highest",
-            ].join(" ")}
-            onClick={() => setStaticIp((v) => !v)}
-          >
-            <span
-              className={[
-                "absolute top-1 h-5 w-5 rounded-full bg-primary-container transition-transform",
-                staticIp ? "left-6" : "left-1",
-              ].join(" ")}
-            />
-          </button>
+          <Toggle checked={staticIp} label="静态 IP" onClick={() => setStaticIp((v) => !v)} />
         </label>
         <label className="mt-4 block font-label-md text-label-md text-on-surface-variant">
           绑定的 IPv4 地址
@@ -786,7 +1048,7 @@ export function DiagnosticsPage() {
       </section>
 
       {advanced && (
-        <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
+        <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-lowest p-5">
           <h2 className="mb-1 font-headline-sm text-headline-sm">直连域名白名单（P2.2）</h2>
           <p className="mb-3 font-body-sm text-body-sm text-on-surface-variant">
             每行或逗号分隔；编译为 DOMAIN-SUFFIX → DIRECT，其余仍 MATCH,ROUTE。禁止写 * 全网放行。
@@ -800,95 +1062,47 @@ export function DiagnosticsPage() {
         </section>
       )}
 
-      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
-        <h2 className="mb-1 font-headline-sm text-headline-sm">{advanced ? "TUN / 系统代理（P3.2）" : "系统代理"}</h2>
-        {advanced && (
-          <>
-            <p className="mb-3 font-body-sm text-body-sm text-on-surface-variant">
-              编译 Mihomo <code className="font-mono-sm">tun</code> 段（需 route + 高权限启动）。
-              {tunCap && ` ${tunCap}`}
-            </p>
-            <label className="flex cursor-pointer items-center justify-between gap-4">
-              <div>
-                <p className="font-body-md text-body-md font-medium">启用 TUN</p>
-                <p className="font-body-sm text-body-sm text-on-surface-variant">apply 后写入 config.yaml；mixed 端口仍可用</p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={tunEnabled}
-                className={[
-                  "relative h-7 w-12 shrink-0 rounded-full transition-colors",
-                  tunEnabled ? "bg-secondary" : "bg-surface-container-highest",
-                ].join(" ")}
-                onClick={() => setTunEnabled((v) => !v)}
-              >
-                <span
-                  className={[
-                    "absolute top-1 h-5 w-5 rounded-full bg-primary-container transition-transform",
-                    tunEnabled ? "left-6" : "left-1",
-                  ].join(" ")}
+      {advanced && (
+        <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-lowest p-5">
+          <h2 className="mb-1 font-headline-sm text-headline-sm">TUN</h2>
+          <p className="mb-3 font-body-sm text-body-sm text-on-surface-variant">
+            编译 Mihomo <code className="font-mono-sm">tun</code> 段（需 route + 高权限启动）。
+            {tunCap && ` ${tunCap}`}
+          </p>
+          <label className="flex cursor-pointer items-center justify-between gap-4">
+            <div>
+              <p className="font-body-md text-body-md font-medium">启用 TUN</p>
+              <p className="font-body-sm text-body-sm text-on-surface-variant">apply 后写入 config.yaml；mixed 端口仍可用</p>
+            </div>
+            <Toggle checked={tunEnabled} label="启用 TUN" onClick={() => setTunEnabled((v) => !v)} />
+          </label>
+          {tunEnabled && (
+            <div className="mt-4 flex flex-wrap gap-4">
+              <label className="font-label-md text-label-md">
+                Stack
+                <select
+                  className="mt-1 block rounded-lg border border-outline-variant bg-surface px-2 py-1 font-mono-md"
+                  value={tunStack}
+                  onChange={(e) => setTunStack(e.target.value)}
+                >
+                  <option value="system">system</option>
+                  <option value="gvisor">gvisor</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-2 font-body-sm">
+                <input
+                  type="checkbox"
+                  checked={tunNoAutoRoute}
+                  onChange={(e) => setTunNoAutoRoute(e.target.checked)}
                 />
-              </button>
-            </label>
-            {tunEnabled && (
-              <div className="mt-4 flex flex-wrap gap-4">
-                <label className="font-label-md text-label-md">
-                  Stack
-                  <select
-                    className="mt-1 block rounded-lg border border-outline-variant bg-surface px-2 py-1 font-mono-md"
-                    value={tunStack}
-                    onChange={(e) => setTunStack(e.target.value)}
-                  >
-                    <option value="system">system</option>
-                    <option value="gvisor">gvisor</option>
-                  </select>
-                </label>
-                <label className="flex items-center gap-2 font-body-sm">
-                  <input
-                    type="checkbox"
-                    checked={tunNoAutoRoute}
-                    onChange={(e) => setTunNoAutoRoute(e.target.checked)}
-                  />
-                  禁用 auto-route（高级）
-                </label>
-              </div>
-            )}
-          </>
-        )}
-        <label
-          className={[
-            "flex cursor-pointer items-center justify-between gap-4",
-            advanced ? "mt-4 border-t border-outline-variant pt-4" : "",
-          ].join(" ")}
-        >
-          <div>
-            <p className="font-body-md text-body-md font-medium">系统代理提示</p>
-            <p className="font-body-sm text-body-sm text-on-surface-variant">
-              在概览复制 mixed 代理 URL，手动写入系统/浏览器代理（Linux 无自动下发）
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={systemProxyHint}
-            className={[
-              "relative h-7 w-12 shrink-0 rounded-full transition-colors",
-              systemProxyHint ? "bg-secondary" : "bg-surface-container-highest",
-            ].join(" ")}
-            onClick={() => setSystemProxyHint((v) => !v)}
-          >
-            <span
-              className={[
-                "absolute top-1 h-5 w-5 rounded-full bg-primary-container transition-transform",
-                systemProxyHint ? "left-6" : "left-1",
-              ].join(" ")}
-            />
-          </button>
-        </label>
-      </section>
+                禁用 auto-route（高级）
+              </label>
+            </div>
+          )}
+        </section>
+      )}
 
-      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
+      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-lowest p-5">
         <label className="flex cursor-pointer items-center justify-between gap-4">
           <div>
             <p className="font-body-md text-body-md font-medium">热重载后关闭活动连接</p>
@@ -896,27 +1110,15 @@ export function DiagnosticsPage() {
               apply 热重载成功后清空 mihomo 隧道（对标 Workbench 换规则后断旧连接）
             </p>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={flushAfterReload}
-            className={[
-              "relative h-7 w-12 shrink-0 rounded-full transition-colors",
-              flushAfterReload ? "bg-secondary" : "bg-surface-container-highest",
-            ].join(" ")}
+          <Toggle
+            checked={flushAfterReload}
+            label="热重载后关闭活动连接"
             onClick={() => setFlushAfterReload((v) => !v)}
-          >
-            <span
-              className={[
-                "absolute top-1 h-5 w-5 rounded-full bg-primary-container transition-transform",
-                flushAfterReload ? "left-6" : "left-1",
-              ].join(" ")}
-            />
-          </button>
+          />
         </label>
       </section>
 
-      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
+      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-lowest p-5">
         <label className="flex cursor-pointer items-center justify-between gap-4">
           <div>
             <p className="font-body-md text-body-md font-medium">流媒体解锁探测</p>
@@ -924,62 +1126,15 @@ export function DiagnosticsPage() {
               默认关闭。开启后可在节点页对当前选中出口显式探测；请求只经本机认证代理，失败不会回退直连，也不会改路由。
             </p>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={unlockProbeEnabled}
-            className={[
-              "relative h-7 w-12 shrink-0 rounded-full transition-colors",
-              unlockProbeEnabled ? "bg-secondary" : "bg-surface-container-highest",
-            ].join(" ")}
+          <Toggle
+            checked={unlockProbeEnabled}
+            label="流媒体解锁探测"
             onClick={() => setUnlockProbeEnabled((v) => !v)}
-          >
-            <span
-              className={[
-                "absolute top-1 h-5 w-5 rounded-full bg-primary-container transition-transform",
-                unlockProbeEnabled ? "left-6" : "left-1",
-              ].join(" ")}
-            />
-          </button>
+          />
         </label>
       </section>
 
-      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
-        <label className="flex cursor-pointer items-center justify-between gap-4">
-          <div>
-            <p className="font-body-md text-body-md font-medium">高级功能</p>
-            <p className="font-body-sm text-body-sm text-on-surface-variant">
-              默认关闭。开启后显示住宅槽、直连白名单与 TUN 设置并允许修改；关闭只隐藏入口，已保存的配置保留且照常生效。
-            </p>
-            {advancedErr && <p className="mt-1 font-body-sm text-body-sm text-danger">{advancedErr}</p>}
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={advanced}
-            disabled={!advancedLoaded}
-            className={[
-              "relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-40",
-              advanced ? "bg-secondary" : "bg-surface-container-highest",
-            ].join(" ")}
-            onClick={() => {
-              setAdvancedErr("");
-              void setAdvanced(!advanced).catch((e) =>
-                setAdvancedErr(e instanceof Error ? e.message : String(e)),
-              );
-            }}
-          >
-            <span
-              className={[
-                "absolute top-1 h-5 w-5 rounded-full bg-primary-container transition-transform",
-                advanced ? "left-6" : "left-1",
-              ].join(" ")}
-            />
-          </button>
-        </label>
-      </section>
-
-      <section className="rounded-xl border border-outline-variant bg-surface p-5">
+      <section className="rounded-xl border border-outline-variant bg-surface-container-lowest p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <span className="material-symbols-outlined text-outline">tune</span>
