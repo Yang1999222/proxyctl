@@ -1,14 +1,12 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"time"
 
-	"github.com/Yang1999222/proxyctl/internal/core"
-	"github.com/Yang1999222/proxyctl/internal/paths"
+	"github.com/Yang1999222/proxyctl/internal/pipeline"
 	"github.com/Yang1999222/proxyctl/internal/store"
 )
 
@@ -77,35 +75,20 @@ func (s *Server) handleDiagnosticsRulesApply(w http.ResponseWriter, r *http.Requ
 	reloadMS := int64(0)
 
 	if doApply {
-		if err := paths.EnsureDirs(e.configRoot, e.stateRoot); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-		yamlBytes, err := e.compile(st)
+		res, err := pipeline.Apply(r.Context(), pipeline.ApplyRequest{
+			Paths:            e.pipelinePaths(),
+			Store:            st,
+			SaveStore:        true,
+			ExpectedRevision: expected,
+		})
 		if err != nil {
-			writeErr(w, http.StatusBadRequest, err)
+			writeApplyErr(w, err)
 			return
 		}
-		ctrl := core.NewController(e.sock)
-		cst := core.Inspect(e.pid, ctrl)
-		if cst.ControllerAlive {
-			ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
-			defer cancel()
-			if err := core.PersistAndReload(ctx, ctrl, e.configYAML, paths.ConfigBackup(e.stateRoot), yamlBytes); err != nil {
-				writeErr(w, http.StatusBadRequest, err)
-				return
-			}
-			reloaded = true
-			connectionsClosed, _ = core.FlushConnectionsAfterReload(ctx, ctrl, st.Diagnostics.FlushConnectionsAfterReload)
-		} else if err := store.WriteBytes(e.configYAML, yamlBytes); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-		e.recordApplied(st)
+		reloaded = res.Reloaded
+		connectionsClosed = res.ConnectionsClosed
 		reloadMS = time.Since(t0).Milliseconds()
-	}
-
-	if err := st.Save(e.storePath, e.lockPath, expected); err != nil {
+	} else if err := st.Save(e.storePath, e.lockPath, expected); err != nil {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
