@@ -2,9 +2,11 @@ package api
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Yang1999222/proxyctl/internal/buildinfo"
+	"github.com/Yang1999222/proxyctl/internal/core"
 	"github.com/Yang1999222/proxyctl/internal/updatecheck"
 )
 
@@ -16,6 +18,19 @@ type desktopAppInfo struct {
 	GOOS               string `json:"goos"`
 	GOARCH             string `json:"goarch"`
 	ManifestDefaultURL string `json:"manifest_default_url"`
+	CoreCompat         string `json:"core_compat,omitempty"`
+}
+
+func lockedCoreCompat() string {
+	path, err := core.FindLockPath()
+	if err != nil {
+		return ""
+	}
+	lock, err := core.LoadLock(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(lock.Version)
 }
 
 func (s *Server) handleDesktopAppGet(w http.ResponseWriter, _ *http.Request) {
@@ -25,6 +40,7 @@ func (s *Server) handleDesktopAppGet(w http.ResponseWriter, _ *http.Request) {
 		GOOS:               goos,
 		GOARCH:             goarch,
 		ManifestDefaultURL: updatecheck.DefaultManifestURL,
+		CoreCompat:         lockedCoreCompat(),
 	})
 }
 
