@@ -230,11 +230,22 @@ try {
     "测延迟",
     "测带宽",
     "新加坡 01",
+    "未测",
+    "状态说明",
   ]) {
     if (!text.includes(needle)) throw new Error(`missing ${needle}`);
   }
   if (requested.some((r) => r.url.includes("/api/residential/slots"))) {
     throw new Error("requested residential slots while advanced is off");
+  }
+  const tableWrap = document.querySelector("[data-speedtest-table]");
+  const table = tableWrap?.querySelector("table");
+  if (!tableWrap || !table) throw new Error("missing speedtest table");
+  if ((table.className || "").includes("min-w-") || (tableWrap.className || "").includes("overflow-x-auto")) {
+    throw new Error("speedtest table must stay inside the content width without horizontal overflow");
+  }
+  if (!(table.className || "").includes("table-fixed")) {
+    throw new Error("speedtest table should use fixed layout so columns fit the content width");
   }
 
   hangDelay = true;
