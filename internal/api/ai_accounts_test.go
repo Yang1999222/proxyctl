@@ -740,3 +740,199 @@ func TestAIAccountBoundIPMismatchOmitsFullIPs(t *testing.T) {
 	}
 	assertNoFullExitIPs("list", recList.Body.String())
 }
+
+func TestAIAccountWorkbenchRecordsStayRedacted(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PROXYCTL_TEST_FAKE_BROWSER", "1")
+	t.Setenv("PROXYCTL_BROWSER_PATH", exe)
+
+	cfgRoot, stateRoot, chainID := setupProfilesTestEnv(t)
+
+	var probeCountry atomic.Value
+	probeCountry.Store("DE")
+	probeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		cc, _ := probeCountry.Load().(string)
+		_, _ = io.WriteString(w, `{"ip":"198.51.100.77","country":"`+cc+`"}`)
+	}))
+	defer probeSrv.Close()
+
+	var expectedAuth atomic.Value
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		want, _ := expectedAuth.Load().(string)
+		if want == "" || r.Header.Get("Proxy-Authorization") != want {
+			http.Error(w, "auth required", http.StatusProxyAuthRequired)
+			return
+		}
+		resp, err := probeSrv.Client().Get(probeSrv.URL)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer proxySrv.Close()
+
+	proxyURL, err := url.Parse(proxySrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyPort, err := strconv.Atoi(proxyURL.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewInProcessServer()
+	t.Cleanup(srv.Shutdown)
+	profID := createAITestProfile(t, srv, chainID, proxyPort, map[string]any{
+		"enabled": true, "allowed_countries": []string{"US"}, "timeout_sec": 5,
+	})
+	disk, err := store.Load(paths.StorePath(cfgRoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, _, ok := disk.FindProfile(profID)
+	if !ok {
+		t.Fatal("profile missing")
+	}
+	expectedAuth.Store("Basic " + base64.StdEncoding.EncodeToString([]byte(prof.Auth.Username+":"+prof.Auth.Password)))
+
+	createBody, _ := json.Marshal(map[string]any{
+		"name": "工作主账号", "platform": "claude", "profile_id": profID, "launch_method": "browser",
+	})
+	recCreate := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recCreate, httptest.NewRequest(http.MethodPost, "/api/ai-accounts", bytes.NewReader(createBody)))
+	if recCreate.Code != http.StatusOK {
+		t.Fatalf("create: %d %s", recCreate.Code, recCreate.Body.String())
+	}
+	var created struct {
+		Account struct {
+			ID string `json:"id"`
+		} `json:"account"`
+	}
+	if err := json.Unmarshal(recCreate.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	unboundBody, _ := json.Marshal(map[string]any{"name": "未绑定", "platform": "chatgpt"})
+	recUnbound := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recUnbound, httptest.NewRequest(http.MethodPost, "/api/ai-accounts", bytes.NewReader(unboundBody)))
+	if recUnbound.Code != http.StatusOK {
+		t.Fatalf("create unbound: %d %s", recUnbound.Code, recUnbound.Body.String())
+	}
+	var unbound struct {
+		Account struct {
+			ID string `json:"id"`
+		} `json:"account"`
+	}
+	if err := json.Unmarshal(recUnbound.Body.Bytes(), &unbound); err != nil {
+		t.Fatal(err)
+	}
+	recUnboundPre := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recUnboundPre, httptest.NewRequest(http.MethodPost, "/api/ai-accounts/"+unbound.Account.ID+"/preflight", bytes.NewReader([]byte("{}"))))
+	if recUnboundPre.Code != http.StatusBadRequest {
+		t.Fatalf("unbound preflight: %d %s", recUnboundPre.Code, recUnboundPre.Body.String())
+	}
+
+	codeBody, _ := json.Marshal(map[string]any{
+		"name": "编程助手", "platform": "claude", "profile_id": profID, "launch_method": "claude_code",
+	})
+	recCode := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recCode, httptest.NewRequest(http.MethodPost, "/api/ai-accounts", bytes.NewReader(codeBody)))
+	if recCode.Code != http.StatusOK {
+		t.Fatalf("create claude code: %d %s", recCode.Code, recCode.Body.String())
+	}
+	var codeAcct struct {
+		Account struct {
+			ID string `json:"id"`
+		} `json:"account"`
+	}
+	if err := json.Unmarshal(recCode.Body.Bytes(), &codeAcct); err != nil {
+		t.Fatal(err)
+	}
+
+	srv.profiles.coreAliveCheck = func(env) bool { return true }
+	srv.profiles.probeOpts = exitgate.ProbeOptions{
+		Endpoints:        []exitgate.ProbeEndpoint{{URL: probeSrv.URL, Kind: "country_is"}},
+		Timeout:          5 * time.Second,
+		AllowHTTPForTest: true,
+	}
+
+	recCodeLaunch := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recCodeLaunch, httptest.NewRequest(http.MethodPost, "/api/ai-accounts/"+codeAcct.Account.ID+"/launch", bytes.NewReader([]byte("{}"))))
+	if recCodeLaunch.Code != http.StatusConflict {
+		t.Fatalf("claude code launch must stay refused: %d %s", recCodeLaunch.Code, recCodeLaunch.Body.String())
+	}
+
+	recDeny := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recDeny, httptest.NewRequest(http.MethodPost, "/api/ai-accounts/"+created.Account.ID+"/launch", bytes.NewReader([]byte("{}"))))
+	if recDeny.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on exit mismatch, got %d %s", recDeny.Code, recDeny.Body.String())
+	}
+
+	probeCountry.Store("US")
+	recPre := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recPre, httptest.NewRequest(http.MethodPost, "/api/ai-accounts/"+created.Account.ID+"/preflight", bytes.NewReader([]byte("{}"))))
+	if recPre.Code != http.StatusOK {
+		t.Fatalf("preflight: %d %s", recPre.Code, recPre.Body.String())
+	}
+
+	recLaunch := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recLaunch, httptest.NewRequest(http.MethodPost, "/api/ai-accounts/"+created.Account.ID+"/launch", bytes.NewReader([]byte("{}"))))
+	if recLaunch.Code != http.StatusOK {
+		t.Fatalf("launch: %d %s", recLaunch.Code, recLaunch.Body.String())
+	}
+	t.Cleanup(func() {
+		recStop := httptest.NewRecorder()
+		srv.mux.ServeHTTP(recStop, httptest.NewRequest(http.MethodPost, "/api/ai-accounts/"+created.Account.ID+"/stop", bytes.NewReader([]byte("{}"))))
+	})
+
+	recWB := httptest.NewRecorder()
+	srv.mux.ServeHTTP(recWB, httptest.NewRequest(http.MethodGet, "/api/ai-accounts/workbench", nil))
+	if recWB.Code != http.StatusOK {
+		t.Fatalf("workbench: %d %s", recWB.Code, recWB.Body.String())
+	}
+	body := recWB.Body.String()
+	assertAIAccountAPINoSecretsOrPaths(t, body, cfgRoot, stateRoot, prof.Auth.Password, prof.Auth.Username)
+	if strings.Contains(body, "198.51.100.77") {
+		t.Fatal("workbench must not return a full egress IP")
+	}
+	if strings.Contains(strings.ToLower(body), "user@example.com") {
+		t.Fatal("workbench must not return email")
+	}
+
+	var wb struct {
+		AccountCount int `json:"account_count"`
+		ProfileCount int `json:"profile_count"`
+		Records      []struct {
+			Kind   string `json:"kind"`
+			Status string `json:"status"`
+			Title  string `json:"title"`
+			Reason string `json:"reason"`
+		} `json:"records"`
+	}
+	if err := json.Unmarshal(recWB.Body.Bytes(), &wb); err != nil {
+		t.Fatal(err)
+	}
+	if wb.AccountCount < 3 || wb.ProfileCount < 1 {
+		t.Fatalf("workbench summary incomplete: %+v", wb)
+	}
+	kinds := map[string]bool{}
+	for _, rec := range wb.Records {
+		kinds[rec.Kind] = true
+		if strings.Contains(rec.Reason, "198.51.100.77") {
+			t.Fatal("run record leaked a full IP")
+		}
+	}
+	for _, kind := range []string{"preflight", "blocked_launch", "start"} {
+		if !kinds[kind] {
+			t.Fatalf("workbench missing %s records: %+v", kind, wb.Records)
+		}
+	}
+}

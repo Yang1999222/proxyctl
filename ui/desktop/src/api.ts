@@ -549,6 +549,7 @@ export const api = {
       method: "POST",
       body: "{}",
     }),
+  aiAccountWorkbench: () => req<AIWorkbenchResponse>("/api/ai-accounts/workbench"),
   createAIAccount: (body: AIAccountInput) =>
     req<AIAccountMutationResponse>("/api/ai-accounts", {
       method: "POST",
@@ -850,6 +851,38 @@ export type AIClientView = {
 
 export type AIClientsScanResponse = {
   clients: AIClientView[];
+};
+
+export type AIRunRecord = {
+  id: string;
+  kind: "preflight" | "blocked_launch" | "start" | string;
+  status: "ok" | "blocked" | string;
+  title: string;
+  reason?: string;
+  account_id?: string;
+  account_name?: string;
+  profile_name?: string;
+  chain_name?: string;
+  created_at: string;
+};
+
+export type AIWorkbenchFrequentAccount = {
+  id: string;
+  name: string;
+  platform?: string;
+  event_count: number;
+};
+
+export type AIWorkbenchResponse = {
+  account_count: number;
+  running_count: number;
+  attention_count: number;
+  bound_count: number;
+  profile_count: number;
+  core_alive?: boolean;
+  frequent_accounts: AIWorkbenchFrequentAccount[];
+  recent_records: AIRunRecord[];
+  records: AIRunRecord[];
 };
 
 export type ResidentialSlotPublic = {

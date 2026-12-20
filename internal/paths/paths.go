@@ -192,6 +192,11 @@ func ProfilePreResetExitsPath(stateRoot, profileID string) string {
 	return filepath.Join(ProfileDir(stateRoot, profileID), "pre-reset-exits.json")
 }
 
+// AIRunRecordsPath stores redacted local AI-account preflight / block / start events.
+func AIRunRecordsPath(stateRoot string) string {
+	return filepath.Join(stateRoot, "ai-run-records.json")
+}
+
 func BinDir(dataRoot string) string { return filepath.Join(dataRoot, "bin") }
 func DefaultCore(dataRoot string) string {
 	name := "mihomo"

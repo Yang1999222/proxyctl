@@ -5,6 +5,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { AddAccountWizard } from "../components/ai-accounts/AddAccountWizard";
 import { AccountDetailDrawer } from "../components/ai-accounts/AccountDetailDrawer";
 import { ClientManagementPanel } from "../components/ai-accounts/ClientManagementPanel";
+import { AIAccountWorkbench } from "../components/ai-accounts/AIAccountWorkbench";
 import { CredentialCustodyNote } from "../components/ai-accounts/CredentialCustodyNote";
 import {
   LaunchBlockedDialog,
@@ -328,6 +329,8 @@ export function AIAccountsPage() {
             </Link>
           </div>
         )}
+
+        <AIAccountWorkbench />
 
         <div className="mb-4 flex flex-wrap items-center gap-3 border-b border-outline-variant pb-2">
           {(

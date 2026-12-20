@@ -193,6 +193,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/ai-accounts", s.handleAIAccountsList)
 	s.mux.HandleFunc("GET /api/ai-accounts/clients", s.handleAIClientsScan)
 	s.mux.HandleFunc("POST /api/ai-accounts/clients/scan", s.handleAIClientsScan)
+	s.mux.HandleFunc("GET /api/ai-accounts/workbench", s.handleAIAccountWorkbench)
 	s.mux.HandleFunc("POST /api/ai-accounts", s.handleAIAccountCreate)
 	s.mux.HandleFunc("PUT /api/ai-accounts/{id}", s.handleAIAccountUpdate)
 	s.mux.HandleFunc("DELETE /api/ai-accounts/{id}", s.handleAIAccountDelete)
