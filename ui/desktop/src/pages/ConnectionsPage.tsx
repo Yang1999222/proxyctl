@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { StitchLayout } from "../components/StitchLayout";
 import { ChainMapPanel } from "../components/ChainMapPanel";
@@ -6,21 +6,32 @@ import { StatusBadge } from "../components/StatusBadge";
 import {
   api,
   type ChainMapResponse,
+  type ConnectionRow,
   type ConnectionsSnapshot,
-  type DelayResult,
   type Status,
 } from "../api";
-import { formatBytes, formatCoreVersion, formatDelayLabel } from "../lib/format";
+import { formatBytes, formatCoreVersion } from "../lib/format";
+import {
+  connectionChainLabel,
+  connectionDestination,
+  connectionMatchesQuery,
+  connectionRuleExit,
+  connectionTransport,
+  formatDuration,
+  formatStartTime,
+} from "../lib/connections";
 
 export function ConnectionsPage() {
   const [status, setStatus] = useState<Status | null>(null);
   const [busy, setBusy] = useState(false);
-  const [checkOut, setCheckOut] = useState<DelayResult | null>(null);
   const [snap, setSnap] = useState<ConnectionsSnapshot | null>(null);
   const [chainMap, setChainMap] = useState<ChainMapResponse | null>(null);
   const [connErr, setConnErr] = useState("");
   const [startErr, setStartErr] = useState("");
   const [copied, setCopied] = useState(false);
+  const [query, setQuery] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
   const refresh = useCallback(async () => {
     setStatus(await api.status());
@@ -40,6 +51,7 @@ export function ConnectionsPage() {
       setConnErr("");
       setSnap(await api.connections());
     } catch (e) {
+      setSnap(null);
       setConnErr(e instanceof Error ? e.message : String(e));
     }
   }, [status?.core.controller_alive]);
@@ -55,18 +67,23 @@ export function ConnectionsPage() {
     return () => clearInterval(t);
   }, [status?.core.controller_alive, refreshConnections]);
 
-  const alive = !!status?.core.controller_alive;
-  const delay = checkOut ? formatDelayLabel(checkOut) : null;
-  const egressIp = checkOut?.egress_ip;
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
 
-  async function runCheck() {
-    setBusy(true);
-    try {
-      setCheckOut(await api.check("https://api.ipify.org?format=json"));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const alive = !!status?.core.controller_alive;
+  const rows = snap?.connections ?? [];
+  const filtered = useMemo(
+    () => rows.filter((c) => connectionMatchesQuery(c, query)),
+    [rows, query],
+  );
+
+  const selectedIdInView =
+    selectedId && filtered.some((c) => c.id === selectedId)
+      ? selectedId
+      : (filtered[0]?.id ?? null);
+  const selected: ConnectionRow | undefined = filtered.find((c) => c.id === selectedIdInView);
 
   async function closeConn(id: string) {
     setBusy(true);
@@ -99,23 +116,231 @@ export function ConnectionsPage() {
     window.setTimeout(() => setCopied(false), 1600);
   }
 
-  const rows = snap?.connections ?? [];
-
   return (
     <div>
       <StitchLayout
         icon="device_hub"
         title="连接"
-        subtitle="本机 mixed 端口、实时活动连接与出口检测。"
+        subtitle="当前活跃连接列表与实时会话详情。完整 IP 与进程路径不会出现在此页。"
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+              onClick={() => {
+                void refresh();
+                void refreshConnections();
+              }}
+            >
+              刷新
+            </button>
+            {alive && rows.length > 0 && (
+              <button
+                type="button"
+                disabled={busy}
+                className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md text-danger hover:bg-surface-container-high disabled:opacity-40"
+                onClick={() => {
+                  setBusy(true);
+                  void api
+                    .closeAllConnections()
+                    .then(() => refreshConnections())
+                    .finally(() => setBusy(false));
+                }}
+              >
+                断开全部
+              </button>
+            )}
+          </div>
+        }
       />
 
-      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
-        <h2 className="mb-3 font-headline-sm text-headline-sm">Chain Map（P3.1）</h2>
-        <p className="mb-4 font-body-sm text-body-sm text-on-surface-variant">
-          对标 LumaRoute：当前 dialer-proxy 路径与活动连接的 proxy 链对照。
-        </p>
-        <ChainMapPanel data={chainMap} />
-      </section>
+      {!alive && (
+        <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
+          <p className="font-body-md text-body-md font-medium">核心未运行</p>
+          <p className="mt-2 font-body-sm text-body-sm text-on-surface-variant">
+            混合端口尚未监听，活动连接表为空。先启动核心，再把应用流量发到本机 mixed 端口。无链路时出站保持 REJECT，不会改走直连。
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              className="rounded-lg bg-secondary px-3 py-1.5 font-label-md text-label-md text-on-secondary disabled:opacity-40"
+              onClick={() => void startCore()}
+            >
+              启动核心
+            </button>
+            <Link
+              to="/overview"
+              className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+            >
+              前往概览
+            </Link>
+          </div>
+          {startErr && (
+            <p className="mt-3 whitespace-pre-line break-words font-body-sm text-body-sm text-danger">{startErr}</p>
+          )}
+        </section>
+      )}
+
+      {alive && connErr && (
+        <section className="mb-6 rounded-xl border border-danger/30 bg-danger/5 p-5">
+          <p className="font-body-md text-body-md font-medium text-danger">加载失败</p>
+          <p className="mt-2 whitespace-pre-line break-words font-body-sm text-body-sm text-danger">{connErr}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+              onClick={() => void refreshConnections()}
+            >
+              重试
+            </button>
+            <Link
+              to="/diagnostics"
+              className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+            >
+              前往诊断
+            </Link>
+          </div>
+        </section>
+      )}
+
+      {alive && !connErr && (
+        <section className="mb-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <label className="relative min-w-[240px] flex-1">
+              <span className="sr-only">搜索连接</span>
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="搜索目标域名、规则或链路…"
+                className="w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 font-body-sm text-body-sm outline-none focus:border-primary"
+              />
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge tone="ok" label="核心运行中" />
+              <p className="font-body-sm text-body-sm text-on-surface-variant">
+                当前 {filtered.length} 条活跃连接
+                {snap ? ` · ↓ ${formatBytes(snap.downloadTotal)} · ↑ ${formatBytes(snap.uploadTotal)}` : ""}
+              </p>
+            </div>
+          </div>
+
+          {rows.length === 0 && !connErr && (
+            <div className="rounded-lg border border-outline-variant bg-surface p-4">
+              <p className="font-body-md text-body-md font-medium">暂无活动连接</p>
+              <p className="mt-2 font-body-sm text-body-sm text-on-surface-variant">
+                把浏览器或应用的 SOCKS5 / HTTP 代理设为 127.0.0.1:{status?.port ?? "—"}，流量才会出现在此表。需要带认证的地址时，点击复制代理地址；凭据只在这次显式点击后返回。
+              </p>
+              <button
+                type="button"
+                className="mt-3 rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
+                onClick={() => void copyProxyURL()}
+              >
+                {copied ? "已复制代理地址" : "复制代理地址"}
+              </button>
+            </div>
+          )}
+
+          {rows.length > 0 && filtered.length === 0 && (
+            <div className="rounded-lg border border-outline-variant bg-surface p-4">
+              <p className="font-body-md text-body-md font-medium">没有匹配的连接</p>
+              <p className="mt-2 font-body-sm text-body-sm text-on-surface-variant">试试目标域名、规则或链路名称。</p>
+            </div>
+          )}
+
+          {filtered.length > 0 && (
+            <div className="overflow-x-auto rounded-lg border border-outline-variant">
+              <table className="w-full min-w-[760px] text-left font-body-sm text-body-sm">
+                <thead className="border-b border-outline-variant bg-surface-container text-on-surface-variant">
+                  <tr>
+                    <th className="px-3 py-2 font-label-md text-label-md">目标地址 / 域名</th>
+                    <th className="px-3 py-2 font-label-md text-label-md">规则与出口</th>
+                    <th className="px-3 py-2 font-label-md text-label-md">传输</th>
+                    <th className="px-3 py-2 font-label-md text-label-md">上传 / 下载</th>
+                    <th className="px-3 py-2 font-label-md text-label-md">时长</th>
+                    <th className="px-3 py-2 font-label-md text-label-md">操作</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-outline-variant">
+                  {filtered.map((c) => (
+                      <tr
+                        key={c.id}
+                        className={`cursor-pointer hover:bg-surface-container-low ${c.id === selectedIdInView ? "bg-surface-container-low" : ""}`}
+                        onClick={() => setSelectedId(c.id)}
+                      >
+                        <td className="max-w-[220px] truncate px-3 py-2 font-mono-md text-mono-md">
+                          {connectionDestination(c)}
+                        </td>
+                        <td className="max-w-[220px] truncate px-3 py-2 text-on-surface-variant">
+                          {connectionRuleExit(c)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 font-mono-md text-mono-md">
+                          {connectionTransport(c)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 font-mono-md text-mono-md text-on-surface-variant">
+                          {formatBytes(c.upload)} / {formatBytes(c.download)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 font-mono-md text-mono-md">
+                          {formatDuration(c.start, now)}
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              className="rounded-lg border border-outline-variant px-2 py-1 font-label-sm text-label-sm hover:bg-surface-container-high"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedId(c.id);
+                              }}
+                            >
+                              详情
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              className="rounded-lg border border-outline-variant px-2 py-1 font-label-sm text-label-sm text-danger hover:bg-surface-container-high disabled:opacity-40"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void closeConn(c.id);
+                              }}
+                            >
+                              断开
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {selected && (
+            <section className="mt-4 rounded-xl border border-outline-variant bg-surface p-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-headline-sm text-headline-sm">连接详情：{connectionDestination(selected)}</h2>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md text-danger hover:bg-surface-container-high disabled:opacity-40"
+                  onClick={() => void closeConn(selected.id)}
+                >
+                  断开此连接
+                </button>
+              </div>
+              <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <DetailItem label="会话 ID" value={selected.id} />
+                <DetailItem label="网络类型" value={connectionTransport(selected)} />
+                <DetailItem label="命中规则" value={selected.rulePayload || selected.rule || "—"} />
+                <DetailItem label="实际出口链路" value={connectionChainLabel(selected)} />
+                <DetailItem label="建立时间" value={formatStartTime(selected.start)} />
+                <DetailItem label="时长" value={formatDuration(selected.start, now)} />
+              </dl>
+            </section>
+          )}
+        </section>
+      )}
 
       <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -159,189 +384,27 @@ export function ConnectionsPage() {
             </button>
           )}
         </div>
-        {startErr && (
+        {startErr && alive && (
           <p className="mt-3 whitespace-pre-line break-words font-body-sm text-body-sm text-danger">{startErr}</p>
         )}
       </section>
 
-      <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-low p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-headline-sm text-headline-sm">活动连接</h2>
-          <div className="flex flex-wrap items-center gap-2">
-            {snap && (
-              <p className="font-body-sm text-body-sm text-on-surface-variant">
-                共 {rows.length} · ↓ {formatBytes(snap.downloadTotal)} · ↑ {formatBytes(snap.uploadTotal)}
-              </p>
-            )}
-            {alive && rows.length > 0 && (
-              <button
-                type="button"
-                disabled={busy}
-                className="rounded-lg border border-outline-variant px-2 py-1 font-label-md text-label-md text-danger hover:bg-surface-container-high disabled:opacity-40"
-                onClick={() => {
-                  setBusy(true);
-                  void api
-                    .closeAllConnections()
-                    .then(() => refreshConnections())
-                    .finally(() => setBusy(false));
-                }}
-              >
-                关闭全部
-              </button>
-            )}
-          </div>
-        </div>
-
-        {!alive && (
-          <div className="rounded-lg border border-outline-variant bg-surface p-4">
-            <p className="font-body-md text-body-md font-medium">核心未运行</p>
-            <p className="mt-2 font-body-sm text-body-sm text-on-surface-variant">
-              混合端口尚未监听，活动连接表为空。先启动核心，再把应用流量发到本机 mixed 端口。无链路时出站保持 REJECT，不会改走直连。
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={busy}
-                className="rounded-lg bg-secondary px-3 py-1.5 font-label-md text-label-md text-on-secondary disabled:opacity-40"
-                onClick={() => void startCore()}
-              >
-                启动核心
-              </button>
-              <Link
-                to="/overview"
-                className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
-              >
-                前往概览
-              </Link>
-            </div>
-          </div>
-        )}
-
-        {alive && connErr && (
-          <div className="mb-3 rounded-lg border border-danger/30 bg-danger/5 p-4">
-            <p className="font-body-md text-body-md font-medium text-danger">加载失败</p>
-            <p className="mt-2 whitespace-pre-line break-words font-body-sm text-body-sm text-danger">{connErr}</p>
-            <button
-              type="button"
-              className="mt-3 rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
-              onClick={() => void refreshConnections()}
-            >
-              重试
-            </button>
-          </div>
-        )}
-
-        {alive && rows.length === 0 && !connErr && (
-          <div className="rounded-lg border border-outline-variant bg-surface p-4">
-            <p className="font-body-md text-body-md font-medium">暂无活动连接</p>
-            <p className="mt-2 font-body-sm text-body-sm text-on-surface-variant">
-              把浏览器或应用的 SOCKS5 / HTTP 代理设为 127.0.0.1:{status?.port ?? "—"}，流量才会出现在此表。需要带认证的地址时，点击复制代理地址；凭据只在这次显式点击后返回。
-            </p>
-            {alive && (
-              <button
-                type="button"
-                className="mt-3 rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container-high"
-                onClick={() => void copyProxyURL()}
-              >
-                {copied ? "已复制代理地址" : "复制代理地址"}
-              </button>
-            )}
-          </div>
-        )}
-
-        {rows.length > 0 && (
-          <div className="overflow-x-auto rounded-lg border border-outline-variant">
-            <table className="w-full min-w-[640px] text-left font-body-sm text-body-sm">
-              <thead className="border-b border-outline-variant bg-surface-container text-on-surface-variant">
-                <tr>
-                  <th className="px-3 py-2 font-label-md text-label-md">目标</th>
-                  <th className="px-3 py-2 font-label-md text-label-md">链路</th>
-                  <th className="px-3 py-2 font-label-md text-label-md">流量</th>
-                  <th className="px-3 py-2 font-label-md text-label-md" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-outline-variant">
-                {rows.map((c) => {
-                  const host =
-                    c.metadata?.host ||
-                    c.metadata?.destinationIP ||
-                    "—";
-                  const port = c.metadata?.destinationPort;
-                  const label = port ? `${host}:${port}` : host;
-                  const chain = (c.chains ?? []).join(" → ") || "—";
-                  return (
-                    <tr key={c.id} className="hover:bg-surface-container-low">
-                      <td className="max-w-[220px] truncate px-3 py-2 font-mono-md text-mono-md">
-                        {label}
-                      </td>
-                      <td className="max-w-[180px] truncate px-3 py-2 text-on-surface-variant">
-                        {chain}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2 font-mono-md text-mono-md text-on-surface-variant">
-                        ↓{formatBytes(c.download)} ↑{formatBytes(c.upload)}
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          className="rounded-lg border border-outline-variant px-2 py-1 font-label-sm text-label-sm hover:bg-surface-container-high disabled:opacity-40"
-                          onClick={() => void closeConn(c.id)}
-                        >
-                          关闭
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      <section className="rounded-xl border border-outline-variant bg-surface p-5">
-        <h2 className="mb-2 font-headline-sm text-headline-sm">出口检测</h2>
+      <section className="rounded-xl border border-outline-variant bg-surface-container-low p-5">
+        <h2 className="mb-3 font-headline-sm text-headline-sm">Chain Map</h2>
         <p className="mb-4 font-body-sm text-body-sm text-on-surface-variant">
-          经当前链路发起延迟测试；IP 地理与 ASN 仍在后续迭代。
+          当前 dialer-proxy 路径与活动连接的 proxy 链对照。
         </p>
-        <button
-          type="button"
-          disabled={!alive || busy}
-          className="rounded-lg border border-outline-variant px-4 py-2 font-label-md text-label-md hover:bg-surface-container-high disabled:opacity-40"
-          onClick={() => void runCheck()}
-        >
-          {busy ? "检测中…" : "检测当前出口"}
-        </button>
-
-        {delay && delay !== "未测速" && (
-          <div className="mt-4 rounded-xl border border-outline-variant bg-surface-container-low p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-body-md text-body-md font-medium">连通性</p>
-              <span className="inline-flex items-center gap-1.5 font-label-md text-label-md text-accent">
-                <span className="material-symbols-outlined text-[18px]">check_circle</span>
-                已测试
-              </span>
-            </div>
-            <p className="mt-2 font-mono-md text-mono-md text-on-surface">{delay}</p>
-            {egressIp && (
-              <p className="mt-2 font-body-sm text-body-sm text-on-surface-variant">
-                出口 IP <code className="font-mono-md text-mono-md text-on-surface">{egressIp}</code>
-              </p>
-            )}
-          </div>
-        )}
-
-        {checkOut && (
-          <details className="mt-4">
-            <summary className="cursor-pointer font-label-md text-label-md text-on-surface-variant">
-              原始响应
-            </summary>
-            <pre className="mt-2 overflow-x-auto rounded-lg bg-surface-container-low p-3 font-mono-sm text-mono-sm text-on-surface-variant">
-              {JSON.stringify(checkOut, null, 2)}
-            </pre>
-          </details>
-        )}
+        <ChainMapPanel data={chainMap} />
       </section>
+    </div>
+  );
+}
+
+function DetailItem({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="font-label-md text-label-md text-on-surface-variant">{label}</dt>
+      <dd className="mt-1 break-all font-mono-md text-mono-md text-on-surface">{value}</dd>
     </div>
   );
 }
