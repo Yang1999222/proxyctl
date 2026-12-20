@@ -2,10 +2,11 @@
  * UI regression: /profiles table rows can preflight, start, stop, and reset.
  * A blocked start shows the reason and a link to /routes. Circuit-break,
  * confirm-anchor, audit, and negative probes stay available. Proxy usernames
- * must not appear on the page.
+ * must not appear on the page. Local browser install paths must not render.
  */
 import { createServer } from "vite";
 import { Window } from "happy-dom";
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as React from "react";
@@ -15,6 +16,9 @@ import { MemoryRouter } from "react-router-dom";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SECRET_USER = "pc_profile_user_must_stay_hidden";
 const CHAIN_REASON = "绑定链路无效或缺失。无链路时监听器保持 REJECT，不会回退直连。请前往链路页修复。";
+const EDGE_INSTALL_PATH =
+  "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+const CHROME_INSTALL_PATH = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -215,7 +219,10 @@ function mockFetch() {
     if (url.includes("/api/profiles") && !url.includes("/api/profiles/")) {
       return jsonResponse({
         profiles: [runningProfile, blockedProfile, brokenProfile],
-        browsers: [{ kind: "chrome", path: "C:\\\\Chrome\\\\chrome.exe" }],
+        browsers: [
+          { kind: "edge", path: EDGE_INSTALL_PATH },
+          { kind: "chrome", path: CHROME_INSTALL_PATH },
+        ],
         core_alive: true,
       });
     }
@@ -285,6 +292,49 @@ function click(el) {
   el.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 }
 
+function collectRenderedText() {
+  const chunks = [document.body?.textContent || "", document.body?.innerHTML || ""];
+  for (const el of document.querySelectorAll("*")) {
+    for (const attr of el.attributes) {
+      chunks.push(attr.value);
+    }
+  }
+  return chunks.join("\n");
+}
+
+function assertNoLocalBrowserPath(stage) {
+  const rendered = collectRenderedText();
+  const forbidden = [
+    EDGE_INSTALL_PATH,
+    CHROME_INSTALL_PATH,
+    "Program Files",
+    "msedge.exe",
+    "chrome.exe",
+    "Microsoft\\Edge",
+    "Google\\Chrome",
+  ];
+  for (const needle of forbidden) {
+    if (rendered.includes(needle)) {
+      throw new Error(`profiles page rendered a local browser path at ${stage}: ${needle}`);
+    }
+  }
+}
+
+function assertSourceOmitsBrowserPath() {
+  const files = [
+    "src/pages/ProfilesPage.tsx",
+    "src/components/profiles/ProfileBlockedPanel.tsx",
+    "src/components/profiles/ProfileSelectedPanel.tsx",
+    "src/components/profiles/ProfileImpactNotes.tsx",
+  ];
+  for (const rel of files) {
+    const text = readFileSync(resolve(root, rel), "utf8");
+    if (/\bb\.path\b/.test(text) || /title=\{b\.path\}/.test(text) || /\{b\.path\}/.test(text)) {
+      throw new Error(`${rel} still renders a local browser path`);
+    }
+  }
+}
+
 const window = installDom();
 mockFetch();
 
@@ -325,6 +375,17 @@ try {
   }
   if (pageText.includes("用户:")) {
     throw new Error("profiles page rendered a proxy username label");
+  }
+
+  assertNoLocalBrowserPath("after load");
+  if (!pageText.includes("本地浏览器内核") || !pageText.includes("已检测到")) {
+    throw new Error("kernel strip should report detected browsers without a path");
+  }
+  if (!pageText.includes("Edge") || !pageText.includes("Chrome")) {
+    throw new Error("kernel strip should name detected browser kinds");
+  }
+  if (!pageText.includes("分级确认与影响说明") || !pageText.includes("删除环境（高危确认）")) {
+    throw new Error("graded confirmation notes missing");
   }
 
   const workActions = rowButtons("env-work-us").map((el) => (el.textContent || "").trim());
@@ -390,8 +451,10 @@ try {
   if (!probeBtn) throw new Error("negative probe control missing");
   click(probeBtn);
   await waitFor(() => calls.probes.length > 0);
+  assertNoLocalBrowserPath("after audit");
+  assertSourceOmitsBrowserPath();
 
-  console.log("profiles page table actions, blocked start, and retained controls passed");
+  console.log("profiles page table actions, blocked start, retained controls, and path redaction passed");
 } catch (err) {
   console.error(err);
   process.exitCode = 1;
