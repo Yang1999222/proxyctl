@@ -295,15 +295,30 @@ export const api = {
       `/api/check${url ? `?url=${encodeURIComponent(url)}` : ""}`,
       { method: "POST" },
     ),
-  nodeDelay: (node_id: string) =>
+  nodeDelay: (node_id: string, signal?: AbortSignal) =>
     req<DelayResult>(`/api/nodes/${encodeURIComponent(node_id)}/delay`, {
       method: "POST",
       body: "{}",
+      signal,
     }),
   nodesDelayBatch: (node_ids: string[], concurrency?: number, signal?: AbortSignal) =>
     req<{ count: number; results: DelayResult[] }>("/api/nodes/delay-batch", {
       method: "POST",
       body: JSON.stringify({ node_ids, concurrency }),
+      signal,
+    }),
+  nodeBandwidth: (node_id: string, signal?: AbortSignal) =>
+    req<{
+      node_id: string;
+      name?: string;
+      ok?: boolean;
+      speed_mb_s?: number;
+      error?: string;
+      route_changed_temporarily?: boolean;
+      route_restored?: boolean;
+    }>(`/api/nodes/${encodeURIComponent(node_id)}/bandwidth`, {
+      method: "POST",
+      body: "{}",
       signal,
     }),
   nodeUnlockSet: (node_id: string, unlock: Record<string, UnlockEntry>) =>

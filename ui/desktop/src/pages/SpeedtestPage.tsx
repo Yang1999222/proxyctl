@@ -1,230 +1,281 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { StitchLayout } from "../components/StitchLayout";
-import { ProgressBar, StatusBadge, delayTone } from "../components/StatusBadge";
-import { api } from "../api";
+import { ProgressBar, StatusBadge } from "../components/StatusBadge";
+import { api, type NodeRow } from "../api";
+import { chunkNodeIds, DEFAULT_DELAY_BATCH_CONCURRENCY } from "../lib/delayBatch";
 import { formatDelayLabel } from "../lib/format";
-import { useAdvanced } from "../lib/advanced";
+import { regionForNodeName } from "../lib/region";
 
-type Scope = "all" | "source" | "per_source_3";
+type TestKind = "latency" | "bandwidth";
 
-type ResultRow = {
-  node_id: string;
-  name: string;
-  source_name: string;
-  direct_delay_ms?: number;
-  direct_ok?: boolean;
-  res_ok: "—" | "OK" | "Fail";
-  speed_mb_s: string;
-  error?: string;
+type RowState = {
+  delayMs?: number;
+  delayOk?: boolean;
+  delayError?: string;
+  delayTesting?: boolean;
+  speed?: number;
+  speedOk?: boolean;
+  speedError?: string;
+  speedTesting?: boolean;
+  lastFail?: "latency" | "bandwidth";
 };
 
-export function SpeedtestPage() {
-  const { enabled: advanced, loaded: advancedLoaded } = useAdvanced();
-  const [scope, setScope] = useState<Scope>("all");
-  const [resHop, setResHop] = useState("slot1");
-  const [busy, setBusy] = useState(false);
-  const [rows, setRows] = useState<ResultRow[]>([]);
-  const [err, setErr] = useState("");
-  const [benchMeta, setBenchMeta] = useState("");
-  const [topBandwidthN, setTopBandwidthN] = useState(3);
-  const [sources, setSources] = useState<{ id: string; name: string }[]>([]);
-  const [activeSource, setActiveSource] = useState("");
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  const [resSlots, setResSlots] = useState<Awaited<ReturnType<typeof api.residentialSlots>> | null>(
-    null,
+function bandwidthFailLabel(error?: string): string {
+  const raw = (error || "").trim();
+  if (!raw) return "失败";
+  if (raw === "core_not_running") return "核心未运行";
+  if (raw === "bandwidth_cancelled") return "已停止";
+  if (raw.startsWith("restore_route_failed:")) return "恢复路由失败";
+  if (raw.startsWith("bandwidth_sample_failed:")) return "失败";
+  return raw.length > 18 ? `${raw.slice(0, 18)}…` : raw;
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException && err.name === "AbortError") ||
+    (err instanceof Error && err.name === "AbortError")
   );
+}
+
+function sourceRegionLabel(row: NodeRow): string {
+  const region = regionForNodeName(row.node.name);
+  const regionLabel = region.key === "OTHER" ? "未标记地区" : `${region.label}（人工标记）`;
+  return `${row.source_name} · ${regionLabel}`;
+}
+
+function rowStatus(state: RowState | undefined): { tone: "ok" | "warn" | "busy" | "fail" | "idle"; label: string } {
+  if (!state) return { tone: "idle", label: "未测" };
+  if (state.delayTesting) return { tone: "busy", label: "测延迟中" };
+  if (state.speedTesting) return { tone: "busy", label: "带宽测试中" };
+  if (state.lastFail === "bandwidth" || (state.speedOk === false && state.delayOk !== false)) {
+    return { tone: "fail", label: "失败" };
+  }
+  if (state.delayOk === false) return { tone: "fail", label: "超时" };
+  if (state.speedOk === false) return { tone: "fail", label: "失败" };
+  if (state.delayOk || state.speedOk) return { tone: "ok", label: "已完成" };
+  return { tone: "idle", label: "未测" };
+}
+
+export function SpeedtestPage() {
+  const [nodes, setNodes] = useState<NodeRow[]>([]);
+  const [states, setStates] = useState<Record<string, RowState>>({});
+  const [err, setErr] = useState("");
+  const [loadErr, setLoadErr] = useState("");
+  const [busyKind, setBusyKind] = useState<TestKind | "row" | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number; kind: TestKind } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    void api.sources().then((list) => {
-      setSources(list.map((s) => ({ id: s.id, name: s.name })));
-      if (list[0]) setActiveSource(list[0].id);
-    });
+    void api
+      .nodes()
+      .then((list) => {
+        setNodes(list);
+        setLoadErr("");
+      })
+      .catch((e) => setLoadErr(e instanceof Error ? e.message : String(e)));
   }, []);
 
-  useEffect(() => {
-    if (!advancedLoaded) return;
-    if (!advanced) {
-      setResSlots(null);
+  const busy = busyKind != null;
+
+  function patchRow(id: string, patch: Partial<RowState>) {
+    setStates((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
+  }
+
+  function beginRun(): AbortController {
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setErr("");
+    return ctrl;
+  }
+
+  function stopTests() {
+    abortRef.current?.abort();
+  }
+
+  async function runLatency(ids: string[], batch: boolean) {
+    if (!ids.length) {
+      setErr("无节点可测");
       return;
     }
-    void api.residentialSlots().then(setResSlots).catch(() => setResSlots(null));
-  }, [advanced, advancedLoaded]);
-
-  const resOptions = useMemo(
-    () =>
-      (resSlots?.slots ?? []).map((s) => ({
-        id: `slot${s.index}`,
-        label: `Slot${s.index} ${s.country} ${s.is_dynamic ? "动态" : "静态"}`,
-      })),
-    [resSlots?.slots],
-  );
-
-  const residentialHop = () => (advanced ? Number(resHop.replace(/^slot/, "")) || 1 : undefined);
-
-  async function setRelay(nodeID: string, sourceName: string) {
-    const src = sources.find((s) => s.name === sourceName);
+    const ctrl = beginRun();
+    setBusyKind(batch ? "latency" : "row");
+    setProgress(batch ? { done: 0, total: ids.length, kind: "latency" } : null);
+    for (const id of ids) patchRow(id, { delayTesting: true, delayError: undefined });
     try {
-      await api.benchmarkSwitchRelay({
-        node_id: nodeID,
-        source_id: src?.id,
-        residential_hop: residentialHop(),
-      });
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    }
-  }
-
-  async function runSpeedtest() {
-    setBusy(true);
-    setErr("");
-    setBenchMeta("");
-    setRows([]);
-    setProgress({ done: 0, total: 1 });
-    try {
-      const bench = await api.benchmarkRelays({
-        scope,
-        source_id: scope === "source" ? activeSource : undefined,
-        residential_hop: residentialHop(),
-        max_per_source: scope === "per_source_3" ? 3 : undefined,
-        limit: 20,
-        top_bandwidth_n: topBandwidthN > 0 ? topBandwidthN : undefined,
-      });
-      const mapped: ResultRow[] = (bench.results ?? []).map((r) => ({
-        node_id: r.node_id,
-        name: r.name,
-        source_name: r.source_name ?? "",
-        direct_delay_ms: r.direct_delay_ms,
-        direct_ok: r.direct_ok,
-        res_ok: r.res_ok ? "OK" : "—",
-        speed_mb_s: r.speed_mb_s != null ? String(r.speed_mb_s) : "—",
-        error: r.error,
-      }));
-      setRows(mapped);
-      setProgress({ done: 1, total: 1 });
-      const parts: string[] = [];
-      if (bench.top_bandwidth_n) {
-        parts.push(`Top 带宽 N=${bench.top_bandwidth_n}`);
-        if (bench.bandwidth_sampled != null) {
-          parts.push(`已采样 ${bench.bandwidth_sampled} 行`);
+      let done = 0;
+      for (const chunk of chunkNodeIds(ids)) {
+        if (ctrl.signal.aborted) break;
+        const result = await api.nodesDelayBatch(chunk, DEFAULT_DELAY_BATCH_CONCURRENCY, ctrl.signal);
+        for (const row of result.results) {
+          const id = row.node_id;
+          if (!id) continue;
+          const ok = row.ok !== false && typeof row.delay_ms === "number" && row.delay_ms > 0;
+          setStates((prev) => {
+            const cur = prev[id] ?? {};
+            return {
+              ...prev,
+              [id]: {
+                ...cur,
+                delayTesting: false,
+                delayOk: ok,
+                delayMs: ok ? row.delay_ms : undefined,
+                delayError: ok ? undefined : row.error?.trim() || "超时",
+                lastFail: ok ? (cur.speedOk === false ? "bandwidth" : undefined) : "latency",
+              },
+            };
+          });
         }
-        if (bench.bandwidth_reload_count != null) {
-          parts.push(`Mihomo reload ≈${bench.bandwidth_reload_count} 次（含恢复路由）`);
+        for (const id of chunk) {
+          setStates((prev) => {
+            const cur = prev[id];
+            if (!cur?.delayTesting) return prev;
+            return { ...prev, [id]: { ...cur, delayTesting: false } };
+          });
         }
-      } else if (bench.bandwidth_note) {
-        parts.push(bench.bandwidth_note);
+        done += chunk.length;
+        if (batch) setProgress({ done: Math.min(done, ids.length), total: ids.length, kind: "latency" });
       }
-      if (bench.duration_ms != null) {
-        parts.push(`${bench.duration_ms} ms`);
-      }
-      setBenchMeta(parts.join(" · "));
-      if (!mapped.length) setErr("无节点可测");
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      if (!isAbortError(e) && !ctrl.signal.aborted) {
+        setErr(e instanceof Error ? e.message : String(e));
+      }
     } finally {
-      setBusy(false);
+      for (const id of ids) {
+        setStates((prev) => {
+          const cur = prev[id];
+          if (!cur?.delayTesting) return prev;
+          return { ...prev, [id]: { ...cur, delayTesting: false } };
+        });
+      }
+      setBusyKind(null);
       setProgress(null);
+      if (abortRef.current === ctrl) abortRef.current = null;
     }
   }
+
+  async function runBandwidth(ids: string[], batch: boolean) {
+    if (!ids.length) {
+      setErr("无节点可测");
+      return;
+    }
+    const ctrl = beginRun();
+    setBusyKind(batch ? "bandwidth" : "row");
+    setProgress(batch ? { done: 0, total: ids.length, kind: "bandwidth" } : null);
+    try {
+      let done = 0;
+      for (const id of ids) {
+        if (ctrl.signal.aborted) break;
+        patchRow(id, { speedTesting: true, speedError: undefined });
+        try {
+          const result = await api.nodeBandwidth(id, ctrl.signal);
+          const ok = result.ok === true && typeof result.speed_mb_s === "number";
+          setStates((prev) => {
+            const cur = prev[id] ?? {};
+            return {
+              ...prev,
+              [id]: {
+                ...cur,
+                speedTesting: false,
+                speedOk: ok,
+                speed: ok ? result.speed_mb_s : undefined,
+                speedError: ok ? undefined : result.error?.trim() || "失败",
+                lastFail: ok ? (cur.delayOk === false ? "latency" : undefined) : "bandwidth",
+              },
+            };
+          });
+        } catch (e) {
+          if (isAbortError(e) || ctrl.signal.aborted) {
+            patchRow(id, { speedTesting: false });
+            break;
+          }
+          patchRow(id, {
+            speedTesting: false,
+            speedOk: false,
+            speedError: e instanceof Error ? e.message : String(e),
+            lastFail: "bandwidth",
+          });
+        }
+        done += 1;
+        if (batch) setProgress({ done, total: ids.length, kind: "bandwidth" });
+      }
+    } finally {
+      for (const id of ids) {
+        setStates((prev) => {
+          const cur = prev[id];
+          if (!cur?.speedTesting) return prev;
+          return { ...prev, [id]: { ...cur, speedTesting: false } };
+        });
+      }
+      setBusyKind(null);
+      setProgress(null);
+      if (abortRef.current === ctrl) abortRef.current = null;
+    }
+  }
+
+  const nodeIds = useMemo(() => nodes.map((n) => n.node.id), [nodes]);
+  const progressPct =
+    progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
 
   return (
     <div>
       <StitchLayout
         icon="speed"
         title="测速"
-        subtitle="先看延迟，再按需采样带宽。设为跳板会临时改当前路由。"
+        subtitle="延迟检测与带宽测速（区分测试类型，不自动切换当前出口）"
+        actions={
+          <>
+            <button
+              type="button"
+              disabled={busy || nodes.length === 0}
+              className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-md text-label-md hover:bg-surface-container disabled:opacity-40"
+              onClick={() => void runLatency(nodeIds, true)}
+            >
+              批量延迟测速
+            </button>
+            <button
+              type="button"
+              disabled={busy || nodes.length === 0}
+              className="rounded-lg bg-primary px-3 py-1.5 font-label-md text-label-md text-on-primary hover:opacity-90 disabled:opacity-40"
+              onClick={() => void runBandwidth(nodeIds, true)}
+            >
+              批量带宽测速
+            </button>
+          </>
+        }
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        {(
-          [
-            ["all", "全部订阅"],
-            ["source", "当前订阅"],
-            ["per_source_3", "每源 3 节点"],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            className={[
-              "rounded-full px-3 py-1 font-label-md text-label-md",
-              scope === key
-                ? "bg-secondary text-on-secondary"
-                : "border border-outline-variant text-on-surface-variant hover:bg-surface-container",
-            ].join(" ")}
-            onClick={() => setScope(key)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <p className="mb-4 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 font-body-sm text-body-sm text-amber-800 dark:text-amber-300">
+        带宽测试影响说明：执行带宽测速时将临时切换测试路由并占用本地带宽，可能影响当前正在进行的连接；测速完成后不会自动更改当前已生效的出口节点。
+      </p>
 
-      {scope === "source" && (
-        <label className="mb-4 block font-label-md text-label-md text-on-surface-variant">
-          订阅
-          <select
-            className="mt-1 block rounded-lg border border-outline-variant bg-surface px-2 py-1.5 font-body-sm"
-            value={activeSource}
-            onChange={(e) => setActiveSource(e.target.value)}
-          >
-            {sources.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      {progress ? (
+        <div className="mb-4 rounded-xl border border-outline-variant bg-surface-container-lowest px-4 py-3">
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <p className="font-body-sm text-body-sm text-on-surface-variant">
+              批量测速进行中：已完成 {progress.done} / {progress.total} 个节点 ({progressPct}%)
+            </p>
+            <button
+              type="button"
+              className="rounded-lg border border-outline-variant px-2.5 py-1 font-label-md text-label-md hover:bg-surface-container"
+              onClick={stopTests}
+            >
+              停止测速
+            </button>
+          </div>
+          <ProgressBar value={progress.done} max={progress.total} />
+        </div>
+      ) : null}
 
-      {topBandwidthN > 0 && (
-        <p className="mb-4 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 font-body-sm text-body-sm text-amber-700 dark:text-amber-300">
-          带宽采样会临时改路由并多次热重载。测完后请确认当前链路仍是你要的出口。
+      {loadErr && (
+        <p className="mb-4 rounded-xl border border-outline-variant bg-surface-container px-3 py-2 font-body-sm text-body-sm">
+          {loadErr}{" "}
+          <Link className="text-secondary underline" to="/nodes">
+            前往节点
+          </Link>
         </p>
       )}
-
-      <div className="mb-6 flex flex-wrap items-end gap-4">
-        <label className="font-label-md text-label-md text-on-surface-variant">
-          Top 带宽 N（0=仅延迟）
-          <select
-            className="mt-1 block rounded-lg border border-outline-variant bg-surface px-2 py-1.5 font-body-sm"
-            value={topBandwidthN}
-            onChange={(e) => setTopBandwidthN(Number(e.target.value))}
-          >
-            {[0, 1, 2, 3, 4, 5].map((n) => (
-              <option key={n} value={n}>
-                {n === 0 ? "关" : n}
-              </option>
-            ))}
-          </select>
-        </label>
-        {advanced && (
-          <label className="font-label-md text-label-md text-on-surface-variant">
-            住宅验证跳
-            <select
-              className="mt-1 block min-w-[12rem] rounded-lg border border-outline-variant bg-surface px-2 py-1.5 font-body-sm"
-              value={resHop}
-              onChange={(e) => setResHop(e.target.value)}
-            >
-              {resOptions.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <button
-          type="button"
-          disabled={busy}
-          className="rounded-lg bg-secondary px-4 py-2 font-label-md text-label-md text-on-secondary hover:opacity-90 disabled:opacity-40"
-          onClick={() => void runSpeedtest()}
-        >
-          {busy ? "测速中…" : "开始测速"}
-        </button>
-      </div>
-
-      {progress ? <ProgressBar value={progress.done} max={progress.total} label="测速进度" /> : null}
-
       {err && (
         <p className="mb-4 rounded-xl border border-outline-variant bg-surface-container px-3 py-2 font-body-sm text-body-sm">
           {err}{" "}
@@ -233,63 +284,88 @@ export function SpeedtestPage() {
           </Link>
         </p>
       )}
-      {benchMeta && !err && (
-        <p className="mb-4 font-body-sm text-body-sm text-on-surface-variant">{benchMeta}</p>
-      )}
 
       <div className="overflow-x-auto rounded-xl border border-outline-variant">
-        <table className="w-full min-w-[36rem] text-left font-body-sm text-body-sm">
+        <table className="w-full min-w-[44rem] text-left font-body-sm text-body-sm">
           <thead className="border-b border-outline-variant bg-surface-container-low font-label-md text-label-md text-on-surface-variant">
             <tr>
-              <th className="px-3 py-2">节点</th>
+              <th className="px-3 py-2">节点名称</th>
+              <th className="px-3 py-2">来源 / 地区标记</th>
+              <th className="px-3 py-2">延迟测试</th>
+              <th className="px-3 py-2">带宽测试</th>
               <th className="px-3 py-2">状态</th>
-              <th className="px-3 py-2">延迟</th>
-              {advanced && <th className="px-3 py-2">住宅</th>}
-              <th className="px-3 py-2">带宽 MB/s</th>
               <th className="px-3 py-2">操作</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-outline-variant/60">
-            {rows.length === 0 && !busy && (
+            {nodes.length === 0 && !loadErr && (
               <tr>
-                <td colSpan={advanced ? 6 : 5} className="px-3 py-8 text-center text-outline">
-                  点击「开始测速」加载排行
+                <td colSpan={6} className="px-3 py-8 text-center text-outline">
+                  暂无节点。请先在来源页导入订阅。
                 </td>
               </tr>
             )}
-            {busy && rows.length === 0 && (
-              <tr>
-                <td colSpan={advanced ? 6 : 5} className="px-3 py-8 text-center">
-                  <StatusBadge tone="busy" label="测试中" />
-                </td>
-              </tr>
-            )}
-            {rows.map((r) => {
-              const delayLabel = formatDelayLabel({ delay_ms: r.direct_delay_ms });
-              const st =
-                r.direct_ok === false || r.error
-                  ? { tone: "fail" as const, label: "超时" }
-                  : delayTone(r.direct_delay_ms ? delayLabel : undefined, false);
+            {nodes.map((row) => {
+              const id = row.node.id;
+              const state = states[id] ?? {};
+              const status = rowStatus(state);
+              const delayFailed = state.delayOk === false;
+              const speedFailed = state.speedOk === false;
+              const delayText = state.delayTesting
+                ? "…"
+                : delayFailed
+                  ? "超时"
+                  : state.delayMs
+                    ? formatDelayLabel({ delay_ms: state.delayMs })
+                    : "—";
+              const speedText = state.speedTesting
+                ? "…"
+                : speedFailed
+                  ? bandwidthFailLabel(state.speedError)
+                  : state.speed != null
+                    ? `${state.speed.toFixed(1)} MB/s`
+                    : "—";
               return (
-                <tr key={r.node_id} className="hover:bg-surface-container-low/80">
-                  <td className="px-3 py-2">
-                    <p className="font-medium">{r.name}</p>
-                    <p className="font-mono-sm text-mono-sm text-outline">{r.source_name}</p>
+                <tr key={id} className="hover:bg-surface-container-low/80">
+                  <td className="px-3 py-2 font-medium">{row.node.name}</td>
+                  <td className="px-3 py-2 text-on-surface-variant">{sourceRegionLabel(row)}</td>
+                  <td className={["px-3 py-2 font-mono-md", delayFailed ? "text-danger" : ""].join(" ")}>
+                    {delayText}
+                  </td>
+                  <td className={["px-3 py-2 font-mono-md", speedFailed ? "text-danger" : ""].join(" ")}>
+                    {speedText}
                   </td>
                   <td className="px-3 py-2">
-                    <StatusBadge tone={st.tone} label={st.label} />
+                    <StatusBadge tone={status.tone} label={status.label} />
                   </td>
-                  <td className="px-3 py-2 font-mono-md">{delayLabel}</td>
-                  {advanced && <td className="px-3 py-2">{r.res_ok}</td>}
-                  <td className="px-3 py-2 text-outline">{r.speed_mb_s}</td>
                   <td className="px-3 py-2">
-                    <button
-                      type="button"
-                      className="rounded-lg border border-outline-variant px-2 py-0.5 font-label-md text-label-md hover:bg-surface-container-high"
-                      onClick={() => void setRelay(r.node_id, r.source_name)}
-                    >
-                      设为跳板
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="font-label-md text-label-md text-secondary hover:underline disabled:opacity-40"
+                        onClick={() => void runLatency([id], false)}
+                      >
+                        {delayFailed ? "重试延迟" : "测延迟"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="font-label-md text-label-md text-secondary hover:underline disabled:opacity-40"
+                        onClick={() => void runBandwidth([id], false)}
+                      >
+                        {speedFailed ? "重试带宽" : "测带宽"}
+                      </button>
+                      {busy && (state.delayTesting || state.speedTesting) ? (
+                        <button
+                          type="button"
+                          className="font-label-md text-label-md text-danger hover:underline"
+                          onClick={stopTests}
+                        >
+                          停止
+                        </button>
+                      ) : null}
+                    </div>
                   </td>
                 </tr>
               );
@@ -298,13 +374,12 @@ export function SpeedtestPage() {
         </table>
       </div>
 
-      <p className="mt-4 font-body-sm text-body-sm text-on-surface-variant">
-        按节点逐条测延迟见{" "}
-        <Link className="text-secondary underline" to="/nodes">
-          节点页
-        </Link>
-        。
-      </p>
+      <div className="mt-4 space-y-1 font-body-sm text-body-sm text-on-surface-variant">
+        <p>
+          状态说明：未测（尚未执行检测）、测试中（正在建立探测连接或传输测试负载）、超时（规定时间内未收到节点响应）、失败（握手异常或连接被重置）。
+        </p>
+        <p>若单节点出现超时或失败，可点击对应行的「重试延迟 / 重试带宽」单独复测，或前往诊断页面排查本地路由与连通性。</p>
+      </div>
     </div>
   );
 }
