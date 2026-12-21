@@ -22,7 +22,9 @@ const SYMPTOM_CHIPS = [
   { id: "stale_tunnel", title: "隧道陈旧/慢", preset: true },
 ] as const;
 
-const DNS_OPTIONS = ["系统默认", "1.1.1.1 (Cloudflare)", "8.8.8.8 (Google)", "关闭 (P0)"];
+const DNS_OFF_API = "关闭 (P0)";
+const DNS_OFF_UI = "关闭";
+const DNS_OPTIONS = ["系统默认", "1.1.1.1 (Cloudflare)", "8.8.8.8 (Google)", DNS_OFF_UI];
 const LS = "proxyctl-ui-diagnostics";
 const STEP_IDS = ["core", "port", "egress", "dns"] as const;
 const CHECK_URL = "https://api.ipify.org?format=json";
@@ -41,7 +43,7 @@ type CheckStep = {
 };
 
 const IDLE_STEPS: CheckStep[] = [
-  { id: "core", title: "本机 Mihomo 核心状态", state: "idle", detail: "尚未检查", recoveries: [] },
+  { id: "core", title: "本机核心状态", state: "idle", detail: "尚未检查", recoveries: [] },
   { id: "port", title: "本地代理端口与连通性", state: "idle", detail: "尚未检查", recoveries: [] },
   { id: "egress", title: "当前出口链路验证", state: "idle", detail: "尚未检查", recoveries: [] },
   { id: "dns", title: "DNS 解析与防泄漏", state: "idle", detail: "尚未检查", recoveries: [] },
@@ -100,6 +102,25 @@ function listenLabel(status: Status | null): string {
   return port > 0 ? `127.0.0.1:${port}` : "127.0.0.1";
 }
 
+function toUiDns(label: string): string {
+  return label === DNS_OFF_API ? DNS_OFF_UI : label;
+}
+
+function toApiDns(label: string): string {
+  return label === DNS_OFF_UI ? DNS_OFF_API : label;
+}
+
+function coreStatusText(message: string | undefined, fallback: string): string {
+  const raw = (message ?? "").trim();
+  if (!raw) return fallback;
+  if (/mihomo/i.test(raw)) {
+    if (/未运行|not running|stopped/i.test(raw)) return "核心未运行。请先在概览启动核心。";
+    if (/就绪|ready|alive/i.test(raw)) return "本机核心已就绪";
+    return fallback;
+  }
+  return redactDiagnosticText(raw);
+}
+
 type Saved = {
   staticIp: boolean;
   boundIp: string;
@@ -119,7 +140,7 @@ function loadSaved(): Saved {
       return {
         staticIp: true,
         boundIp: "",
-        dns: "关闭 (P0)",
+        dns: DNS_OFF_UI,
         flushAfterReload: false,
         directDomains: "",
         tunEnabled: false,
@@ -128,19 +149,24 @@ function loadSaved(): Saved {
         systemProxyHint: false,
       };
     }
+    const parsed = JSON.parse(raw) as Partial<Saved>;
     return {
       staticIp: true,
       boundIp: "",
-      dns: "关闭 (P0)",
       flushAfterReload: false,
       directDomains: "",
-      ...JSON.parse(raw),
+      tunEnabled: false,
+      tunStack: "system",
+      tunNoAutoRoute: false,
+      systemProxyHint: false,
+      ...parsed,
+      dns: toUiDns(parsed.dns || DNS_OFF_UI),
     };
   } catch {
     return {
       staticIp: true,
       boundIp: "",
-      dns: "关闭 (P0)",
+      dns: DNS_OFF_UI,
       flushAfterReload: false,
       directDomains: "",
       tunEnabled: false,
@@ -237,7 +263,7 @@ export function DiagnosticsPage() {
   const [advancedErr, setAdvancedErr] = useState("");
   const [staticIp, setStaticIp] = useState(true);
   const [boundIp, setBoundIp] = useState("");
-  const [dns, setDns] = useState("关闭 (P0)");
+  const [dns, setDns] = useState(DNS_OFF_UI);
   const [flushAfterReload, setFlushAfterReload] = useState(false);
   const [directDomains, setDirectDomains] = useState("");
   const [tunEnabled, setTunEnabled] = useState(false);
@@ -307,7 +333,7 @@ export function DiagnosticsPage() {
         const d = await api.diagnostics();
         setStaticIp(d.static_ip);
         setBoundIp(d.bound_ipv4 ?? "");
-        setDns(dnsLabel(d.dns_policy));
+        setDns(toUiDns(dnsLabel(d.dns_policy)));
         setFlushAfterReload(!!d.flush_connections_after_reload);
         setDirectDomains(directDomainsToText(d.direct_domains));
         setTunEnabled(!!d.tun_enabled);
@@ -321,7 +347,7 @@ export function DiagnosticsPage() {
           ruleMode: d.rule_mode,
           unlockProbeTargets: d.unlock_probe_targets,
         });
-        setSyncHint("已与 store 同步");
+        setSyncHint("已保存");
       } catch {
         const s = loadSaved();
         setStaticIp(s.staticIp);
@@ -334,7 +360,7 @@ export function DiagnosticsPage() {
         setTunNoAutoRoute(s.tunNoAutoRoute);
         setSystemProxyHint(s.systemProxyHint);
         setUnlockProbeEnabled(false);
-        setSyncHint("使用本地缓存（store 未就绪）");
+        setSyncHint("暂时无法读取已保存设置，先使用本地缓存");
       } finally {
         ready.current = true;
       }
@@ -358,7 +384,7 @@ export function DiagnosticsPage() {
     const t = setTimeout(() => {
       void api
         .saveDiagnostics(
-          diagnosticsFromUI(staticIp, boundIp, dns, flushAfterReload, directDomains, {
+          diagnosticsFromUI(staticIp, boundIp, toApiDns(dns), flushAfterReload, directDomains, {
             enabled: tunEnabled,
             stack: tunStack,
             disableAutoRoute: tunNoAutoRoute,
@@ -371,7 +397,7 @@ export function DiagnosticsPage() {
           }),
         )
         .catch(() => {
-          setSyncHint("保存到 store 失败，仅本地缓存");
+          setSyncHint("保存失败，仅本地缓存");
         });
     }, 400);
     return () => clearTimeout(t);
@@ -482,7 +508,7 @@ export function DiagnosticsPage() {
         state: coreOk ? "ok" : "fail",
         detail: coreOk
           ? `核心运行中${ver ? ` · ${ver}` : ""} · 仅回环监听 · ${listen}`
-          : withReject(redactDiagnosticText(status.core.message || "核心未运行。请先在概览启动核心。")),
+          : withReject(coreStatusText(status.core.message, "核心未运行。请先在概览启动核心。")),
         recoveries: coreOk ? [] : [{ to: "/overview", label: "前往概览" }],
       });
       return status;
@@ -522,10 +548,10 @@ export function DiagnosticsPage() {
     patchStep("port", {
       state: portOk ? "ok" : "fail",
       detail: !coreOk
-        ? withReject("核心未运行，本机 mixed 端口未监听。")
+        ? withReject("核心未运行，本机代理端口未监听。")
         : port > 0
-          ? `本机 mixed 端口已在回环监听 · ${listenLabel(status)}`
-          : "尚未分配 mixed 端口。",
+          ? `本机代理端口已在回环监听 · ${listenLabel(status)}`
+          : "尚未分配本机代理端口。",
       recoveries: portOk
         ? []
         : [
@@ -680,17 +706,17 @@ export function DiagnosticsPage() {
     setActiveSymptom(chip.id);
     if (chip.id === "checkout") {
       setPresetRun({
-        title: "结账失败 / checkout",
+        title: "结账失败",
         steps: [
           {
             title: advanced ? "规则与住宅出口" : "规则与固定落地",
             ok: true,
             detail: advanced
-              ? "占位：检查 route_domains 预设与活跃住宅槽（P5.2 一键修复）"
-              : "占位：检查 route_domains 预设与当前固定落地（P5.2 一键修复）",
+              ? "请核对接账相关规则与当前住宅出口是否可用。"
+              : "请核对接账相关规则与当前出口节点是否可用。",
           },
         ],
-        summary: "静态症状芯片；完整排障待 benchmark + 规则片 API。",
+        summary: "此项为静态说明。完整排障请使用上方的站点不可达、IP 漂移或隧道检查。",
       });
       return;
     }
@@ -729,7 +755,7 @@ export function DiagnosticsPage() {
   const dnsPathValue =
     dnsStep && (dnsStep.state === "ok" || dnsStep.state === "fail")
       ? dnsStep.detail
-      : dns === "关闭 (P0)"
+      : dns === DNS_OFF_UI
         ? "未检查"
         : dns;
   const progressLead = stepBusy
@@ -768,7 +794,7 @@ export function DiagnosticsPage() {
           </>
         }
       />
-      {(copyHint || (syncHint && syncHint !== "已与 store 同步")) && (
+      {(copyHint || (syncHint && syncHint !== "已保存")) && (
         <p className="-mt-4 mb-4 min-h-[18px] font-body-sm text-body-sm text-outline">
           {copyHint || syncHint}
         </p>
@@ -930,7 +956,7 @@ export function DiagnosticsPage() {
               <h2 className="font-title-lg text-title-lg">症状排查</h2>
             </div>
             <span className="font-label-md text-label-md text-on-surface-variant">
-              异常时链路默认 REJECT 阻断（Fail-Closed）
+              异常时链路默认 REJECT 阻断
             </span>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -942,7 +968,7 @@ export function DiagnosticsPage() {
             >
               <span className="material-symbols-outlined text-[15px] text-danger">link_off</span>
               <span>无法连接</span>
-              <span className="text-on-surface-variant">· 检查固定落地节点或核心状态</span>
+              <span className="text-on-surface-variant">· 检查出口节点或核心状态</span>
             </button>
             <Link
               to="/speedtest"
@@ -967,7 +993,7 @@ export function DiagnosticsPage() {
                 key={chip.id}
                 type="button"
                 disabled={presetBusy}
-                title={chip.id === "checkout" ? "静态占位" : undefined}
+                title={chip.id === "checkout" ? "静态说明" : undefined}
                 className={[
                   "rounded-lg border px-3 py-1.5 font-label-md text-label-md disabled:opacity-40",
                   activeSymptom === chip.id
@@ -1010,7 +1036,7 @@ export function DiagnosticsPage() {
             </div>
             <label className="flex cursor-pointer items-center justify-between gap-4">
               <p className="font-body-sm text-body-sm text-on-surface-variant">
-                在概览复制 mixed 代理 URL，手动写入系统/浏览器代理
+                在工作台复制代理地址，手动写入系统或浏览器代理
               </p>
               <Toggle
                 checked={systemProxyHint}
@@ -1048,8 +1074,8 @@ export function DiagnosticsPage() {
           <p className="font-body-md font-medium">极速刷新</p>
           <p className="font-body-sm text-body-sm text-on-surface-variant">
             {lastReloadMs != null
-              ? `上次 reload ~${(lastReloadMs / 1000).toFixed(1)}s（全量 apply）`
-              : "变更诊断项后 apply 生效；P5.3 目标 ~0.3s 规则片"}
+              ? `上次刷新约 ${(lastReloadMs / 1000).toFixed(1)} 秒`
+              : "修改诊断项后，点击「应用并刷新」才会生效"}
           </p>
         </div>
         <button
@@ -1103,9 +1129,9 @@ export function DiagnosticsPage() {
 
       {advanced && (
         <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-lowest p-5">
-          <h2 className="mb-1 font-headline-sm text-headline-sm">直连域名白名单（P2.2）</h2>
+          <h2 className="mb-1 font-headline-sm text-headline-sm">直连域名白名单</h2>
           <p className="mb-3 font-body-sm text-body-sm text-on-surface-variant">
-            每行或逗号分隔；编译为 DOMAIN-SUFFIX → DIRECT，其余仍 MATCH,ROUTE。禁止写 * 全网放行。
+            每行或逗号分隔。仅列出的域名允许直连，其余流量仍走当前链路。禁止写 * 全网放行。
           </p>
           <textarea
             className="min-h-[88px] w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 font-mono-sm text-mono-sm outline-none focus:border-secondary"
@@ -1120,20 +1146,20 @@ export function DiagnosticsPage() {
         <section className="mb-6 rounded-xl border border-outline-variant bg-surface-container-lowest p-5">
           <h2 className="mb-1 font-headline-sm text-headline-sm">TUN</h2>
           <p className="mb-3 font-body-sm text-body-sm text-on-surface-variant">
-            编译 Mihomo <code className="font-mono-sm">tun</code> 段（需 route + 高权限启动）。
+            启用后由本机核心接管系统流量，需要已配置链路并以管理员权限启动。
             {tunCap && ` ${tunCap}`}
           </p>
           <label className="flex cursor-pointer items-center justify-between gap-4">
             <div>
               <p className="font-body-md text-body-md font-medium">启用 TUN</p>
-              <p className="font-body-sm text-body-sm text-on-surface-variant">apply 后写入 config.yaml；mixed 端口仍可用</p>
+              <p className="font-body-sm text-body-sm text-on-surface-variant">应用配置后生效；本机代理端口仍可用</p>
             </div>
             <Toggle checked={tunEnabled} label="启用 TUN" onClick={() => setTunEnabled((v) => !v)} />
           </label>
           {tunEnabled && (
             <div className="mt-4 flex flex-wrap gap-4">
               <label className="font-label-md text-label-md">
-                Stack
+                协议栈
                 <select
                   className="mt-1 block rounded-lg border border-outline-variant bg-surface px-2 py-1 font-mono-md"
                   value={tunStack}
@@ -1149,7 +1175,7 @@ export function DiagnosticsPage() {
                   checked={tunNoAutoRoute}
                   onChange={(e) => setTunNoAutoRoute(e.target.checked)}
                 />
-                禁用 auto-route（高级）
+                禁用自动路由（高级）
               </label>
             </div>
           )}
@@ -1161,7 +1187,7 @@ export function DiagnosticsPage() {
           <div>
             <p className="font-body-md text-body-md font-medium">热重载后关闭活动连接</p>
             <p className="font-body-sm text-body-sm text-on-surface-variant">
-              apply 热重载成功后清空 mihomo 隧道（对标 Workbench 换规则后断旧连接）
+              应用配置成功后关闭当前活动连接，避免继续使用旧线路
             </p>
           </div>
           <Toggle
@@ -1195,7 +1221,7 @@ export function DiagnosticsPage() {
             <div>
               <p className="font-body-md text-body-md font-medium">加密 DNS</p>
               <p className="font-body-sm text-body-sm text-on-surface-variant">
-                偏好写入 store；apply 后编译进 mihomo（「关闭」= P0 dns.enable=false）
+                选项会保存；应用配置后生效。「关闭」表示不改用加密 DNS。
               </p>
             </div>
           </div>
